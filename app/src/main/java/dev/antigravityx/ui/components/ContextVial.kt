@@ -682,7 +682,9 @@ fun ContextUsagePopoverCard(
             .padding(horizontal = AgxSpacing.sm)
             .widthIn(min = 296.dp, max = 352.dp),
         cornerRadius = AgxRadius.lg,
+        blurRadius = 24.dp,
         elevated = true,
+        frostedBackdrop = true,
         contentPadding = PaddingValues(AgxSpacing.md),
     ) {
         Row(

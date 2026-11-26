@@ -72,13 +72,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.ui.components.AgxSampledGlassBackdrop
+import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.OpticalPill
+import dev.antigravityx.ui.components.enableDialogWindowBlur
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
@@ -123,15 +128,28 @@ fun SessionDrawer(
         modifier = modifier
             .widthIn(min = 280.dp, max = 316.dp)
             .fillMaxHeight(),
-        drawerContainerColor = colors.surfaceGlassElevated,
+        drawerContainerColor = Color.Transparent,
         drawerContentColor = colors.textPrimary,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
+        val backdropState = LocalAgxBackdropState.current
+        Box(modifier = Modifier.fillMaxHeight()) {
+            AgxSampledGlassBackdrop(
+                backdropState = backdropState,
+                modifier = Modifier.matchParentSize(),
+                blurRadiusPx = 46f,
+                tintColor = colors.surfaceGlassElevated.copy(alpha = 1f),
+                tintAlpha = if (colors.isDark) 0.78f else 0.76f,
+                fallbackAlpha = 0.94f,
+                foundationColor = colors.canvas,
+                sheenAlpha = if (colors.isDark) 0.10f else 0.16f,
+                blurEnabled = !reducedMotion,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
             DrawerHeader(
                 connectionState = connectionState,
                 reducedMotion = reducedMotion,
@@ -259,6 +277,7 @@ fun SessionDrawer(
                     onOpenSettings()
                 },
             )
+        }
         }
     }
 
@@ -774,6 +793,10 @@ private fun RenameSessionDialog(
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
         title = {
+            val view = LocalView.current
+            LaunchedEffect(view) {
+                enableDialogWindowBlur((view.parent as? DialogWindowProvider)?.window)
+            }
             Text(
                 text = "Rename session",
                 style = MaterialTheme.typography.titleMedium,
@@ -835,6 +858,10 @@ private fun DeleteSessionDialog(
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
         title = {
+            val view = LocalView.current
+            LaunchedEffect(view) {
+                enableDialogWindowBlur((view.parent as? DialogWindowProvider)?.window)
+            }
             Text(
                 text = "Delete session?",
                 style = MaterialTheme.typography.titleMedium,

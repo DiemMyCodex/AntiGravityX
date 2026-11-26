@@ -169,7 +169,6 @@ fun ComposerBar(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     var isFocused by remember { mutableStateOf(false) }
-    var manualSlashOpen by remember { mutableStateOf(false) }
     var attachMenuOpen by remember { mutableStateOf(false) }
     var dismissedSlashText by remember { mutableStateOf<String?>(null) }
 
@@ -186,8 +185,7 @@ fun ComposerBar(
     val latestCanSend by rememberUpdatedState(canSend)
 
     val isTypingSlash = text.startsWith("/") && !text.contains(' ') && !text.contains('\n')
-    val slashPopupVisible = availableCommands.isNotEmpty() &&
-        (manualSlashOpen || (isTypingSlash && dismissedSlashText != text))
+    val slashPopupVisible = availableCommands.isNotEmpty() && isTypingSlash && dismissedSlashText != text
     val slashQuery = if (isTypingSlash) text.removePrefix("/") else ""
 
     LaunchedEffect(textFieldState) {
@@ -320,12 +318,10 @@ fun ComposerBar(
                 commands = availableCommands,
                 query = slashQuery,
                 onSelectCommand = { cmd ->
-                    manualSlashOpen = false
                     dismissedSlashText = null
                     onTextChange("/${cmd.name} ")
                 },
                 onDismiss = {
-                    manualSlashOpen = false
                     if (isTypingSlash) {
                         dismissedSlashText = text
                     }
@@ -439,7 +435,6 @@ fun ComposerBar(
                         ),
                         onKeyboardAction = KeyboardActionHandler { performDefaultAction ->
                             if (latestCanSend) {
-                                manualSlashOpen = false
                                 latestOnSend()
                             } else {
                                 performDefaultAction()
@@ -450,41 +445,23 @@ fun ComposerBar(
 
                 Spacer(modifier = Modifier.height(AgxSpacing.xxs))
 
-                // Single slim bottom action row calibrated for 360dp-390dp width
+                // Single slim bottom action row calibrated for 360dp-390dp width (slash & mode buttons removed)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     AttachTriggerPill(
                         isMenuOpen = attachMenuOpen,
                         attachmentCount = pendingAttachments.size,
                         onToggleMenu = {
-                            manualSlashOpen = false
                             attachMenuOpen = !attachMenuOpen
-                        },
-                    )
-
-                    SlashTriggerPill(
-                        isOpen = slashPopupVisible,
-                        onClick = {
-                            attachMenuOpen = false
-                            if (slashPopupVisible) {
-                                manualSlashOpen = false
-                                if (isTypingSlash) {
-                                    dismissedSlashText = text
-                                }
-                            } else {
-                                dismissedSlashText = null
-                                manualSlashOpen = true
-                            }
                         },
                     )
 
                     ModelChip(
                         model = selectedModel,
                         baseName = cleanModelName,
-                        effort = selectedEffort,
                         isPickerOpen = isModelPickerOpen,
                         onClick = {
                             attachMenuOpen = false
@@ -508,17 +485,11 @@ fun ComposerBar(
                         onRefreshQuota = onRefreshQuota,
                     )
 
-                    AgentModePill(
-                        mode = agentMode,
-                        onClick = onCycleAgentMode,
-                    )
-
                     SendStopButton(
                         isActive = turnState.isActive,
                         canSend = canSend,
                         onSend = {
                             attachMenuOpen = false
-                            manualSlashOpen = false
                             onSend()
                         },
                         onCancel = onCancel,
@@ -853,93 +824,9 @@ private fun InlineAttachBar(
 }
 
 @Composable
-private fun SlashTriggerPill(
-    isOpen: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.90f,
-    )
-    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-
-    val bgColor by animateColorAsState(
-        targetValue = if (isOpen) {
-            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
-        } else {
-            colors.surfaceSubtle
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_slash_bg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isOpen) colors.accentPrimary.copy(alpha = 0.55f) else colors.borderHairline,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_slash_border",
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (isOpen) {
-            if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-        } else {
-            colors.textSecondary
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_slash_text",
-    )
-
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            )
-            .semantics {
-                contentDescription = if (isOpen) "Close slash commands" else "Open slash commands"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 30.dp, height = 30.dp)
-                .clip(shape)
-                .background(bgColor)
-                .border(width = 1.dp, color = borderColor, shape = shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "/",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = labelColor,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
 private fun ModelChip(
     model: ModelInfo?,
     baseName: String,
-    effort: EffortLevel,
     isPickerOpen: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -960,7 +847,6 @@ private fun ModelChip(
         label = "agx_model_chevron_rotation",
     )
     val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-    val effortColor = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
 
     Box(
         modifier = modifier
@@ -979,172 +865,63 @@ private fun ModelChip(
                 },
             )
             .semantics {
-                contentDescription = "Model $baseName, effort ${effort.label}"
+                contentDescription = "Model $baseName"
             },
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(34.dp)
                 .clip(shape)
                 .background(colors.surfaceSubtle)
                 .border(width = 1.dp, color = colors.borderHairline, shape = shape)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ModelFamilyGlyph(
                 family = model?.family.orEmpty(),
                 modelId = model?.id.orEmpty(),
                 isSelected = true,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(14.dp),
             )
+            Spacer(modifier = Modifier.width(6.dp))
+            AnimatedContent(
+                targetState = baseName,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(AgxMotion.snappySpring()) + slideInVertically(AgxMotion.snappySpring()) { it / 3 }) togetherWith
+                            (fadeOut(AgxMotion.snappySpring()) + slideOutVertically(AgxMotion.snappySpring()) { -it / 3 })
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = "agx_model_chip_name",
+            ) { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = baseName,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-                text = effort.label,
-                style = AgxTextStyles.badge.copy(
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = effortColor,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Spacer(modifier = Modifier.width(1.dp))
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "Choose model",
                 tint = colors.textMuted,
                 modifier = Modifier
-                    .size(13.dp)
+                    .size(15.dp)
                     .graphicsLayer {
                         rotationZ = chevronRotation
                     },
             )
-        }
-    }
-}
-
-@Composable
-private fun AgentModePill(
-    mode: AgentMode,
-    onClick: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.94f,
-    )
-    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-    val highlight = mode != AgentMode.DEFAULT
-
-    val bgColor by animateColorAsState(
-        targetValue = if (highlight) {
-            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.12f)
-        } else {
-            colors.surfaceSubtle
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_mode_bg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (highlight) colors.accentPrimary.copy(alpha = 0.50f) else colors.borderHairline,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_mode_border",
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (highlight) {
-            if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-        } else {
-            colors.textSecondary
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_mode_text",
-    )
-
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            )
-            .semantics { contentDescription = "Agent mode: ${mode.label}" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .clip(shape)
-                .background(bgColor)
-                .border(width = 1.dp, color = borderColor, shape = shape)
-                .padding(horizontal = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(
-                targetState = mode,
-                transitionSpec = {
-                    if (reducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(
-                            animationSpec = AgxMotion.snappySpring(),
-                        ) + slideInVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            initialOffsetY = { it / 2 },
-                        )) togetherWith (fadeOut(
-                            animationSpec = AgxMotion.snappySpring(),
-                        ) + slideOutVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetOffsetY = { -it / 2 },
-                        ))
-                    }
-                },
-                label = "agx_agent_mode_switch",
-            ) { currentMode ->
-                val shortLabel = when (currentMode) {
-                    AgentMode.DEFAULT -> "Fast"
-                    AgentMode.ACCEPT_EDITS -> "Edits"
-                    AgentMode.AUTO -> "Turbo"
-                    AgentMode.PLAN -> "Plan"
-                }
-                Text(
-                    text = shortLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = textColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
         }
     }
 }

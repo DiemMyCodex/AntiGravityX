@@ -320,6 +320,99 @@ export function writeTokenFile(tokenPath, token) {
 }
 
 /**
+ * Reuse an existing valid persisted bridge token on disk so Android stays paired
+ * across bridge restarts unless explicitly rotated or overridden.
+ * @param {string | null | undefined} tokenPath
+ * @param {string | null | undefined} explicitToken
+ * @param {boolean} [rotate]
+ * @returns {string}
+ */
+export function resolveOrGenerateToken(tokenPath, explicitToken, rotate = false) {
+  const override = String(explicitToken ?? '').trim();
+  if (override) return override;
+  if (!rotate && tokenPath) {
+    try {
+      const existing = fs.readFileSync(tokenPath, 'utf8').trim();
+      if (/^[A-Za-z0-9._~+/=-]{32,256}$/.test(existing)) {
+        return existing;
+      }
+    } catch {
+      // No valid persisted token yet
+    }
+  }
+  return generateSessionToken();
+}
+
+/**
+ * Read real `orchestrator: { planner, executor }` from `${agyHomeDir}/settings.json`.
+ * @param {string | null | undefined} agyHomeDir
+ * @returns {{ planner: string, executor: string }}
+ */
+export function readOrchestratorSettings(agyHomeDir) {
+  if (!agyHomeDir) return { planner: '', executor: '' };
+  const settingsPath = path.join(agyHomeDir, 'settings.json');
+  try {
+    const raw = fs.readFileSync(settingsPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const orch = parsed && typeof parsed.orchestrator === 'object' && parsed.orchestrator
+      ? parsed.orchestrator
+      : {};
+    return {
+      planner: typeof orch.planner === 'string' ? orch.planner.trim() : '',
+      executor: typeof orch.executor === 'string' ? orch.executor.trim() : '',
+    };
+  } catch {
+    return { planner: '', executor: '' };
+  }
+}
+
+/**
+ * Atomically update `orchestrator: { planner, executor }` inside `${agyHomeDir}/settings.json`
+ * while preserving all unrelated CLI settings and enforcing 0600 permissions.
+ * @param {string | null | undefined} agyHomeDir
+ * @param {{ planner?: string, executor?: string }} patch
+ * @returns {{ planner: string, executor: string }}
+ */
+export function writeOrchestratorSettings(agyHomeDir, patch) {
+  const current = readOrchestratorSettings(agyHomeDir);
+  const next = {
+    planner: typeof patch?.planner === 'string' && patch.planner.trim()
+      ? patch.planner.trim().slice(0, 200)
+      : current.planner,
+    executor: typeof patch?.executor === 'string' && patch.executor.trim()
+      ? patch.executor.trim().slice(0, 200)
+      : current.executor,
+  };
+  if (!agyHomeDir) return next;
+
+  const settingsPath = path.join(agyHomeDir, 'settings.json');
+  let rootObj = {};
+  try {
+    const raw = fs.readFileSync(settingsPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      rootObj = parsed;
+    }
+  } catch {
+    // Start with empty object if settings.json does not exist yet
+  }
+
+  rootObj.orchestrator = {
+    ...(rootObj.orchestrator && typeof rootObj.orchestrator === 'object' ? rootObj.orchestrator : {}),
+    planner: next.planner,
+    executor: next.executor,
+  };
+
+  fs.mkdirSync(agyHomeDir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${settingsPath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(rootObj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.chmodSync(tmpPath, 0o600);
+  fs.renameSync(tmpPath, settingsPath);
+  fs.chmodSync(settingsPath, 0o600);
+  return next;
+}
+
+/**
  * Constant-time token comparison.
  * @param {string} expected
  * @param {string | null | undefined} candidate
@@ -501,6 +594,12 @@ export function normalizeEventForWs(evt, ctx = {}) {
       const effort = String(evt.effort ?? evt.thought_level ?? extracted.effort ?? '').trim().toLowerCase();
       const rawMode = String(evt.mode ?? evt.modeId ?? evt.currentModeId ?? extracted.mode ?? '').trim();
       const mode = rawMode ? normalizeAcpMode(rawMode) : '';
+      const orchestrator = evt.orchestrator && typeof evt.orchestrator === 'object'
+        ? {
+            planner: String(evt.orchestrator.planner ?? '').trim(),
+            executor: String(evt.orchestrator.executor ?? '').trim(),
+          }
+        : null;
       return {
         type: 'config.updated',
         sessionId,
@@ -508,6 +607,7 @@ export function normalizeEventForWs(evt, ctx = {}) {
         ...(modelId ? { modelId } : {}),
         ...(effort ? { effort } : {}),
         ...(mode ? { mode } : {}),
+        ...(orchestrator ? { orchestrator } : {}),
       };
     }
 
@@ -1053,6 +1153,7 @@ export function createBridgeServer(options = {}) {
     modelId: '',
     effort: 'medium',
     mode: 'default',
+    orchestrator: readOrchestratorSettings(agyHomeDir),
     authenticated: false,
     agyVersion: '',
     protocolVersion: 1,
@@ -1246,6 +1347,7 @@ export function createBridgeServer(options = {}) {
    */
   function buildStateSync() {
     const acpStatus = acpClient.getStatus();
+    state.orchestrator = readOrchestratorSettings(agyHomeDir);
     return {
       type: 'state.sync',
       sessionId: state.sessionId,
@@ -1253,6 +1355,7 @@ export function createBridgeServer(options = {}) {
       modelId: state.modelId,
       effort: state.effort,
       mode: state.mode,
+      orchestrator: state.orchestrator,
       authenticated: state.authenticated,
       agyVersion: acpStatus.agentInfo?.version ?? state.agyVersion,
       sessions: state.sessions,
@@ -1674,10 +1777,24 @@ export function createBridgeServer(options = {}) {
           break;
         }
 
+        case 'orchestrator.config':
         case 'session.config': {
           const nextModelId = msg.modelId ? String(msg.modelId) : '';
           const nextEffort = msg.effort ? String(msg.effort).toLowerCase() : '';
           const nextMode = msg.mode ? normalizeAcpMode(msg.mode) : '';
+
+          if (msg.orchestrator && typeof msg.orchestrator === 'object') {
+            const planner = typeof msg.orchestrator.planner === 'string' ? msg.orchestrator.planner.trim() : '';
+            const executor = typeof msg.orchestrator.executor === 'string' ? msg.orchestrator.executor.trim() : '';
+            if (planner || executor) {
+              state.orchestrator = writeOrchestratorSettings(agyHomeDir, { planner, executor });
+              broadcast({
+                type: 'config.updated',
+                sessionId: state.sessionId || '',
+                orchestrator: state.orchestrator,
+              });
+            }
+          }
 
           if (nextModelId) state.modelId = nextModelId;
           if (nextEffort) state.effort = nextEffort;
@@ -1745,6 +1862,12 @@ export function createBridgeServer(options = {}) {
           badge: m.badge ?? null,
         }));
         sendJsonResponse(res, 200, { models });
+        return;
+      }
+
+      if (req.method === 'GET' && parsedUrl.pathname === '/orchestrator') {
+        state.orchestrator = readOrchestratorSettings(agyHomeDir);
+        sendJsonResponse(res, 200, { ok: true, orchestrator: state.orchestrator });
         return;
       }
 

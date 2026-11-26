@@ -149,6 +149,13 @@ data class ModelsResponseDto(
 
 @Immutable
 @Serializable
+data class OrchestratorConfig(
+    val planner: String = "",
+    val executor: String = "",
+)
+
+@Immutable
+@Serializable
 data class QuotaBucket(
     val group: String,
     val windowLabel: String,
@@ -350,6 +357,7 @@ sealed interface BridgeEvent {
         val modelId: String = "",
         val effort: EffortLevel = EffortLevel.MEDIUM,
         val mode: AgentMode = AgentMode.DEFAULT,
+        val orchestrator: OrchestratorConfig = OrchestratorConfig(),
         val authenticated: Boolean = false,
         val agyVersion: String = "",
         val sessions: ImmutableList<SessionSummary> = persistentListOf(),
@@ -382,6 +390,7 @@ sealed interface BridgeEvent {
         val modelId: String = "",
         val effort: EffortLevel? = null,
         val mode: AgentMode? = null,
+        val orchestrator: OrchestratorConfig? = null,
     ) : BridgeEvent
 
     @Immutable

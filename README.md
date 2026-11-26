@@ -27,23 +27,20 @@ Native Android 16 (API 36) Kotlin + Jetpack Compose optical client for the offic
 
 ## Quick Start (3 Steps / 3 Buoc Cai Dat)
 
-### Step 1: Start Local Bridge in Termux / Ubuntu Proot
-1. Copy `scripts/termux-start-bridge.sh` into `~/.antigravityx/termux-start-bridge.sh` in Termux and mark executable (`chmod +x`).
-2. Ensure `allow-external-apps=true` is enabled in `~/.termux/termux.properties` (so the Android app can wake the bridge via `com.termux.RUN_COMMAND`).
-3. Start the bridge inside Ubuntu proot (or tap **Wake Termux** in the app):
-   ```bash
-   node bridge/bin/agx-bridge.mjs
-   ```
-   The bridge binds strictly to `127.0.0.1:47291` and writes a 32-byte random session token (mode `0600`) to `~/.gemini/antigravityx/bridge.token`.
+### Step 1: One-Command Bridge Setup in Termux / Ubuntu Proot
+Run the guided setup script once inside Termux (or Ubuntu proot):
+```bash
+bash /root/workspaces/AntiGravityX/scripts/termux-setup.sh
+```
+This automatically enables `allow-external-apps=true` in `~/.termux/termux.properties`, installs `~/.antigravityx/termux-start-bridge.sh` (plus Termux:Boot auto-start), binds the loopback bridge to `127.0.0.1:47291`, persists a `0600` token at `~/.gemini/antigravityx/bridge.token` across restarts, and triggers `antigravityx://pair?token=...` (or copies the pairing URI to your clipboard).
 
 ### Step 2: Install APK from GitHub Actions
 1. Open the repository **Actions** tab and select the latest green **Android 16 APK CI** workflow run.
 2. Download the `antigravityx-apk` artifact (`app-debug.apk`) and install it on Android 12-16 (API 31-36).
 
 ### Step 3: Connect & Sign In with Google OAuth
-1. Open **AntiGravityX** on Android.
-2. If prompted for the local session token, paste the contents of `~/.gemini/antigravityx/bridge.token`.
-3. Tap **Sign in with Google** to launch the official `agy acp --login` flow in Chrome Custom Tabs. No third-party OAuth proxies or token extraction are used.
+1. Open **AntiGravityX** on Android — use **1-Tap Auto-Pair & Wake Termux**, **Copy 1-Line Setup**, or tap **Paste Token** if the pairing link was copied.
+2. Tap **Sign in with Google** to launch the official `agy acp --login` flow in Chrome Custom Tabs. No third-party OAuth proxies or token extraction are used.
 
 ## Verified Commands
 

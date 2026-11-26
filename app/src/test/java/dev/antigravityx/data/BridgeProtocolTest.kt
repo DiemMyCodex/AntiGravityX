@@ -6,6 +6,7 @@ import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.ToolCallStatus
 import kotlinx.collections.immutable.persistentListOf
@@ -674,5 +675,48 @@ class BridgeProtocolTest {
         assertFalse(errDto.ok)
         assertEquals("agy quota unavailable", errDto.error)
         assertTrue(errDto.buckets.isEmpty())
+    }
+
+    @Test
+    fun parseOrchestratorAndPairingToken_decodesStateSyncAndDeepLinks() {
+        val stateSync = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "state.sync",
+              "sessionId": "s-orch",
+              "modelId": "gemini-pro-orchestrator-neon",
+              "effort": "high",
+              "mode": "accept-edits",
+              "orchestrator": {
+                "planner": "Claude Opus 5.5 (High)",
+                "executor": "Gemini 4 Hydrogen (High)"
+              },
+              "authenticated": true
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.StateSync
+
+        assertEquals("Claude Opus 5.5 (High)", stateSync.orchestrator.planner)
+        assertEquals("Gemini 4 Hydrogen (High)", stateSync.orchestrator.executor)
+
+        val cfg = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "config.updated",
+              "sessionId": "s-orch",
+              "orchestrator": {
+                "planner": "Gemini 4 Neon (XHigh)",
+                "executor": "Gemini 4 Carbon (Medium)"
+              }
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ConfigUpdated
+
+        assertEquals(OrchestratorConfig("Gemini 4 Neon (XHigh)", "Gemini 4 Carbon (Medium)"), cfg.orchestrator)
+
+        val hex = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        assertEquals(hex, BridgeProtocol.extractPairingToken("antigravityx://pair?token=$hex"))
+        assertEquals(hex, BridgeProtocol.extractPairingToken("  $hex  "))
+        assertNull(BridgeProtocol.extractPairingToken("short"))
     }
 }

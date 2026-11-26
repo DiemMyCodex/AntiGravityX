@@ -5,29 +5,37 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,46 +44,62 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.data.BridgeProtocol
+import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
+import dev.antigravityx.ui.components.AgxFrostedBottomSheet
+import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
@@ -85,8 +109,14 @@ import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Obsidian-Prism frosted glass Control Studio for Agent Mode, Optical Theme gallery
+ * with live mini-UI previews, custom Backdrop Opacity slider, Motion toggle, and
+ * zero-friction Termux / Bridge pairing actions.
+ */
 @Composable
 fun SettingsSheet(
     currentPreset: ThemePreset,
@@ -100,372 +130,838 @@ fun SettingsSheet(
     onCheckCliUpdate: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    agentMode: AgentMode = AgentMode.DEFAULT,
+    onSelectAgentMode: (AgentMode) -> Unit = {},
+    hasBridgeToken: Boolean = false,
+    onAutoPairAndWake: (() -> Unit)? = null,
+    onCopySetupCommand: (() -> Unit)? = null,
+    onOpenTokenPairing: (() -> Unit)? = null,
     wallpaperOpacity: Float = 1f,
     onWallpaperOpacityChange: ((Float) -> Unit)? = null,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val colors = AgxTheme.colors
-    val sheetShape = remember {
-        RoundedCornerShape(
-            topStart = AgxRadius.sheet.coerceAtLeast(0.dp),
-            topEnd = AgxRadius.sheet.coerceAtLeast(0.dp),
-        )
-    }
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
 
-    ModalBottomSheet(
+    AgxFrostedBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
-        shape = sheetShape,
-        containerColor = colors.surfaceGlassElevated,
-        contentColor = colors.textPrimary,
-        scrimColor = colors.scrim,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 640.dp)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = AgxSpacing.lg)
                 .padding(bottom = AgxSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(AgxSpacing.lg),
         ) {
+            // Studio Header with glowing icon, live connection badge, and circular close pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "Optical appearance and local bridge",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = AgxSpacing.minTapTarget,
-                        minHeight = AgxSpacing.minTapTarget,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close settings",
-                        tint = colors.textSecondary,
-                    )
-                }
-            }
-
-            // 1. 4-Preset Optical Theme Selector
-            SectionLabel(title = "Optical Theme")
-            Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
-                ) {
-                    ThemePresetCard(
-                        preset = ThemePreset.CrystalLight,
-                        selected = currentPreset == ThemePreset.CrystalLight,
-                        onSelect = { onSelectPreset(ThemePreset.CrystalLight) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ThemePresetCard(
-                        preset = ThemePreset.AlbumWarm,
-                        selected = currentPreset == ThemePreset.AlbumWarm,
-                        onSelect = { onSelectPreset(ThemePreset.AlbumWarm) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
-                ) {
-                    ThemePresetCard(
-                        preset = ThemePreset.ObsidianDark,
-                        selected = currentPreset == ThemePreset.ObsidianDark,
-                        onSelect = { onSelectPreset(ThemePreset.ObsidianDark) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ThemePresetCard(
-                        preset = ThemePreset.CharcoalWarm,
-                        selected = currentPreset == ThemePreset.CharcoalWarm,
-                        onSelect = { onSelectPreset(ThemePreset.CharcoalWarm) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            // 2. Motion & Backdrop Preferences
-            SectionLabel(title = "Motion & Backdrop")
-            val reducedMotion = AgxTheme.reducedMotion
-            val haptic = LocalHapticFeedback.current
-            SettingsCardContainer {
-                if (onWallpaperOpacityChange != null) {
-                    val percent = (wallpaperOpacity.coerceIn(0f, 1f) * 100f).roundToInt()
-                    val sliderInteraction = remember { MutableInteractionSource() }
-                    val isDragging by sliderInteraction.collectIsDraggedAsState()
-                    val badgeScale by animateFloatAsState(
-                        targetValue = if (isDragging && !reducedMotion) 1.08f else 1f,
-                        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
-                        label = "settings_slider_badge_scale",
-                    )
-                    val badgeBg by animateColorAsState(
-                        targetValue = if (isDragging) {
-                            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
-                        } else {
-                            colors.surfaceHover
-                        },
-                        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-                        label = "settings_slider_badge_bg",
-                    )
-                    val badgeTextColor by animateColorAsState(
-                        targetValue = if (isDragging) colors.accentPrimary else colors.textSecondary,
-                        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-                        label = "settings_slider_badge_text",
-                    )
-                    val badgeShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Backdrop Opacity",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textPrimary,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .graphicsLayer {
-                                        scaleX = badgeScale
-                                        scaleY = badgeScale
-                                        shape = badgeShape
-                                        clip = true
-                                    }
-                                    .background(badgeBg)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = "$percent%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = badgeTextColor,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Slider(
-                            value = wallpaperOpacity.coerceIn(0f, 1f),
-                            onValueChange = onWallpaperOpacityChange,
-                            valueRange = 0f..1f,
-                            interactionSource = sliderInteraction,
-                            colors = SliderDefaults.colors(
-                                thumbColor = colors.accentPrimary,
-                                activeTrackColor = colors.accentPrimary,
-                                inactiveTrackColor = colors.borderHairline,
-                            ),
-                        )
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-                }
-
-                val motionRowInteraction = remember { MutableInteractionSource() }
-                val motionRowPressed by motionRowInteraction.collectIsPressedAsState()
-                val motionRowScale by rememberPressScaleState(
-                    pressed = motionRowPressed,
-                    reducedMotion = reducedMotion,
-                    pressedScale = 0.985f,
-                )
-                val motionRowBg by animateColorAsState(
-                    targetValue = if (reducedMotionOverride) {
-                        colors.accentPrimary.copy(alpha = if (colors.isDark) 0.10f else 0.06f)
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-                    label = "settings_motion_row_bg",
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = AgxSpacing.minTapTarget)
-                        .graphicsLayer {
-                            scaleX = motionRowScale
-                            scaleY = motionRowScale
-                        }
-                        .background(motionRowBg)
-                        .clickable(
-                            interactionSource = motionRowInteraction,
-                            indication = null,
-                            role = Role.Switch,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleReducedMotion(!reducedMotionOverride)
-                            },
-                        )
-                        .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = AgxSpacing.md),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-                        ) {
-                            Text(
-                                text = "Reduced Motion",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textPrimary,
+                            .size(38.dp)
+                            .background(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        colors.accentPrismBlue.copy(alpha = 0.24f),
+                                        colors.accentPrimary.copy(alpha = 0.24f),
+                                    ),
+                                ),
+                                shape = RoundedCornerShape(AgxRadius.sm),
                             )
-                            AnimatedContent(
-                                targetState = reducedMotionOverride,
-                                transitionSpec = {
-                                    if (reducedMotion) {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    } else {
-                                        (fadeIn(AgxMotion.snappySpec(false)) + scaleIn(AgxMotion.snappySpec(false), 0.85f)) togetherWith
-                                            (fadeOut(AgxMotion.snappySpec(false)) + scaleOut(AgxMotion.snappySpec(false), 0.85f))
-                                    }
-                                },
-                                label = "settings_reduced_motion_badge",
-                            ) { active ->
-                                Text(
-                                    text = if (active) "On" else "Off",
-                                    style = AgxTextStyles.badge,
-                                    color = if (active) colors.accentPrimary else colors.textMuted,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Snap transitions and freeze ambient shader effects",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
+                            .border(
+                                width = 1.dp,
+                                color = colors.accentPrimary.copy(alpha = 0.42f),
+                                shape = RoundedCornerShape(AgxRadius.sm),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    Switch(
-                        checked = reducedMotionOverride,
-                        onCheckedChange = { enabled ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleReducedMotion(enabled)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.textOnAccent,
-                            checkedTrackColor = colors.accentPrimary,
-                            uncheckedThumbColor = colors.textSecondary,
-                            uncheckedTrackColor = colors.surfaceHover,
-                            uncheckedBorderColor = colors.borderHairline,
-                        ),
-                    )
-                }
-            }
-
-            // 3. Bridge Connection & OAuth Status
-            SectionLabel(title = "Local Bridge")
-            SettingsCardContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(AgxSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}",
-                            style = AgxTextStyles.codeInline.copy(fontWeight = FontWeight.SemiBold),
+                            text = "Control Studio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
                             maxLines = 1,
+                        )
+                        Text(
+                            text = "Agent behavior, optical glass & bridge",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(AgxSpacing.sm))
-                        BridgeStatusBadge(connectionState = connectionState)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
-                    ) {
-                        KeyValueChip(
-                            label = "agy",
-                            value = healthStatus?.agyVersion?.ifBlank { "--" } ?: "--",
-                            modifier = Modifier.weight(1f),
-                        )
-                        KeyValueChip(
-                            label = "ACP",
-                            value = healthStatus?.let { "v${it.protocolVersion}" } ?: "--",
-                            modifier = Modifier.weight(1f),
-                        )
-                        KeyValueChip(
-                            label = "Auth",
-                            value = when {
-                                healthStatus == null -> "Unknown"
-                                healthStatus.authenticated -> "Active"
-                                else -> "Sign in"
-                            },
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    BridgeStatusBadge(connectionState = connectionState)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceSubtle.copy(alpha = 0.80f))
+                            .border(1.dp, colors.borderHairline, CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDismiss()
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close settings",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Lock,
-                    title = "Re-authenticate Google OAuth",
-                    subtitle = "Launch official agy acp --login in Chrome Custom Tabs",
-                    onClick = onReauthenticateOAuth,
-                )
+            // 1. Agent Mode (moved cleanly out of ComposerBar)
+            StaggeredSectionReveal(index = 0, reducedMotion = reducedMotion) {
+                Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                    SectionHeader(
+                        title = "Agent Mode",
+                        subtitle = "Execution policy",
+                    )
+                    AgentModeSegmentedCard(
+                        selectedMode = agentMode,
+                        onSelectMode = onSelectAgentMode,
+                    )
+                }
+            }
 
-                HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+            // 2. Optical Theme Studio Gallery with mini UI preview
+            StaggeredSectionReveal(index = 1, reducedMotion = reducedMotion) {
+                Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                    SectionHeader(
+                        title = "Optical Theme",
+                        subtitle = currentPreset.displayName,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                        ) {
+                            ThemePresetCard(
+                                preset = ThemePreset.CrystalLight,
+                                selected = currentPreset == ThemePreset.CrystalLight,
+                                onSelect = { onSelectPreset(ThemePreset.CrystalLight) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ThemePresetCard(
+                                preset = ThemePreset.AlbumWarm,
+                                selected = currentPreset == ThemePreset.AlbumWarm,
+                                onSelect = { onSelectPreset(ThemePreset.AlbumWarm) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                        ) {
+                            ThemePresetCard(
+                                preset = ThemePreset.ObsidianDark,
+                                selected = currentPreset == ThemePreset.ObsidianDark,
+                                onSelect = { onSelectPreset(ThemePreset.ObsidianDark) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ThemePresetCard(
+                                preset = ThemePreset.CharcoalWarm,
+                                selected = currentPreset == ThemePreset.CharcoalWarm,
+                                onSelect = { onSelectPreset(ThemePreset.CharcoalWarm) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Terminal,
-                    title = "Wake Termux Bridge",
-                    subtitle = "Dispatch RUN_COMMAND to start loopback bridge in proot",
-                    onClick = onWakeTermuxBridge,
-                )
+            // 3. Atmosphere & Motion
+            StaggeredSectionReveal(index = 2, reducedMotion = reducedMotion) {
+                Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                    SectionHeader(
+                        title = "Atmosphere & Motion",
+                        subtitle = if (reducedMotionOverride) "Reduced" else "120fps GPU",
+                    )
+                    SettingsCardContainer {
+                        if (onWallpaperOpacityChange != null) {
+                            OpticalOpacitySliderRow(
+                                opacity = wallpaperOpacity,
+                                onOpacityChange = onWallpaperOpacityChange,
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                        }
 
-                HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                        ReducedMotionRow(
+                            enabled = reducedMotionOverride,
+                            onToggle = onToggleReducedMotion,
+                        )
+                    }
+                }
+            }
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Update,
-                    title = "Check CLI Update",
-                    subtitle = buildUpdateSubtitle(healthStatus),
-                    onClick = onCheckCliUpdate,
-                )
+            // 4. Local Bridge & Quick Termux Pairing Hub
+            StaggeredSectionReveal(index = 3, reducedMotion = reducedMotion) {
+                Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                    SectionHeader(
+                        title = "Local Bridge & Pairing",
+                        subtitle = if (hasBridgeToken) "Token saved" else "Pair required",
+                    )
+                    SettingsCardContainer {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AgxSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    OndaOrbitalPulse(
+                                        isActive = connectionState is ConnectionState.Connecting ||
+                                            connectionState is ConnectionState.WakingTermux,
+                                        color = when (connectionState) {
+                                            ConnectionState.Ready -> colors.success
+                                            is ConnectionState.Error -> colors.error
+                                            is ConnectionState.AuthRequired -> colors.warning
+                                            else -> colors.accentPrismBlue
+                                        },
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}",
+                                        style = AgxTextStyles.codeInline.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OpticalPill(
+                                    containerColor = colors.surfaceGlass,
+                                    borderColor = colors.borderHairline,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = if (hasBridgeToken) "0600 Token" else "No Token",
+                                        style = AgxTextStyles.badge,
+                                        color = if (hasBridgeToken) colors.success else colors.warning,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                            ) {
+                                KeyValueChip(
+                                    label = "agy",
+                                    value = healthStatus?.agyVersion?.ifBlank { "--" } ?: "--",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                KeyValueChip(
+                                    label = "ACP",
+                                    value = healthStatus?.let { "v${it.protocolVersion}" } ?: "--",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                KeyValueChip(
+                                    label = "OAuth",
+                                    value = when {
+                                        healthStatus == null -> "Unknown"
+                                        healthStatus.authenticated -> "Active"
+                                        else -> "Sign in"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            // 1-Tap Quick Pairing & Termux Action Bar
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                            ) {
+                                OpticalPill(
+                                    modifier = Modifier.weight(1f),
+                                    containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
+                                    borderColor = colors.accentPrimary.copy(alpha = 0.50f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        (onAutoPairAndWake ?: onWakeTermuxBridge).invoke()
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RocketLaunch,
+                                            contentDescription = null,
+                                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Auto-Pair & Wake",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                if (onCopySetupCommand != null) {
+                                    OpticalPill(
+                                        modifier = Modifier.weight(1f),
+                                        containerColor = colors.surfaceGlass,
+                                        borderColor = colors.borderHairline,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onCopySetupCommand()
+                                        },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Copy 1-Line Setup",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        if (onOpenTokenPairing != null) {
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Key,
+                                iconTint = colors.accentPrismBlue,
+                                title = "Bridge Pairing & Token",
+                                subtitle = "Paste pairing link, configure token, or open Termux",
+                                onClick = onOpenTokenPairing,
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                        }
+
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Lock,
+                            iconTint = colors.accentSecondary,
+                            title = "Re-authenticate Google OAuth",
+                            subtitle = "Launch official agy acp --login in Chrome Custom Tabs",
+                            onClick = onReauthenticateOAuth,
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Terminal,
+                            iconTint = colors.success,
+                            title = "Wake Termux Bridge",
+                            subtitle = "Dispatch RUN_COMMAND to start loopback bridge in proot",
+                            onClick = onWakeTermuxBridge,
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Update,
+                            iconTint = colors.warning,
+                            title = "Check CLI Update",
+                            subtitle = buildUpdateSubtitle(healthStatus),
+                            onClick = onCheckCliUpdate,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SectionLabel(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = AgxTheme.colors.textSecondary,
+private fun StaggeredSectionReveal(
+    index: Int,
+    reducedMotion: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            if (progress.value != 1f) progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (progress.value < 1f) {
+            val delayMs = (index.coerceIn(0, 6) * 35L)
+            if (delayMs > 0L) delay(delayMs)
+            progress.animateTo(1f, AgxMotion.ondaSpring())
+        }
+    }
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p.coerceIn(0f, 1f)
+            translationY = (1f - p) * 12.dp.toPx()
+        },
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    subtitle: String,
+) {
+    val colors = AgxTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            maxLines = 1,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun AgentModeSegmentedCard(
+    selectedMode: AgentMode,
+    onSelectMode: (AgentMode) -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val modes = AgentMode.entries
+    val selectedIdx = modes.indexOf(selectedMode).coerceAtLeast(0)
+
+    SettingsCardContainer {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(AgxSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(AgxRadius.sm))
+                    .background(colors.surfaceGlass.copy(alpha = if (colors.isDark) 0.65f else 0.75f))
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(AgxRadius.sm))
+                    .padding(4.dp),
+            ) {
+                val segmentWidth = maxWidth / modes.size
+                val targetOffset = segmentWidth * selectedIdx
+                val animatedOffset by animateDpAsState(
+                    targetValue = targetOffset,
+                    animationSpec = AgxMotion.ondaSpec(reducedMotion),
+                    label = "agent_mode_pill_offset",
+                )
+
+                // Sliding glowing optical indicator pill
+                Box(
+                    modifier = Modifier
+                        .offset(x = animatedOffset)
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(AgxRadius.xs))
+                        .background(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.30f else 0.16f),
+                                    colors.accentPrimary.copy(alpha = if (colors.isDark) 0.34f else 0.20f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = colors.accentPrimary.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(AgxRadius.xs),
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    modes.forEach { mode ->
+                        val isActive = mode == selectedMode
+                        val label = when (mode) {
+                            AgentMode.DEFAULT -> "Fast"
+                            AgentMode.ACCEPT_EDITS -> "Edits"
+                            AgentMode.AUTO -> "Turbo"
+                            AgentMode.PLAN -> "Plan"
+                        }
+                        val icon = when (mode) {
+                            AgentMode.DEFAULT -> Icons.Rounded.Speed
+                            AgentMode.ACCEPT_EDITS -> Icons.Rounded.EditNote
+                            AgentMode.AUTO -> Icons.Rounded.Bolt
+                            AgentMode.PLAN -> Icons.Rounded.Map
+                        }
+                        val textColor by animateColorAsState(
+                            targetValue = if (isActive) {
+                                if (colors.isDark) colors.textPrimary else colors.accentPrimary
+                            } else {
+                                colors.textSecondary
+                            },
+                            animationSpec = AgxMotion.snappySpec(reducedMotion),
+                            label = "agent_mode_text_$label",
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(AgxRadius.xs))
+                                .clickable(
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectMode(mode)
+                                    },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = textColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = textColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = selectedMode,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(AgxMotion.snappySpring()) + slideInVertically(AgxMotion.snappySpring()) { it / 3 }) togetherWith
+                            (fadeOut(AgxMotion.snappySpring()) + slideOutVertically(AgxMotion.snappySpring()) { -it / 3 })
+                    }
+                },
+                label = "agent_mode_desc",
+            ) { mode ->
+                val desc = when (mode) {
+                    AgentMode.DEFAULT -> "Fast (Default) — prompts for approval on file edits and shell commands."
+                    AgentMode.ACCEPT_EDITS -> "Edits — auto-approves file edits while still asking before commands."
+                    AgentMode.AUTO -> "Turbo — autonomous execution with minimal confirmation interruptions."
+                    AgentMode.PLAN -> "Plan — prioritizes architecture and planning before modifying files."
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AgxSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpticalOpacitySliderRow(
+    opacity: Float,
+    onOpacityChange: (Float) -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val clamped = opacity.coerceIn(0f, 1f)
+    val percent = (clamped * 100f).roundToInt()
+    val latestOnChange by rememberUpdatedState(onOpacityChange)
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    val thumbSizeDp = 20.dp
+    val thumbSizePx = with(density) { thumbSizeDp.toPx() }
+    val badgeShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Backdrop Aura Opacity",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary,
+            )
+            Box(
+                modifier = Modifier
+                    .clip(badgeShape)
+                    .background(colors.accentPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.12f))
+                    .border(1.dp, colors.accentPrimary.copy(alpha = 0.40f), badgeShape)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "$percent%",
+                    style = AgxTextStyles.badge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(AgxSpacing.xs))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 40.dp)
+                .onSizeChanged { trackWidthPx = it.width }
+                .pointerInput(trackWidthPx) {
+                    if (trackWidthPx <= 0) return@pointerInput
+                    detectTapGestures { offset ->
+                        val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
+                        val next = ((offset.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnChange(next)
+                    }
+                }
+                .pointerInput(trackWidthPx) {
+                    if (trackWidthPx <= 0) return@pointerInput
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
+                        val next = ((change.position.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
+                        latestOnChange(next)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = thumbSizeDp * 0.5f)
+                    .height(10.dp),
+            ) {
+                val r = size.height * 0.5f
+                val corner = CornerRadius(r, r)
+                drawRoundRect(
+                    color = colors.surfaceGlass,
+                    size = size,
+                    cornerRadius = corner,
+                )
+                val fillW = (size.width * clamped).coerceAtLeast(size.height)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(colors.accentPrismBlue, colors.accentPrimary, colors.accentSecondary),
+                    ),
+                    size = Size(fillW.coerceAtMost(size.width), size.height),
+                    cornerRadius = corner,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .offset {
+                        val travelPx = (trackWidthPx - thumbSizePx).coerceAtLeast(0f)
+                        IntOffset(x = (travelPx * clamped).roundToInt(), y = 0)
+                    }
+                    .size(thumbSizeDp)
+                    .graphicsLayer {
+                        shadowElevation = if (reducedMotion) 0f else 6.dp.toPx()
+                        shape = CircleShape
+                        clip = false
+                        ambientShadowColor = colors.accentPrimary
+                        spotShadowColor = colors.accentPrimary
+                    }
+                    .background(colors.nebulaStar, CircleShape)
+                    .border(2.dp, colors.accentPrimary, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReducedMotionRow(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.985f,
     )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (enabled) 20.dp else 2.dp,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion),
+        label = "reduced_motion_pill_offset",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (enabled) colors.accentPrimary else colors.surfaceGlass,
+        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        label = "reduced_motion_track",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = AgxSpacing.minTapTarget)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Switch,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggle(!enabled)
+                },
+            )
+            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = AgxSpacing.md),
+        ) {
+            Text(
+                text = "Reduced Motion",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "Snap transitions and freeze ambient shader effects",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        }
+
+        // Custom Optical Pill Toggle
+        Box(
+            modifier = Modifier
+                .size(width = 46.dp, height = 26.dp)
+                .clip(RoundedCornerShape(AgxRadius.pill))
+                .background(trackColor)
+                .border(
+                    width = 1.dp,
+                    color = if (enabled) colors.accentPrimary else colors.borderHairline,
+                    shape = RoundedCornerShape(AgxRadius.pill),
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(22.dp)
+                    .background(
+                        color = if (enabled) colors.textOnAccent else colors.textSecondary,
+                        shape = CircleShape,
+                    ),
+            )
+        }
+    }
 }
 
 @Composable
@@ -478,11 +974,8 @@ private fun SettingsCardContainer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                shape = cardShape
-                clip = true
-            }
-            .background(colors.surfaceSubtle)
+            .clip(cardShape)
+            .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.62f else 0.72f))
             .border(width = 1.dp, color = colors.borderHairline, shape = cardShape),
     ) {
         content()
@@ -501,7 +994,7 @@ private fun ThemePresetCard(
     val haptic = LocalHapticFeedback.current
     val preview = remember(preset) { AgxPalettes.forPreset(preset) }
     val cardShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
-    val swatchShape = remember { RoundedCornerShape(AgxRadius.xs.coerceAtLeast(0.dp)) }
+    val swatchShape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
     val swatchBrush = remember(preview) {
         Brush.linearGradient(
             colors = listOf(preview.backdropStart, preview.backdropMid, preview.backdropEnd),
@@ -520,15 +1013,21 @@ private fun ThemePresetCard(
         label = "theme_preset_select_scale",
     )
     val cardBackground by animateColorAsState(
-        targetValue = if (selected) activeColors.surfaceHover else activeColors.surfaceSubtle,
+        targetValue = if (selected) {
+            activeColors.surfaceHover.copy(alpha = if (activeColors.isDark) 0.85f else 0.92f)
+        } else {
+            activeColors.surfaceSubtle.copy(alpha = if (activeColors.isDark) 0.56f else 0.68f)
+        },
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "theme_preset_bg",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) activeColors.accentPrimary else activeColors.borderHairline,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "theme_preset_border",
-    )
+    val borderBrush = remember(selected, activeColors) {
+        if (selected) {
+            Brush.linearGradient(listOf(activeColors.accentPrismBlue, activeColors.accentPrimary))
+        } else {
+            Brush.linearGradient(listOf(activeColors.borderHairline, activeColors.borderHairline))
+        }
+    }
     val checkEnter = remember(reducedMotion) {
         if (reducedMotion) {
             EnterTransition.None
@@ -557,8 +1056,8 @@ private fun ThemePresetCard(
             }
             .background(cardBackground)
             .border(
-                width = 1.5.dp,
-                color = borderColor,
+                width = if (selected) 1.5.dp else 1.dp,
+                brush = borderBrush,
                 shape = cardShape,
             )
             .clickable(
@@ -570,49 +1069,79 @@ private fun ThemePresetCard(
                     onSelect()
                 },
             )
-            .padding(AgxSpacing.md),
+            .padding(AgxSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
     ) {
+        // Mini Live Glass UI Mockup inside each Theme Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .background(brush = swatchBrush, shape = swatchShape)
+                .height(54.dp)
+                .clip(swatchShape)
+                .background(brush = swatchBrush)
                 .border(width = 1.dp, color = preview.borderHairline, shape = swatchShape)
-                .padding(horizontal = AgxSpacing.sm),
-            contentAlignment = Alignment.CenterStart,
+                .padding(7.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
+            // Simulated ambient glow orb
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(22.dp)
+                    .background(
+                        brush = Brush.radialGradient(
+                            listOf(preview.accentPrimary.copy(alpha = 0.45f), Color.Transparent),
+                        ),
+                        shape = CircleShape,
+                    ),
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                // Mini assistant glass bubble
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
-                        .background(color = preview.canvas, shape = CircleShape)
-                        .border(1.dp, preview.borderHairline, CircleShape),
+                        .fillMaxWidth(0.72f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(preview.surfaceGlassElevated)
+                        .border(0.75.dp, preview.prismRimStart.copy(alpha = 0.55f), RoundedCornerShape(5.dp)),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(color = preview.accentPrimary, shape = CircleShape),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(color = preview.accentPrismBlue, shape = CircleShape),
-                )
+                // Mini user accent pill + composer bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(AgxRadius.pill))
+                            .background(preview.accentPrismBlue.copy(alpha = 0.75f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(AgxRadius.pill))
+                            .background(preview.accentPrimary.copy(alpha = 0.85f)),
+                    )
+                }
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = preset.displayName,
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = activeColors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -623,12 +1152,22 @@ private fun ThemePresetCard(
                 enter = checkEnter,
                 exit = checkExit,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
-                    tint = activeColors.accentPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .background(
+                            color = activeColors.accentPrimary.copy(alpha = 0.18f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = if (activeColors.isDark) activeColors.accentSecondary else activeColors.accentPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
             }
         }
     }
@@ -641,7 +1180,7 @@ private fun BridgeStatusBadge(connectionState: ConnectionState) {
         ConnectionState.Ready -> Triple("Connected", colors.successSurface, colors.success)
         ConnectionState.Connecting -> Triple("Connecting", colors.warningSurface, colors.warning)
         ConnectionState.WakingTermux -> Triple("Waking", colors.warningSurface, colors.warning)
-        is ConnectionState.AuthRequired -> Triple("Auth Needed", colors.warningSurface, colors.warning)
+        is ConnectionState.AuthRequired -> Triple("Auth", colors.warningSurface, colors.warning)
         is ConnectionState.Error -> Triple("Error", colors.errorSurface, colors.error)
         ConnectionState.Disconnected -> Triple("Offline", colors.surfaceHover, colors.textSecondary)
     }
@@ -654,6 +1193,7 @@ private fun BridgeStatusBadge(connectionState: ConnectionState) {
         Text(
             text = label,
             style = AgxTextStyles.badge,
+            fontWeight = FontWeight.SemiBold,
             color = fg,
             maxLines = 1,
         )
@@ -684,6 +1224,7 @@ private fun KeyValueChip(
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
             color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -694,6 +1235,7 @@ private fun KeyValueChip(
 @Composable
 private fun SettingsActionRow(
     icon: ImageVector,
+    iconTint: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -740,15 +1282,20 @@ private fun SettingsActionRow(
             modifier = Modifier
                 .size(36.dp)
                 .background(
-                    color = colors.surfaceHover,
-                    shape = RoundedCornerShape(AgxRadius.xs.coerceAtLeast(0.dp)),
+                    color = iconTint.copy(alpha = if (colors.isDark) 0.18f else 0.12f),
+                    shape = RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)),
+                )
+                .border(
+                    width = 1.dp,
+                    color = iconTint.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)),
                 ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = colors.accentPrimary,
+                tint = iconTint,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -768,6 +1315,12 @@ private fun SettingsActionRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

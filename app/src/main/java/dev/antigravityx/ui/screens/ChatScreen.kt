@@ -3,6 +3,7 @@ package dev.antigravityx.ui.screens
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -32,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -92,6 +95,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -149,8 +155,10 @@ import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 private data class StarterPromptItem(
@@ -221,12 +229,14 @@ fun ChatScreen(
     onRefreshQuota: (() -> Unit)? = null,
     onQuickCompact: (() -> Unit)? = null,
     isModelPickerOpen: Boolean = false,
+    isOverlayOpen: Boolean = false,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val backdropState = rememberAgxBackdropState()
+    val parentBackdropState = LocalAgxBackdropState.current
+    val backdropState = parentBackdropState ?: rememberAgxBackdropState()
     var lastNonReadyState by remember { mutableStateOf<ConnectionState>(ConnectionState.Disconnected) }
     if (connectionState !is ConnectionState.Ready) {
         lastNonReadyState = connectionState
@@ -292,7 +302,10 @@ fun ChatScreen(
             OpticalBackdrop(
                 modifier = Modifier
                     .fillMaxSize()
-                    .agxBlurSource(backdropState),
+                    .agxBlurSource(
+                        state = backdropState,
+                        isActive = { !isOverlayOpen },
+                    ),
                 wallpaperOpacity = wallpaperOpacity,
             ) {
                 AnimatedContent(
@@ -733,7 +746,11 @@ private fun EmptyWorkspaceBody(
                     style = MaterialTheme.typography.headlineMedium,
                     color = colors.textPrimary,
                 )
-                val modelLine = selectedModel?.label?.ifBlank { selectedModel.id }
+                val modelLine = remember(selectedModel?.label, selectedModel?.id) {
+                    selectedModel?.label?.ifBlank { selectedModel.id }?.let { raw ->
+                        GREETING_EFFORT_PAREN_REGEX.replace(raw, "").trim().ifBlank { raw }
+                    }
+                }
                 Text(
                     text = if (modelLine != null) {
                         "Local Antigravity session ready with $modelLine."
@@ -1004,15 +1021,39 @@ private fun ChatTimeline(
     val reducedMotion = AgxTheme.reducedMotion
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
 
-    // Track whether the user is pinned to bottom; only unpin after manual scroll settles.
+    // Sticky auto-scroll: unpins immediately when user scrolls up; re-pins on Latest,
+    // scrolling back to bottom (!canScrollForward), or sending a new user message.
     var userPinnedToBottom by remember(activeSessionId) { mutableStateOf(true) }
     var pendingSessionScroll by remember(activeSessionId) { mutableStateOf(true) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var lastViewportHeightPx by remember { mutableIntStateOf(0) }
 
     val showScrollToBottom by remember(listState) {
         derivedStateOf { listState.canScrollForward }
+    }
+
+    val smartScrollNestedConnection = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && !isProgrammaticScroll) {
+                    if (consumed.y > 0.5f && listState.canScrollForward) {
+                        // Finger swiped down -> scrolling UP toward history -> unpin immediately
+                        userPinnedToBottom = false
+                    } else if (consumed.y < -0.5f && !listState.canScrollForward) {
+                        // User scrolled all the way to the bottom -> re-pin
+                        userPinnedToBottom = true
+                    }
+                }
+                return Offset.Zero
+            }
+        }
     }
 
     LaunchedEffect(showScrollToBottom, activeSessionId) {
@@ -1022,31 +1063,56 @@ private fun ChatTimeline(
     LaunchedEffect(scrollToLatestSignal) {
         if (scrollToLatestSignal > 0 && messages.isNotEmpty()) {
             userPinnedToBottom = true
-            if (reducedMotion) {
-                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
-            } else {
-                listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            isProgrammaticScroll = true
+            try {
+                if (reducedMotion) {
+                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                } else {
+                    listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                }
+            } finally {
+                isProgrammaticScroll = false
+                userPinnedToBottom = true
             }
         }
     }
 
+    // Re-pin cleanly when a fling or scroll lands back at the absolute bottom.
     LaunchedEffect(listState, activeSessionId) {
-        var wasScrolling = false
-        snapshotFlow { listState.isScrollInProgress }
-            .collect { scrolling ->
-                if (wasScrolling && !scrolling) {
-                    userPinnedToBottom = !listState.canScrollForward
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, isUserDragging) }
+            .collect { (scrolling, canScrollForward, dragging) ->
+                if (!scrolling && !dragging && !isProgrammaticScroll && !canScrollForward) {
+                    userPinnedToBottom = true
                 }
-                wasScrolling = scrolling
             }
     }
 
     // Auto-scroll to bottom when switching/loading another chat.
     LaunchedEffect(activeSessionId, messages.isNotEmpty()) {
         if (messages.isNotEmpty() && pendingSessionScroll) {
-            listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
-            pendingSessionScroll = false
+            isProgrammaticScroll = true
+            try {
+                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            } finally {
+                isProgrammaticScroll = false
+                pendingSessionScroll = false
+                userPinnedToBottom = true
+            }
+        }
+    }
+
+    // Re-pin whenever the user sends a new prompt.
+    LaunchedEffect(lastMessage?.id, lastMessage?.role) {
+        if (lastMessage?.role == MessageRole.USER) {
             userPinnedToBottom = true
+            if (messages.isNotEmpty()) {
+                isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                } finally {
+                    isProgrammaticScroll = false
+                }
+            }
         }
     }
 
@@ -1056,21 +1122,59 @@ private fun ChatTimeline(
             val shrunk = lastViewportHeightPx > 0 && viewportHeightPx < lastViewportHeightPx
             lastViewportHeightPx = viewportHeightPx
             if (userPinnedToBottom && (shrunk || imeBottomPx > 0)) {
-                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                } finally {
+                    isProgrammaticScroll = false
+                }
             }
         }
     }
 
-    // Sticky auto-scroll during streaming deltas when pinned to bottom.
+    // Sticky auto-scroll during streaming deltas, new tool calls, tool status/output updates,
+    // and layout height growth (only while pinned and user isn't dragging).
+    val lastTool = lastMessage?.toolCalls?.lastOrNull()
     LaunchedEffect(
+        userPinnedToBottom,
         messages.size,
         lastMessage?.id,
         lastMessage?.text?.length,
         lastMessage?.thought?.length,
         lastMessage?.toolCalls?.size,
+        lastTool?.status,
+        lastTool?.output?.length,
+        lastMessage?.unknownEvents?.size,
     ) {
-        if (messages.isNotEmpty() && userPinnedToBottom && !listState.isScrollInProgress) {
-            listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+        if (messages.isNotEmpty() && userPinnedToBottom && !isUserDragging) {
+            isProgrammaticScroll = true
+            try {
+                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
+
+    // Also follow item height expansions after measure (e.g. tool card / markdown table growth)
+    LaunchedEffect(listState, activeSessionId) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            Triple(
+                info.totalItemsCount,
+                lastVisible?.let { it.index to (it.offset + it.size) },
+                info.viewportEndOffset,
+            )
+        }.collect { (totalCount, _, _) ->
+            if (totalCount > 0 && userPinnedToBottom && !isUserDragging && listState.canScrollForward) {
+                isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
+                } finally {
+                    isProgrammaticScroll = false
+                }
+            }
         }
     }
 
@@ -1078,6 +1182,7 @@ private fun ChatTimeline(
         state = listState,
         modifier = modifier
             .fillMaxSize()
+            .nestedScroll(smartScrollNestedConnection)
             .onSizeChanged { viewportHeightPx = it.height },
         contentPadding = PaddingValues(
             start = AgxSpacing.md,
@@ -1243,8 +1348,16 @@ private fun UserAttachmentThumbnail(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
-    val bitmap = remember(attachment.id, attachment.base64Data) {
-        decodeAttachmentBitmap(attachment.base64Data)
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = AttachmentBitmapCache.get("${attachment.id}:256"),
+        key1 = attachment.id,
+        key2 = attachment.base64Data,
+    ) {
+        if (value == null && attachment.base64Data.isNotBlank()) {
+            value = withContext(Dispatchers.Default) {
+                decodeAttachmentBitmapCached(attachment.id, attachment.base64Data, maxDimPx = 256)
+            }
+        }
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1277,9 +1390,10 @@ private fun UserAttachmentThumbnail(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) {
+        val thumbBitmap = bitmap
+        if (thumbBitmap != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = thumbBitmap,
                 contentDescription = attachment.displayName.ifBlank { "Attached image" },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1302,8 +1416,16 @@ private fun AttachmentLightboxDialog(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
-    val bitmap = remember(attachment.id, attachment.base64Data) {
-        decodeAttachmentBitmap(attachment.base64Data)
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = AttachmentBitmapCache.get("${attachment.id}:1280"),
+        key1 = attachment.id,
+        key2 = attachment.base64Data,
+    ) {
+        if (value == null && attachment.base64Data.isNotBlank()) {
+            value = withContext(Dispatchers.Default) {
+                decodeAttachmentBitmapCached(attachment.id, attachment.base64Data, maxDimPx = 1280)
+            }
+        }
     }
     val reveal = remember(attachment.id) { Animatable(if (reducedMotion) 1f else 0f) }
 
@@ -1425,10 +1547,11 @@ private fun AttachmentLightboxDialog(
                         }
                     }
 
-                    if (bitmap != null) {
+                    val previewBitmap = bitmap
+                    if (previewBitmap != null) {
                         val imgShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
                         Image(
-                            bitmap = bitmap,
+                            bitmap = previewBitmap,
                             contentDescription = attachment.displayName.ifBlank { "Preview image" },
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -1444,11 +1567,34 @@ private fun AttachmentLightboxDialog(
     }
 }
 
-private fun decodeAttachmentBitmap(base64Data: String): ImageBitmap? {
+private val GREETING_EFFORT_PAREN_REGEX = Regex(
+    "\\s*\\((low|medium|high|xhigh|ultra|max)\\)\\s*",
+    RegexOption.IGNORE_CASE,
+)
+
+private val AttachmentBitmapCache = LruCache<String, ImageBitmap>(32)
+
+private fun decodeAttachmentBitmapCached(
+    attachmentId: String,
+    base64Data: String,
+    maxDimPx: Int,
+): ImageBitmap? {
     if (base64Data.isBlank()) return null
+    val cacheKey = "$attachmentId:$maxDimPx"
+    AttachmentBitmapCache.get(cacheKey)?.let { return it }
     return runCatching {
         val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sampleSize = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / (sampleSize * 2) >= maxDimPx) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize.coerceAtLeast(1) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()?.also {
+            AttachmentBitmapCache.put(cacheKey, it)
+        }
     }.getOrNull()
 }
 

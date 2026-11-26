@@ -17,7 +17,21 @@ object TermuxLauncher {
     const val EXTRA_SESSION_ACTION: String = "com.termux.RUN_COMMAND_SESSION_ACTION"
 
     const val TERMUX_HOME: String = "/data/data/com.termux/files/home"
+    const val TERMUX_BASH: String = "/data/data/com.termux/files/usr/bin/bash"
     const val DEFAULT_BRIDGE_SCRIPT: String = "$TERMUX_HOME/.antigravityx/termux-start-bridge.sh"
+    const val DEFAULT_SETUP_COMMAND: String =
+        "bash /root/workspaces/AntiGravityX/scripts/termux-setup.sh 2>/dev/null || " +
+            "proot-distro login ubuntu --shared-tmp -- bash /root/workspaces/AntiGravityX/scripts/termux-setup.sh"
+
+    fun openTermuxApp(context: Context): Boolean {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return false
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+    }
 
     @Immutable
     sealed interface LaunchResult {

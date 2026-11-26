@@ -27,6 +27,7 @@ import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionRequest
@@ -43,6 +44,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -65,6 +68,7 @@ data class AgxUiState(
     val selectedModelId: String = "",
     val selectedEffort: EffortLevel = EffortLevel.MEDIUM,
     val agentMode: AgentMode = AgentMode.DEFAULT,
+    val orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
     val sessions: ImmutableList<SessionSummary> = persistentListOf(),
     val activeSessionId: String? = null,
     val sessionTitle: String = "AntiGravityX",
@@ -114,6 +118,12 @@ class AgxViewModel(
         ),
     )
     val uiState: StateFlow<AgxUiState> = _uiState.asStateFlow()
+
+    private val pendingThoughtBuffer = StringBuilder()
+    private val pendingTextBuffer = StringBuilder()
+    private var pendingDeltaSessionId: String = ""
+    private var pendingDeltaMessageId: String = ""
+    private var deltaFlushJob: Job? = null
 
     init {
         observeBridgeConnection()
@@ -298,6 +308,7 @@ class AgxViewModel(
     }
 
     fun cancelTurn() {
+        flushPendingDeltas()
         val sessionId = _uiState.value.activeSessionId
         viewModelScope.launch {
             bridgeClient.cancelTurn(sessionId = sessionId)
@@ -345,18 +356,44 @@ class AgxViewModel(
         val modes = AgentMode.entries
         val current = _uiState.value.agentMode
         val next = modes[(modes.indexOf(current) + 1) % modes.size]
-        _uiState.update { it.copy(agentMode = next) }
+        selectAgentMode(next)
+    }
+
+    fun selectAgentMode(mode: AgentMode) {
+        if (_uiState.value.agentMode == mode) return
+        _uiState.update { it.copy(agentMode = mode) }
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = _uiState.value.activeSessionId,
                 modelId = _uiState.value.selectedModel?.id,
                 effort = _uiState.value.selectedEffort,
-                mode = next,
+                mode = mode,
+            )
+        }
+    }
+
+    fun updateOrchestratorConfig(planner: String, executor: String) {
+        val cleanPlanner = planner.trim()
+        val cleanExecutor = executor.trim()
+        if (cleanPlanner.isEmpty() && cleanExecutor.isEmpty()) return
+        val nextConfig = OrchestratorConfig(
+            planner = cleanPlanner.ifEmpty { _uiState.value.orchestratorConfig.planner },
+            executor = cleanExecutor.ifEmpty { _uiState.value.orchestratorConfig.executor },
+        )
+        _uiState.update { it.copy(orchestratorConfig = nextConfig) }
+        viewModelScope.launch {
+            bridgeClient.updateSessionConfig(
+                sessionId = _uiState.value.activeSessionId,
+                modelId = _uiState.value.selectedModel?.id,
+                effort = _uiState.value.selectedEffort,
+                mode = _uiState.value.agentMode,
+                orchestrator = nextConfig,
             )
         }
     }
 
     fun newConversation() {
+        discardPendingDeltas()
         val current = _uiState.value
         _uiState.update {
             it.copy(
@@ -382,6 +419,7 @@ class AgxViewModel(
     }
 
     fun selectSession(session: SessionSummary) {
+        discardPendingDeltas()
         _uiState.update {
             it.copy(
                 activeSessionId = session.sessionId,
@@ -401,6 +439,7 @@ class AgxViewModel(
     }
 
     fun resumeSession(session: SessionSummary) {
+        discardPendingDeltas()
         _uiState.update {
             it.copy(
                 activeSessionId = session.sessionId,
@@ -640,7 +679,8 @@ class AgxViewModel(
     }
 
     fun setBridgeToken(rawToken: String) {
-        val cleaned = rawToken.trim()
+        val extracted = BridgeProtocol.extractPairingToken(rawToken)
+        val cleaned = extracted ?: rawToken.trim()
         prefs.edit().putString(KEY_BRIDGE_TOKEN, cleaned).apply()
         bridgeClient.updateToken(cleaned)
         _uiState.update {
@@ -655,6 +695,92 @@ class AgxViewModel(
         }
         bridgeClient.disconnect()
         bootstrapBridge()
+    }
+
+    fun pairFromUri(uri: Uri?): Boolean {
+        val token = BridgeProtocol.extractPairingToken(uri?.toString()) ?: return false
+        setBridgeToken(token)
+        _uiState.update { it.copy(statusNotice = "Paired with local Termux bridge. Connecting...") }
+        return true
+    }
+
+    fun pasteBridgeTokenFromClipboard(context: Context): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = clipboard?.primaryClip
+        if (clip == null || clip.itemCount <= 0) {
+            _uiState.update { it.copy(statusNotice = "Clipboard is empty.") }
+            return false
+        }
+        for (i in 0 until clip.itemCount) {
+            val text = clip.getItemAt(i).coerceToText(context)?.toString()?.trim().orEmpty()
+            val token = BridgeProtocol.extractPairingToken(text)
+            if (token != null) {
+                setBridgeToken(token)
+                return true
+            }
+        }
+        _uiState.update { it.copy(statusNotice = "No bridge token or pairing link found in clipboard.") }
+        return false
+    }
+
+    fun autoGenerateTokenAndWakeTermux(context: Context) {
+        val existingToken = prefs.getString(KEY_BRIDGE_TOKEN, "").orEmpty().trim()
+        val activeToken = existingToken.ifEmpty {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            bytes.joinToString("") { "%02x".format(it) }.also { generated ->
+                prefs.edit().putString(KEY_BRIDGE_TOKEN, generated).apply()
+                bridgeClient.updateToken(generated)
+                _uiState.update { it.copy(hasBridgeToken = true) }
+            }
+        }
+
+        _uiState.update { it.copy(connectionState = ConnectionState.WakingTermux) }
+        val args = if (existingToken.isEmpty()) listOf("--pair-token", activeToken) else emptyList()
+        when (val result = TermuxLauncher.wakeBridge(context, arguments = args)) {
+            TermuxLauncher.LaunchResult.Launched -> {
+                _uiState.update {
+                    it.copy(statusNotice = "Termux auto-pair dispatched. Connecting...")
+                }
+                viewModelScope.launch {
+                    for (waitMs in longArrayOf(1_400L, 1_800L, 2_200L)) {
+                        delay(waitMs)
+                        if (_uiState.value.connectionState is ConnectionState.Ready) break
+                        bootstrapBridge()
+                    }
+                }
+            }
+            TermuxLauncher.LaunchResult.TermuxNotInstalled -> {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.Error(
+                            code = "termux_missing",
+                            message = "Termux is not installed or RUN_COMMAND service is unavailable.",
+                        ),
+                    )
+                }
+            }
+            is TermuxLauncher.LaunchResult.PermissionDenied -> {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.Error(
+                            code = "termux_permission",
+                            message = result.reason,
+                        ),
+                    )
+                }
+            }
+            is TermuxLauncher.LaunchResult.Failed -> {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.Error(
+                            code = "termux_launch_failed",
+                            message = result.reason,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun checkCliUpdate() {
@@ -866,7 +992,78 @@ class AgxViewModel(
         )
     }
 
+    private fun discardPendingDeltas() {
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        pendingThoughtBuffer.setLength(0)
+        pendingTextBuffer.setLength(0)
+        pendingDeltaSessionId = ""
+        pendingDeltaMessageId = ""
+    }
+
+    private fun scheduleDeltaFlush() {
+        if (deltaFlushJob?.isActive == true) return
+        deltaFlushJob = viewModelScope.launch {
+            delay(DELTA_BATCH_WINDOW_MS)
+            flushPendingDeltas()
+        }
+    }
+
+    private fun flushPendingDeltas() {
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        if (pendingThoughtBuffer.isEmpty() && pendingTextBuffer.isEmpty()) return
+
+        val thoughtChunk = if (pendingThoughtBuffer.isNotEmpty()) pendingThoughtBuffer.toString() else ""
+        val textChunk = if (pendingTextBuffer.isNotEmpty()) pendingTextBuffer.toString() else ""
+        val sessionId = pendingDeltaSessionId
+        val messageId = pendingDeltaMessageId
+
+        pendingThoughtBuffer.setLength(0)
+        pendingTextBuffer.setLength(0)
+        pendingDeltaSessionId = ""
+        pendingDeltaMessageId = ""
+
+        _uiState.update { state ->
+            val nextMessages = mutateActiveAssistant(state.messages, messageId) { msg ->
+                msg.copy(
+                    thought = if (thoughtChunk.isNotEmpty()) msg.thought + thoughtChunk else msg.thought,
+                    text = if (textChunk.isNotEmpty()) msg.text + textChunk else msg.text,
+                    isThoughtComplete = if (textChunk.isNotEmpty()) true else msg.isThoughtComplete && thoughtChunk.isEmpty(),
+                    isStreaming = true,
+                )
+            }
+            state.copy(
+                activeSessionId = sessionId.ifBlank { state.activeSessionId },
+                turnState = if (textChunk.isNotEmpty()) TurnState.Streaming else TurnState.Thinking,
+                messages = nextMessages,
+            )
+        }
+    }
+
     private fun reduceBridgeEvent(event: BridgeEvent) {
+        when (event) {
+            is BridgeEvent.ThoughtDelta -> {
+                if (event.delta.isEmpty()) return
+                pendingThoughtBuffer.append(event.delta)
+                if (event.sessionId.isNotBlank()) pendingDeltaSessionId = event.sessionId
+                if (event.messageId.isNotBlank()) pendingDeltaMessageId = event.messageId
+                scheduleDeltaFlush()
+                return
+            }
+
+            is BridgeEvent.TextDelta -> {
+                if (event.delta.isEmpty()) return
+                pendingTextBuffer.append(event.delta)
+                if (event.sessionId.isNotBlank()) pendingDeltaSessionId = event.sessionId
+                if (event.messageId.isNotBlank()) pendingDeltaMessageId = event.messageId
+                scheduleDeltaFlush()
+                return
+            }
+
+            else -> flushPendingDeltas()
+        }
+
         when (event) {
             is BridgeEvent.StateSync -> {
                 _uiState.update { state ->
@@ -889,6 +1086,11 @@ class AgxViewModel(
                     } else {
                         state.availableCommands
                     }
+                    val nextOrch = if (event.orchestrator.planner.isNotBlank() || event.orchestrator.executor.isNotBlank()) {
+                        event.orchestrator
+                    } else {
+                        state.orchestratorConfig
+                    }
                     state.copy(
                         healthStatus = updatedHealth,
                         activeSessionId = nextSessionId,
@@ -896,6 +1098,7 @@ class AgxViewModel(
                         selectedModelId = resolvedModelId,
                         selectedEffort = event.effort,
                         agentMode = event.mode,
+                        orchestratorConfig = nextOrch,
                         sessions = nextSessions,
                         availableCommands = nextCommands,
                         sessionTitle = matchedTitle?.ifBlank { state.sessionTitle } ?: state.sessionTitle,
@@ -985,6 +1188,12 @@ class AgxViewModel(
                 _uiState.update { state ->
                     val nextEffort = event.effort ?: state.selectedEffort
                     val nextMode = event.mode ?: state.agentMode
+                    val nextOrch = event.orchestrator?.let { inc ->
+                        OrchestratorConfig(
+                            planner = inc.planner.ifBlank { state.orchestratorConfig.planner },
+                            executor = inc.executor.ifBlank { state.orchestratorConfig.executor },
+                        )
+                    } ?: state.orchestratorConfig
                     val nextModelId = if (event.modelId.isNotBlank()) {
                         resolveModelId(
                             candidateId = event.modelId,
@@ -1007,43 +1216,12 @@ class AgxViewModel(
                         selectedModelId = nextModelId,
                         selectedEffort = nextEffort,
                         agentMode = nextMode,
+                        orchestratorConfig = nextOrch,
                     )
                 }
             }
 
-            is BridgeEvent.ThoughtDelta -> {
-                _uiState.update { state ->
-                    val nextMessages = mutateActiveAssistant(state.messages, event.messageId) { msg ->
-                        msg.copy(
-                            thought = msg.thought + event.delta,
-                            isThoughtComplete = false,
-                            isStreaming = true,
-                        )
-                    }
-                    state.copy(
-                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        turnState = TurnState.Thinking,
-                        messages = nextMessages,
-                    )
-                }
-            }
-
-            is BridgeEvent.TextDelta -> {
-                _uiState.update { state ->
-                    val nextMessages = mutateActiveAssistant(state.messages, event.messageId) { msg ->
-                        msg.copy(
-                            text = msg.text + event.delta,
-                            isThoughtComplete = true,
-                            isStreaming = true,
-                        )
-                    }
-                    state.copy(
-                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        turnState = TurnState.Streaming,
-                        messages = nextMessages,
-                    )
-                }
-            }
+            is BridgeEvent.ThoughtDelta, is BridgeEvent.TextDelta -> Unit
 
             is BridgeEvent.ToolCall -> {
                 _uiState.update { state ->
@@ -1465,6 +1643,7 @@ class AgxViewModel(
         private const val IMAGE_JPEG_QUALITY = 80
         private const val MAX_IMAGE_RAW_BYTES = 48L * 1024L * 1024L
         private const val MAX_IMAGE_ENCODED_BYTES = 950 * 1024
+        private const val DELTA_BATCH_WINDOW_MS = 28L
         private val EFFORT_SUFFIX_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
     }
 }

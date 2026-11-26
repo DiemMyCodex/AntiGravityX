@@ -43,8 +43,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.ui.motion.AgxMotion
@@ -273,6 +276,7 @@ fun SlashCommandPopup(
                             ) {
                                 SlashCommandRow(
                                     command = cmd,
+                                    query = cleanQuery,
                                     isHighlighted = index == 0 && cleanQuery.isNotEmpty(),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -300,6 +304,7 @@ fun SlashCommandPopup(
 @Composable
 private fun SlashCommandRow(
     command: SlashCommand,
+    query: String,
     isHighlighted: Boolean,
     onClick: () -> Unit,
 ) {
@@ -322,6 +327,40 @@ private fun SlashCommandRow(
         label = "agx_slash_row_highlight",
     )
     val accentTint = if (colors.isDark) colors.accentPrismBlue else colors.accentPrimary
+    val commandAnnotated = remember(command.name, query, accentTint, colors.accentSecondary, colors.textPrimary) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = accentTint, fontWeight = FontWeight.Bold)) {
+                append("/")
+            }
+            val q = query.trim().lowercase()
+            val matchIdx = if (q.isNotEmpty()) command.name.lowercase().indexOf(q) else -1
+            if (matchIdx >= 0) {
+                if (matchIdx > 0) {
+                    withStyle(SpanStyle(color = accentTint)) {
+                        append(command.name.substring(0, matchIdx))
+                    }
+                }
+                withStyle(
+                    SpanStyle(
+                        color = colors.textPrimary,
+                        background = colors.accentSecondary.copy(alpha = 0.24f),
+                        fontWeight = FontWeight.Bold,
+                    ),
+                ) {
+                    append(command.name.substring(matchIdx, matchIdx + q.length))
+                }
+                if (matchIdx + q.length < command.name.length) {
+                    withStyle(SpanStyle(color = accentTint)) {
+                        append(command.name.substring(matchIdx + q.length))
+                    }
+                }
+            } else {
+                withStyle(SpanStyle(color = accentTint)) {
+                    append(command.name)
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -346,9 +385,8 @@ private fun SlashCommandRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "/${command.name}",
+                text = commandAnnotated,
                 style = AgxTextStyles.codeInline.copy(fontWeight = FontWeight.SemiBold),
-                color = accentTint,
                 maxLines = 1,
                 softWrap = false,
             )

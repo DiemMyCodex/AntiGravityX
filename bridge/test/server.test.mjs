@@ -21,9 +21,12 @@ import {
   normalizeEventForWs,
   normalizePromptBlocks,
   parseUsageOutput,
+  readOrchestratorSettings,
   redactLargeBase64,
   resolveAcpEffortValue,
   resolveAcpModelValue,
+  resolveOrGenerateToken,
+  writeOrchestratorSettings,
   writeTokenFile,
 } from '../src/server.mjs';
 
@@ -1455,6 +1458,115 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(r4.json.ok, false);
       assert.deepEqual(r4.json.buckets, []);
       assert.ok(r4.json.error.includes('quota cli timeout'));
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('persists bridge token across restarts and reads/writes real orchestrator settings.json safely', async () => {
+    const tokenPath = path.join(tmpDir, 'persist', 'bridge.token');
+    const firstToken = resolveOrGenerateToken(tokenPath, '', false);
+    assert.equal(firstToken.length, 64);
+    writeTokenFile(tokenPath, firstToken);
+
+    // Reusing persisted token returns the exact same token on restart
+    const reusedToken = resolveOrGenerateToken(tokenPath, '', false);
+    assert.equal(reusedToken, firstToken);
+
+    // Explicit rotation generates a brand new token
+    const rotatedToken = resolveOrGenerateToken(tokenPath, '', true);
+    assert.notEqual(rotatedToken, firstToken);
+
+    // Seed real agy settings.json with unrelated keys
+    const agyHome = path.join(tmpDir, 'agy-orch-home');
+    fs.mkdirSync(agyHome, { recursive: true });
+    const settingsPath = path.join(agyHome, 'settings.json');
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          agentMode: 'accept-edits',
+          model: 'Gemini 4 Hydrogen (High)',
+          orchestrator: {
+            planner: 'Claude Opus 5.5 (High)',
+            executor: 'Gemini 4 Hydrogen (High)',
+          },
+          trustedWorkspaces: ['/root'],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    assert.deepEqual(readOrchestratorSettings(agyHome), {
+      planner: 'Claude Opus 5.5 (High)',
+      executor: 'Gemini 4 Hydrogen (High)',
+    });
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: firstToken,
+      tokenPath,
+      agyHomeDir: agyHome,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(firstToken)}` });
+      const initialSync = await ws.nextMessage();
+      assert.equal(initialSync.type, 'state.sync');
+      assert.deepEqual(initialSync.orchestrator, {
+        planner: 'Claude Opus 5.5 (High)',
+        executor: 'Gemini 4 Hydrogen (High)',
+      });
+
+      const getRes = await httpRequest({ port, urlPath: '/orchestrator', headers: { 'X-AGX-Token': firstToken } });
+      assert.equal(getRes.statusCode, 200);
+      assert.deepEqual(getRes.json.orchestrator, {
+        planner: 'Claude Opus 5.5 (High)',
+        executor: 'Gemini 4 Hydrogen (High)',
+      });
+
+      ws.sendJson({
+        type: 'orchestrator.config',
+        orchestrator: {
+          planner: 'Gemini 4 Neon (XHigh)',
+          executor: 'Gemini 4 Carbon (Medium)',
+        },
+      });
+      const cfgEvt = await ws.nextMessage();
+      const syncEvt = await ws.nextMessage();
+      assert.equal(cfgEvt.type, 'config.updated');
+      assert.deepEqual(cfgEvt.orchestrator, {
+        planner: 'Gemini 4 Neon (XHigh)',
+        executor: 'Gemini 4 Carbon (Medium)',
+      });
+      assert.equal(syncEvt.type, 'state.sync');
+      assert.deepEqual(syncEvt.orchestrator, {
+        planner: 'Gemini 4 Neon (XHigh)',
+        executor: 'Gemini 4 Carbon (Medium)',
+      });
+
+      // Verify unrelated settings.json keys were preserved and mode is 0600
+      const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      assert.equal(saved.agentMode, 'accept-edits');
+      assert.deepEqual(saved.trustedWorkspaces, ['/root']);
+      assert.deepEqual(saved.orchestrator, {
+        planner: 'Gemini 4 Neon (XHigh)',
+        executor: 'Gemini 4 Carbon (Medium)',
+      });
+      assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+
+      ws.close();
     } finally {
       await bridge.stop();
       await acpClient.close();

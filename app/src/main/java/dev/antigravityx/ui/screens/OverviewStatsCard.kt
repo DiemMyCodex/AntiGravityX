@@ -148,6 +148,7 @@ fun OverviewStatsCard(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = AgxRadius.lg,
         elevation = AgxElevation.card,
+        frostedBackdrop = true,
         contentPadding = PaddingValues(AgxSpacing.md),
     ) {
         Column(

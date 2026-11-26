@@ -11,6 +11,7 @@ import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.ModelsResponseDto
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.OverviewStatsDto
 import dev.antigravityx.model.PermissionDecision
@@ -92,6 +93,20 @@ object BridgeProtocol {
         return tokenRedactionRegex.replace(input) { match ->
             "${match.groupValues[1]}${match.groupValues[2]}[REDACTED]"
         }
+    }
+
+    /**
+     * Extract a valid bridge token from either a raw hex/token string or an
+     * `antigravityx://pair?token=...` deep-link URI.
+     */
+    fun extractPairingToken(rawInput: String?): String? {
+        val trimmed = rawInput?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("antigravityx://", ignoreCase = true)) {
+            val match = Regex("[?&]token=([A-Za-z0-9._~+/=-]{32,256})").find(trimmed)
+            return match?.groupValues?.getOrNull(1)
+        }
+        return trimmed.takeIf { Regex("^[A-Za-z0-9._~+/=-]{32,256}$").matches(it) }
     }
 
     fun parseHealth(rawJson: String): HealthStatus =
@@ -300,12 +315,22 @@ object BridgeProtocol {
         val commands = parseCommandsArray(
             body["commands"] ?: root["commands"] ?: body["availableCommands"] ?: root["availableCommands"],
         )
+        val orchestratorObj = (body["orchestrator"] as? JsonObject) ?: (root["orchestrator"] as? JsonObject)
+        val orchestrator = if (orchestratorObj != null) {
+            OrchestratorConfig(
+                planner = orchestratorObj.stringOf("planner").orEmpty().trim(),
+                executor = orchestratorObj.stringOf("executor").orEmpty().trim(),
+            )
+        } else {
+            OrchestratorConfig()
+        }
         return BridgeEvent.StateSync(
             sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id"),
             cwd = body.stringOf("cwd").orEmpty(),
             modelId = body.stringOf("modelId", "model_id", "model").orEmpty(),
             effort = EffortLevel.fromWireValue(body.stringOf("effort", "reasoningEffort", "reasoning_effort")),
             mode = AgentMode.fromWireValue(body.stringOf("mode", "agentMode", "agent_mode")),
+            orchestrator = orchestrator,
             authenticated = body.boolOf("authenticated") ?: false,
             agyVersion = body.stringOf("agyVersion", "agy_version").orEmpty(),
             sessions = sessions,
@@ -343,6 +368,13 @@ object BridgeProtocol {
             ?: root.stringOf("effort", "reasoningEffort", "reasoning_effort", "thoughtLevel", "thought_level")
         val flatMode = body.stringOf("mode", "modeId", "mode_id", "currentModeId", "agentMode", "agent_mode")
             ?: root.stringOf("mode", "modeId", "mode_id", "currentModeId", "agentMode", "agent_mode")
+        val orchestratorObj = (body["orchestrator"] as? JsonObject) ?: (root["orchestrator"] as? JsonObject)
+        val orchestrator = orchestratorObj?.let {
+            OrchestratorConfig(
+                planner = it.stringOf("planner").orEmpty().trim(),
+                executor = it.stringOf("executor").orEmpty().trim(),
+            )
+        }
 
         val resolvedModel = optModel.ifBlank { flatModel.trim() }
         val resolvedEffortStr = optEffort?.takeIf { it.isNotBlank() } ?: flatEffort?.takeIf { it.isNotBlank() }
@@ -353,6 +385,7 @@ object BridgeProtocol {
             modelId = resolvedModel,
             effort = resolvedEffortStr?.let { EffortLevel.fromWireValue(it) },
             mode = resolvedModeStr?.let { AgentMode.fromWireValue(it) },
+            orchestrator = orchestrator,
         )
     }
 
@@ -741,6 +774,7 @@ class BridgeClient(
         modelId: String? = null,
         effort: EffortLevel? = null,
         mode: AgentMode? = null,
+        orchestrator: OrchestratorConfig? = null,
     ): Boolean = sendWsCommand(
         type = "session.config",
         payload = buildJsonObject {
@@ -748,6 +782,15 @@ class BridgeClient(
             if (!modelId.isNullOrBlank()) put("modelId", modelId)
             if (effort != null) put("effort", effort.wireValue)
             if (mode != null) put("mode", mode.wireValue)
+            if (orchestrator != null && (orchestrator.planner.isNotBlank() || orchestrator.executor.isNotBlank())) {
+                put(
+                    "orchestrator",
+                    buildJsonObject {
+                        if (orchestrator.planner.isNotBlank()) put("planner", orchestrator.planner)
+                        if (orchestrator.executor.isNotBlank()) put("executor", orchestrator.executor)
+                    },
+                )
+            }
         },
     )
 

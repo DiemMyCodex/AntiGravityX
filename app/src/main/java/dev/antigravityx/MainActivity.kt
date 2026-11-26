@@ -1,22 +1,34 @@
 package dev.antigravityx
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,13 +50,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.antigravityx.data.TermuxLauncher
 import dev.antigravityx.model.ConnectionState
+import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
+import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.PermissionDialog
+import dev.antigravityx.ui.components.enableDialogWindowBlur
+import dev.antigravityx.ui.components.rememberAgxBackdropState
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.screens.ChatScreen
 import dev.antigravityx.ui.screens.SessionDrawer
@@ -56,16 +77,33 @@ import dev.antigravityx.viewmodel.AgxViewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val sharedViewModel: AgxViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingPairingIntent(intent)
         setContent {
-            AntiGravityXApp()
+            AntiGravityXApp(viewModel = sharedViewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingPairingIntent(intent)
+    }
+
+    private fun handleIncomingPairingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("antigravityx", ignoreCase = true) &&
+            data.host.equals("pair", ignoreCase = true)
+        ) {
+            sharedViewModel.pairFromUri(data)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AntiGravityXApp(
     viewModel: AgxViewModel = viewModel(),
@@ -97,196 +135,243 @@ private fun AntiGravityXApp(
         preset = state.themePreset,
         reducedMotionOverride = state.reducedMotionOverride,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                scrimColor = AgxTheme.colors.scrim,
-                drawerContent = {
-                    SessionDrawer(
-                        sessions = state.sessions,
-                        activeSessionId = state.activeSessionId,
-                        connectionState = state.connectionState,
-                        onNewConversation = {
-                            viewModel.newConversation()
-                            scope.launch { drawerState.close() }
-                        },
-                        onSelectSession = { session ->
-                            viewModel.selectSession(session)
-                            scope.launch { drawerState.close() }
-                        },
-                        onResumeSession = { session ->
-                            viewModel.resumeSession(session)
-                            scope.launch { drawerState.close() }
-                        },
-                        onRenameSession = viewModel::renameSession,
-                        onDeleteSession = viewModel::deleteSession,
-                        onOpenSettings = {
-                            scope.launch { drawerState.close() }
-                            showSettingsSheet = true
-                        },
-                        onRefreshSessions = { viewModel.refreshSessions() },
-                    )
-                },
-            ) {
-                ChatScreen(
-                    sessionTitle = state.sessionTitle,
-                    workspaceCwd = state.workspaceCwd,
-                    connectionState = state.connectionState,
-                    turnState = state.turnState,
-                    messages = state.messages,
-                    composerText = state.composerText,
-                    onComposerTextChange = viewModel::updateComposerText,
-                    onSendPrompt = viewModel::sendPrompt,
-                    onCancelTurn = viewModel::cancelTurn,
-                    contextUsage = state.contextUsage,
-                    selectedModel = state.selectedModel,
-                    selectedEffort = state.selectedEffort,
-                    agentMode = state.agentMode,
-                    overviewStats = state.overviewStats,
-                    selectedStatsRange = state.selectedStatsRange,
-                    onSelectStatsRange = viewModel::selectStatsRange,
-                    onOpenDrawer = { scope.launch { drawerState.open() } },
-                    onOpenModelPicker = { showModelPicker = true },
-                    onCycleAgentMode = viewModel::cycleAgentMode,
-                    onWakeTermux = { viewModel.wakeTermuxBridge(context) },
-                    onSignInWithGoogle = { url -> viewModel.signInWithGoogle(context, url) },
-                    onRetryConnection = {
-                        if (!state.hasBridgeToken && state.connectionState is ConnectionState.Error) {
-                            showTokenDialog = true
-                        } else {
-                            viewModel.retryConnection()
-                        }
-                    },
-                    availableCommands = state.availableCommands,
-                    isStatsLoading = state.isStatsLoading,
-                    wallpaperOpacity = state.wallpaperOpacity,
-                    activeSessionId = state.activeSessionId,
-                    pendingAttachments = state.pendingAttachments,
-                    onAttachImages = { uris -> viewModel.attachImagesFromUris(context, uris) },
-                    onPasteImage = { viewModel.attachImageFromClipboard(context) },
-                    onRemoveAttachment = viewModel::removePendingAttachment,
-                    quotaBuckets = state.quotaBuckets,
-                    isQuotaLoading = state.isQuotaLoading,
-                    onRefreshQuota = { viewModel.refreshQuota(forceRefresh = true) },
-                    onQuickCompact = {
-                        viewModel.updateComposerText("/compact")
-                        viewModel.sendPrompt()
-                    },
-                    isModelPickerOpen = showModelPicker,
-                )
-            }
+        val backdropState = rememberAgxBackdropState()
+        val isOverlayOpen = showModelPicker ||
+            showSettingsSheet ||
+            state.pendingPermission != null ||
+            drawerState.isOpen ||
+            showTokenDialog
 
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-            ) { data ->
-                OpticalSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = AgxRadius.md,
-                    elevation = AgxElevation.floating,
-                    elevated = true,
-                    contentPadding = PaddingValues(
-                        horizontal = AgxSpacing.md,
-                        vertical = AgxSpacing.sm,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = data.visuals.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AgxTheme.colors.textPrimary,
-                            modifier = Modifier.weight(1f),
+        CompositionLocalProvider(LocalAgxBackdropState provides backdropState) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    scrimColor = AgxTheme.colors.scrim,
+                    drawerContent = {
+                        SessionDrawer(
+                            sessions = state.sessions,
+                            activeSessionId = state.activeSessionId,
+                            connectionState = state.connectionState,
+                            onNewConversation = {
+                                viewModel.newConversation()
+                                scope.launch { drawerState.close() }
+                            },
+                            onSelectSession = { session ->
+                                viewModel.selectSession(session)
+                                scope.launch { drawerState.close() }
+                            },
+                            onResumeSession = { session ->
+                                viewModel.resumeSession(session)
+                                scope.launch { drawerState.close() }
+                            },
+                            onRenameSession = viewModel::renameSession,
+                            onDeleteSession = viewModel::deleteSession,
+                            onOpenSettings = {
+                                scope.launch { drawerState.close() }
+                                showSettingsSheet = true
+                            },
+                            onRefreshSessions = { viewModel.refreshSessions() },
                         )
-                        val actionLabel = data.visuals.actionLabel
-                        if (actionLabel != null) {
-                            TextButton(onClick = { data.performAction() }) {
-                                Text(
-                                    text = actionLabel,
-                                    color = AgxTheme.colors.accentPrimary,
-                                )
+                    },
+                ) {
+                    ChatScreen(
+                        sessionTitle = state.sessionTitle,
+                        workspaceCwd = state.workspaceCwd,
+                        connectionState = state.connectionState,
+                        turnState = state.turnState,
+                        messages = state.messages,
+                        composerText = state.composerText,
+                        onComposerTextChange = viewModel::updateComposerText,
+                        onSendPrompt = viewModel::sendPrompt,
+                        onCancelTurn = viewModel::cancelTurn,
+                        contextUsage = state.contextUsage,
+                        selectedModel = state.selectedModel,
+                        selectedEffort = state.selectedEffort,
+                        agentMode = state.agentMode,
+                        overviewStats = state.overviewStats,
+                        selectedStatsRange = state.selectedStatsRange,
+                        onSelectStatsRange = viewModel::selectStatsRange,
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onOpenModelPicker = { showModelPicker = true },
+                        onCycleAgentMode = viewModel::cycleAgentMode,
+                        onWakeTermux = { viewModel.autoGenerateTokenAndWakeTermux(context) },
+                        onSignInWithGoogle = { url -> viewModel.signInWithGoogle(context, url) },
+                        onRetryConnection = {
+                            if (!state.hasBridgeToken && state.connectionState is ConnectionState.Error) {
+                                showTokenDialog = true
+                            } else {
+                                viewModel.retryConnection()
+                            }
+                        },
+                        availableCommands = state.availableCommands,
+                        isStatsLoading = state.isStatsLoading,
+                        wallpaperOpacity = state.wallpaperOpacity,
+                        activeSessionId = state.activeSessionId,
+                        pendingAttachments = state.pendingAttachments,
+                        onAttachImages = { uris -> viewModel.attachImagesFromUris(context, uris) },
+                        onPasteImage = { viewModel.attachImageFromClipboard(context) },
+                        onRemoveAttachment = viewModel::removePendingAttachment,
+                        quotaBuckets = state.quotaBuckets,
+                        isQuotaLoading = state.isQuotaLoading,
+                        onRefreshQuota = { viewModel.refreshQuota(forceRefresh = true) },
+                        onQuickCompact = {
+                            viewModel.updateComposerText("/compact")
+                            viewModel.sendPrompt()
+                        },
+                        isModelPickerOpen = showModelPicker,
+                        isOverlayOpen = isOverlayOpen,
+                    )
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+                ) { data ->
+                    OpticalSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = AgxRadius.md,
+                        elevation = AgxElevation.floating,
+                        elevated = true,
+                        frostedBackdrop = true,
+                        contentPadding = PaddingValues(
+                            horizontal = AgxSpacing.md,
+                            vertical = AgxSpacing.sm,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = data.visuals.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AgxTheme.colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val actionLabel = data.visuals.actionLabel
+                            if (actionLabel != null) {
+                                TextButton(onClick = { data.performAction() }) {
+                                    Text(
+                                        text = actionLabel,
+                                        color = AgxTheme.colors.accentPrimary,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                // In-window frosted sheets share LocalAgxBackdropState for real see-through blur
+                if (showModelPicker) {
+                    ModelPickerSheet(
+                        models = state.models,
+                        selectedModelId = state.selectedModel?.id,
+                        selectedEffort = state.selectedEffort,
+                        orchestratorConfig = state.orchestratorConfig,
+                        onSelectModel = viewModel::selectModel,
+                        onEffortChange = viewModel::selectEffort,
+                        onUpdateOrchestratorConfig = viewModel::updateOrchestratorConfig,
+                        onViewUsage = {
+                            showModelPicker = false
+                            viewModel.newConversation()
+                            viewModel.refreshQuota(forceRefresh = true)
+                        },
+                        onDismissRequest = { showModelPicker = false },
+                    )
+                }
+
+                if (showSettingsSheet) {
+                    SettingsSheet(
+                        currentPreset = state.themePreset,
+                        onSelectPreset = viewModel::setThemePreset,
+                        reducedMotionOverride = state.reducedMotionOverride,
+                        onToggleReducedMotion = viewModel::setReducedMotion,
+                        connectionState = state.connectionState,
+                        healthStatus = state.healthStatus,
+                        onReauthenticateOAuth = {
+                            showSettingsSheet = false
+                            viewModel.signInWithGoogle(context)
+                        },
+                        onWakeTermuxBridge = {
+                            viewModel.wakeTermuxBridge(context)
+                        },
+                        onCheckCliUpdate = {
+                            viewModel.checkCliUpdate()
+                        },
+                        onDismiss = { showSettingsSheet = false },
+                        agentMode = state.agentMode,
+                        onSelectAgentMode = viewModel::selectAgentMode,
+                        hasBridgeToken = state.hasBridgeToken,
+                        onAutoPairAndWake = {
+                            viewModel.autoGenerateTokenAndWakeTermux(context)
+                        },
+                        onCopySetupCommand = {
+                            copySetupCommandToClipboard(context)
+                        },
+                        onOpenTokenPairing = {
+                            showSettingsSheet = false
+                            showTokenDialog = true
+                        },
+                        wallpaperOpacity = state.wallpaperOpacity,
+                        onWallpaperOpacityChange = viewModel::setWallpaperOpacity,
+                    )
+                }
+
+                val pendingRequest = state.pendingPermission
+                if (pendingRequest != null) {
+                    PermissionDialog(
+                        request = pendingRequest,
+                        onDecision = viewModel::respondPermission,
+                    )
+                }
             }
-        }
 
-        if (showModelPicker) {
-            ModelPickerSheet(
-                models = state.models,
-                selectedModelId = state.selectedModel?.id,
-                selectedEffort = state.selectedEffort,
-                onSelectModel = { model ->
-                    viewModel.selectModel(model)
-                    showModelPicker = false
-                },
-                onEffortChange = viewModel::selectEffort,
-                onViewUsage = {
-                    showModelPicker = false
-                    viewModel.newConversation()
-                    viewModel.refreshQuota(forceRefresh = true)
-                },
-                onDismissRequest = { showModelPicker = false },
-            )
-        }
-
-        if (showSettingsSheet) {
-            SettingsSheet(
-                currentPreset = state.themePreset,
-                onSelectPreset = viewModel::setThemePreset,
-                reducedMotionOverride = state.reducedMotionOverride,
-                onToggleReducedMotion = viewModel::setReducedMotion,
-                connectionState = state.connectionState,
-                healthStatus = state.healthStatus,
-                onReauthenticateOAuth = {
-                    showSettingsSheet = false
-                    viewModel.signInWithGoogle(context)
-                },
-                onWakeTermuxBridge = {
-                    showSettingsSheet = false
-                    viewModel.wakeTermuxBridge(context)
-                },
-                onCheckCliUpdate = {
-                    viewModel.checkCliUpdate()
-                },
-                onDismiss = { showSettingsSheet = false },
-                wallpaperOpacity = state.wallpaperOpacity,
-                onWallpaperOpacityChange = viewModel::setWallpaperOpacity,
-            )
-        }
-
-        val pendingRequest = state.pendingPermission
-        if (pendingRequest != null) {
-            PermissionDialog(
-                request = pendingRequest,
-                onDecision = viewModel::respondPermission,
-            )
-        }
-
-        if (showTokenDialog) {
-            BridgeTokenDialog(
-                onConfirm = { token ->
-                    showTokenDialog = false
-                    viewModel.setBridgeToken(token)
-                },
-                onDismiss = { showTokenDialog = false },
-            )
+            if (showTokenDialog) {
+                BridgeTokenDialog(
+                    onAutoPairWake = {
+                        showTokenDialog = false
+                        viewModel.autoGenerateTokenAndWakeTermux(context)
+                    },
+                    onCopySetup = {
+                        copySetupCommandToClipboard(context)
+                        TermuxLauncher.openTermuxApp(context)
+                    },
+                    onPasteFromClipboard = {
+                        if (viewModel.pasteBridgeTokenFromClipboard(context)) {
+                            showTokenDialog = false
+                        }
+                    },
+                    onConfirm = { token ->
+                        showTokenDialog = false
+                        viewModel.setBridgeToken(token)
+                    },
+                    onDismiss = { showTokenDialog = false },
+                )
+            }
         }
     }
 }
 
+private fun copySetupCommandToClipboard(context: Context) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(
+        ClipData.newPlainText("AntiGravityX Setup", TermuxLauncher.DEFAULT_SETUP_COMMAND),
+    )
+}
+
 @Composable
 private fun BridgeTokenDialog(
+    onAutoPairWake: () -> Unit,
+    onCopySetup: () -> Unit,
+    onPasteFromClipboard: () -> Unit,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val colors = AgxTheme.colors
     var draftToken by rememberSaveable { mutableStateOf("") }
     val reducedMotion = AgxTheme.reducedMotion
     val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
@@ -308,27 +393,121 @@ private fun BridgeTokenDialog(
             scaleX = s
             scaleY = s
         },
-        containerColor = AgxTheme.colors.surfaceGlassElevated,
-        titleContentColor = AgxTheme.colors.textPrimary,
-        textContentColor = AgxTheme.colors.textSecondary,
+        containerColor = colors.surfaceGlassElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
         title = {
+            val view = LocalView.current
+            LaunchedEffect(view) {
+                enableDialogWindowBlur((view.parent as? DialogWindowProvider)?.window)
+            }
             Text(
-                text = "Local Bridge Token",
+                text = "Pair Local Bridge",
                 style = MaterialTheme.typography.titleMedium,
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
                 Text(
-                    text = "Paste the 64-char hex token from ~/.gemini/antigravityx/bridge.token inside Termux Ubuntu proot.",
+                    text = "Connect without typing manual tokens: tap Auto-Pair & Wake, or copy the 1-line setup into Termux once (token persists across restarts).",
                     style = MaterialTheme.typography.bodySmall,
                 )
+
+                OpticalPill(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
+                    borderColor = colors.accentPrimary.copy(alpha = 0.50f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    onClick = onAutoPairWake,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RocketLaunch,
+                            contentDescription = null,
+                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "1-Tap Auto-Pair & Wake Termux",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    OpticalPill(
+                        modifier = Modifier.weight(1f),
+                        containerColor = colors.surfaceSubtle,
+                        borderColor = colors.borderHairline,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        onClick = onCopySetup,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Setup & Termux",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    OpticalPill(
+                        modifier = Modifier.weight(1f),
+                        containerColor = colors.surfaceSubtle,
+                        borderColor = colors.borderHairline,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        onClick = onPasteFromClipboard,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Smart Paste",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = draftToken,
                     onValueChange = { draftToken = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Paste hex token") },
+                    placeholder = { Text("Or paste hex token / antigravityx://pair") },
                 )
             }
         },

@@ -84,6 +84,8 @@ import kotlinx.coroutines.delay
 private const val MAX_OUTPUT_CHARS = 4_000
 private const val MAX_DIFF_LINES = 300
 private const val MAX_UNKNOWN_PAYLOAD_CHARS = 800
+private const val WINDOWED_TOOL_THRESHOLD = 10
+private const val WINDOWED_TOOL_RECENT_COUNT = 6
 
 private enum class ToolKind { READ, EDIT, WRITE, RUN, OTHER }
 
@@ -156,6 +158,7 @@ fun ToolGroupBar(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     var expanded by remember { mutableStateOf(false) }
+    var showAllSteps by remember { mutableStateOf(false) }
 
     val anyRunning = remember(tools) {
         tools.any { it.status == ToolCallStatus.RUNNING }
@@ -362,16 +365,68 @@ fun ToolGroupBar(
                     )
                     Spacer(modifier = Modifier.height(AgxSpacing.xs))
 
-                    tools.forEachIndexed { index, item ->
-                        StaggeredStepReveal(
-                            index = index,
-                            visible = expanded,
-                            reducedMotion = reducedMotion,
+                    val visibleTools = remember(tools, showAllSteps) {
+                        if (showAllSteps || tools.size <= WINDOWED_TOOL_THRESHOLD) {
+                            tools
+                        } else {
+                            val activeOrFailed = tools.filter {
+                                it.status == ToolCallStatus.RUNNING ||
+                                    it.status == ToolCallStatus.PENDING_APPROVAL ||
+                                    it.isError ||
+                                    it.status == ToolCallStatus.FAILED
+                            }
+                            val recent = tools.takeLast(WINDOWED_TOOL_RECENT_COUNT)
+                            (activeOrFailed + recent).distinctBy { it.callId.ifBlank { "${it.name}-${it.title}" } }
+                        }
+                    }
+                    val hiddenCount = (tools.size - visibleTools.size).coerceAtLeast(0)
+
+                    if (hiddenCount > 0 || (showAllSteps && tools.size > WINDOWED_TOOL_THRESHOLD)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = AgxSpacing.xs),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
+                            OpticalPill(
+                                containerColor = colors.surfaceSubtle,
+                                borderColor = colors.borderHairline,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                onClick = { showAllSteps = !showAllSteps },
+                            ) {
+                                Text(
+                                    text = if (showAllSteps) {
+                                        "Collapse older steps"
+                                    } else {
+                                        "Show $hiddenCount earlier steps (${tools.size} total)"
+                                    },
+                                    style = AgxTextStyles.badge,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    val useStagger = !reducedMotion && visibleTools.size <= 8
+                    visibleTools.forEachIndexed { index, item ->
+                        if (useStagger) {
+                            StaggeredStepReveal(
+                                index = index,
+                                visible = expanded,
+                                reducedMotion = false,
+                            ) {
+                                ToolTimelineStep(
+                                    item = item,
+                                    isFirst = index == 0,
+                                    isLast = index == visibleTools.lastIndex,
+                                )
+                            }
+                        } else {
                             ToolTimelineStep(
                                 item = item,
                                 isFirst = index == 0,
-                                isLast = index == tools.lastIndex,
+                                isLast = index == visibleTools.lastIndex,
                             )
                         }
                     }
@@ -501,11 +556,7 @@ private fun ToolTimelineStep(
             },
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = reducedMotion),
-                ),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
@@ -532,10 +583,11 @@ private fun ToolTimelineStep(
                     modifier = Modifier.size(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    OndaOrbitalPulse(
-                        isActive = item.status == ToolCallStatus.RUNNING,
-                        color = dotColor,
-                        modifier = Modifier.size(14.dp),
+                    // Static GPU dot inside timeline to avoid N parallel frame loops across many tools
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(color = dotColor, shape = androidx.compose.foundation.shape.CircleShape),
                     )
                 }
 

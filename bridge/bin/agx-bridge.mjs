@@ -10,8 +10,17 @@ import {
   DEFAULT_PORT,
   DEFAULT_TOKEN_PATH,
   createBridgeServer,
-  generateSessionToken,
+  resolveOrGenerateToken,
 } from '../src/server.mjs';
+
+const args = process.argv.slice(2);
+const rotateToken = args.includes('--rotate-token');
+
+let pairTokenFile = '';
+const pairIdx = args.indexOf('--pair-token-file');
+if (pairIdx >= 0 && args[pairIdx + 1]) {
+  pairTokenFile = args[pairIdx + 1];
+}
 
 const port = Number(process.env.AGX_BRIDGE_PORT || DEFAULT_PORT);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -25,7 +34,24 @@ const metaPath = process.env.AGX_META_PATH || DEFAULT_META_PATH;
 const agyHomeDir = process.env.AGX_AGY_HOME_DIR || DEFAULT_AGY_HOME_DIR;
 const brainDir = process.env.AGX_BRAIN_DIR || undefined;
 const cwd = process.env.AGX_CWD || process.cwd();
-const token = process.env.AGX_BRIDGE_TOKEN?.trim() || generateSessionToken();
+
+let pairFileToken = '';
+if (pairTokenFile) {
+  try {
+    pairFileToken = fs.readFileSync(pairTokenFile, 'utf8').trim();
+  } catch {
+    // ignore missing/unreadable pair token file
+  } finally {
+    try {
+      fs.unlinkSync(pairTokenFile);
+    } catch {
+      // ignore cleanup failure
+    }
+  }
+}
+
+const explicitToken = process.env.AGX_BRIDGE_TOKEN?.trim() || pairFileToken;
+const token = resolveOrGenerateToken(tokenPath, explicitToken, rotateToken);
 
 const bridge = createBridgeServer({
   host: DEFAULT_HOST,

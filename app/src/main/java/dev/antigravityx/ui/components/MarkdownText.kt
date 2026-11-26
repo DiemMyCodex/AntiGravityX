@@ -331,8 +331,7 @@ private fun MarkdownTableCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.surfaceGlass)
-            .border(width = 1.dp, color = colors.borderHairline, shape = cardShape)
-            .animateContentSize(animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion)),
+            .border(width = 1.dp, color = colors.borderHairline, shape = cardShape),
     ) {
         Row(
             modifier = Modifier

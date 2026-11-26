@@ -6,30 +6,44 @@ import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.view.Window
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -71,6 +85,7 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.LocalAgxColors
 import dev.antigravityx.ui.theme.LocalReducedMotion
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -519,8 +534,14 @@ private fun AgxProgressiveBlurBandsLayer(
 ) {
     val currentRadius by rememberUpdatedState(radius)
     val currentDraw by rememberUpdatedState(drawContentBlock)
-    val layers = arrayOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
-    val frames = arrayOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
+    val l0 = rememberGraphicsLayer()
+    val l1 = rememberGraphicsLayer()
+    val l2 = rememberGraphicsLayer()
+    val f0 = rememberGraphicsLayer()
+    val f1 = rememberGraphicsLayer()
+    val f2 = rememberGraphicsLayer()
+    val layers = remember(l0, l1, l2) { arrayOf(l0, l1, l2) }
+    val frames = remember(f0, f1, f2) { arrayOf(f0, f1, f2) }
     val plan = remember { AgxProgressiveBandPlan() }
     val effects = remember { Array(AGX_MAX_PROGRESSIVE_BANDS) { AgxCachedBandEffect() } }
 
@@ -842,6 +863,7 @@ fun OpticalSurface(
     onClick: (() -> Unit)? = null,
     pressedScale: Float = 0.985f,
     frostedBackdrop: Boolean = false,
+    animateColors: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalAgxColors.current
@@ -877,29 +899,38 @@ fun OpticalSurface(
         colors.prismRimEnd.copy(alpha = if (colors.isDark) 0.36f else 0.78f)
     }
 
-    val colorSpec = remember(reducedMotion) {
-        AgxMotion.standardSpec<Color>(reducedMotion = reducedMotion)
+    val animatedContainerColor: Color
+    val animatedRimStart: Color
+    val animatedRimMid: Color
+    val animatedRimEnd: Color
+    if (animateColors && !reducedMotion) {
+        val colorSpec = remember { AgxMotion.standardSpec<Color>(reducedMotion = false) }
+        animatedContainerColor = animateColorAsState(
+            targetValue = targetContainerColor,
+            animationSpec = colorSpec,
+            label = "optical_container_color",
+        ).value
+        animatedRimStart = animateColorAsState(
+            targetValue = targetRimStart,
+            animationSpec = colorSpec,
+            label = "optical_rim_start",
+        ).value
+        animatedRimMid = animateColorAsState(
+            targetValue = targetRimMid,
+            animationSpec = colorSpec,
+            label = "optical_rim_mid",
+        ).value
+        animatedRimEnd = animateColorAsState(
+            targetValue = targetRimEnd,
+            animationSpec = colorSpec,
+            label = "optical_rim_end",
+        ).value
+    } else {
+        animatedContainerColor = targetContainerColor
+        animatedRimStart = targetRimStart
+        animatedRimMid = targetRimMid
+        animatedRimEnd = targetRimEnd
     }
-    val animatedContainerColor by animateColorAsState(
-        targetValue = targetContainerColor,
-        animationSpec = colorSpec,
-        label = "optical_container_color",
-    )
-    val animatedRimStart by animateColorAsState(
-        targetValue = targetRimStart,
-        animationSpec = colorSpec,
-        label = "optical_rim_start",
-    )
-    val animatedRimMid by animateColorAsState(
-        targetValue = targetRimMid,
-        animationSpec = colorSpec,
-        label = "optical_rim_mid",
-    )
-    val animatedRimEnd by animateColorAsState(
-        targetValue = targetRimEnd,
-        animationSpec = colorSpec,
-        label = "optical_rim_end",
-    )
 
     val interactionSource = if (onClick != null) {
         remember { MutableInteractionSource() }
@@ -1122,4 +1153,155 @@ fun OpticalPill(
             .padding(contentPadding),
         content = content,
     )
+}
+
+/**
+ * In-window Onda frosted glass modal bottom sheet sampling [LocalAgxBackdropState] so every
+ * sheet shares ComposerBar's creamy see-through backdrop blur, swipe-down spring dismiss, and
+ * system back support.
+ */
+@Composable
+fun AgxFrostedBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalAgxColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    val sheetProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            sheetProgress.snapTo(1f)
+        } else if (sheetProgress.value < 1f) {
+            sheetProgress.animateTo(1f, AgxMotion.ondaSpring())
+        }
+    }
+
+    fun animateDismiss() {
+        if (reducedMotion) {
+            latestOnDismiss()
+            return
+        }
+        scope.launch {
+            sheetProgress.animateTo(0f, AgxMotion.snappySpring())
+            latestOnDismiss()
+        }
+    }
+
+    BackHandler(onBack = ::animateDismiss)
+
+    val sheetCorner = AgxRadius.sheet.coerceAtLeast(0.dp)
+    val sheetShape = remember(sheetCorner) {
+        RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = sheetProgress.value.coerceIn(0f, 1f)
+            }
+            .background(colors.scrim.copy(alpha = if (colors.isDark) 0.56f else 0.36f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = ::animateDismiss,
+            ),
+    ) {
+        Box(
+            modifier = modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 36.dp)
+                .graphicsLayer {
+                    val hiddenOffset = size.height.coerceAtLeast(600f)
+                    val entryOffset = (1f - sheetProgress.value) * hiddenOffset
+                    translationY = (entryOffset + dragOffsetPx).coerceAtLeast(0f)
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            OpticalSurface(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = sheetCorner,
+                blurRadius = 26.dp,
+                elevation = AgxElevation.sheet,
+                borderWidth = 1.dp,
+                elevated = true,
+                frostedBackdrop = true,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            color = Color.Transparent,
+                            shape = sheetShape,
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(reducedMotion) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = {
+                                            if (dragOffsetPx > 140f) {
+                                                dragOffsetPx = 0f
+                                                animateDismiss()
+                                            } else {
+                                                dragOffsetPx = 0f
+                                            }
+                                        },
+                                        onDragCancel = { dragOffsetPx = 0f },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                        },
+                                    )
+                                }
+                                .padding(top = 10.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 40.dp, height = 4.dp)
+                                    .background(
+                                        color = colors.borderHairline.copy(alpha = 0.9f),
+                                        shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
+                                    ),
+                            )
+                        }
+                        content()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Enables native Android 12+ window blur behind Dialogs/Popups safely without crashing on older OEMs.
+ */
+fun enableDialogWindowBlur(window: Window?, blurRadiusPx: Int = 56) {
+    if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    runCatching {
+        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        val params = window.attributes
+        params.blurBehindRadius = blurRadiusPx
+        window.attributes = params
+        window.setBackgroundBlurRadius(blurRadiusPx)
+    }
 }

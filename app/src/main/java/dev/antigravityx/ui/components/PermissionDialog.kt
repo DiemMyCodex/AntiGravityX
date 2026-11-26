@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,13 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,45 +52,22 @@ import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 
 /**
- * Interactive approval sheet for ACP `session/request_permission`. Offers three explicit
- * choices (Approve Once, Approve Session, Deny); dismissing the sheet counts as Deny.
+ * Interactive frosted glass approval sheet for ACP `session/request_permission`. Offers three
+ * explicit choices (Approve Once, Approve Session, Deny); dismissing the sheet counts as Deny.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionDialog(
     request: PermissionRequest,
     onDecision: (PermissionDecision) -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
-    val colors = AgxTheme.colors
-    val corner = AgxRadius.sheet.coerceAtLeast(0.dp)
-    val sheetShape = remember(corner) { RoundedCornerShape(topStart = corner, topEnd = corner) }
-
-    ModalBottomSheet(
+    AgxFrostedBottomSheet(
         onDismissRequest = { onDecision(PermissionDecision.DENY) },
         modifier = modifier,
-        sheetState = sheetState,
-        shape = sheetShape,
-        containerColor = colors.surfaceGlassElevated,
-        contentColor = colors.textPrimary,
-        scrimColor = colors.scrim,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = AgxSpacing.md, bottom = AgxSpacing.sm)
-                    .size(width = 36.dp, height = 4.dp)
-                    .background(
-                        color = colors.borderHairline,
-                        shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
-                    ),
-            )
-        },
     ) {
         PermissionDialogContent(
             request = request,
             onDecision = onDecision,
-            modifier = Modifier.navigationBarsPadding(),
         )
     }
 }
