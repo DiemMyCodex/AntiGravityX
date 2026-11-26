@@ -1,15 +1,13 @@
 package dev.antigravityx.ui.motion
 
-import android.content.Context
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -17,9 +15,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import dev.antigravityx.ui.theme.AgxTheme
 
 /**
  * Centralized damped-spring presets for GPU-only micro-interactions,
@@ -93,6 +100,30 @@ object AgxMotion {
         stiffness = OndaStiffness,
     )
 
+    val StandardIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = StandardDamping,
+        stiffness = StandardStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
+    val SnappyIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = SnappyDamping,
+        stiffness = SnappyStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
+    val GentleIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = GentleDamping,
+        stiffness = GentleStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
+    val OndaBouncyIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = OndaDamping,
+        stiffness = OndaStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
     fun <T> standardSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = StandardDamping,
         stiffness = StandardStiffness,
@@ -136,6 +167,15 @@ object AgxMotion {
         reducedMotion: Boolean,
         visibilityThreshold: T? = null,
     ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else ondaSpring(visibilityThreshold)
+
+    fun snappyIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else SnappyIntSize
+
+    fun gentleIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else GentleIntSize
+
+    fun standardIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else StandardIntSize
 }
 
 /**
@@ -194,9 +234,60 @@ fun rememberPressScaleState(
     pressedScale: Float = 0.97f,
 ): State<Float> = animateFloatAsState(
     targetValue = if (pressed && !reducedMotion) pressedScale else 1f,
-    animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+    animationSpec = when {
+        reducedMotion -> snap()
+        pressed -> AgxMotion.SnappyFloat
+        else -> spring(
+            dampingRatio = AgxMotion.OndaDamping,
+            stiffness = 540f,
+        )
+    },
     label = "agx_press_scale",
 )
+
+/**
+ * Reusable GPU-only tactile press scale modifier that defers reads to graphicsLayer
+ * without triggering layout passes and respects AgxTheme.reducedMotion.
+ */
+@Composable
+fun Modifier.agxPressScale(
+    pressed: Boolean,
+    pressedScale: Float = 0.96f,
+    enabled: Boolean = true,
+    reducedMotion: Boolean = AgxTheme.reducedMotion,
+): Modifier {
+    val scaleState = rememberPressScaleState(
+        pressed = enabled && pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = pressedScale,
+    )
+    return this.graphicsLayer {
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
+        clip = false
+    }
+}
+
+/**
+ * Reusable GPU-only tactile press scale modifier driven by an InteractionSource
+ * without triggering layout passes and respecting AgxTheme.reducedMotion.
+ */
+@Composable
+fun Modifier.agxPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.96f,
+    enabled: Boolean = true,
+    reducedMotion: Boolean = AgxTheme.reducedMotion,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    return agxPressScale(
+        pressed = pressed,
+        pressedScale = pressedScale,
+        enabled = enabled,
+        reducedMotion = reducedMotion,
+    )
+}
 
 private fun readSystemReducedMotion(context: Context): Boolean = runCatching {
     val scale = Settings.Global.getFloat(

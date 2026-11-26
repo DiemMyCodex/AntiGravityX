@@ -3,7 +3,9 @@ package dev.antigravityx.ui.components
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,9 +13,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -51,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -65,13 +70,12 @@ import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
-import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
-private const val MAX_EFFORT_STEP = 4
-private const val PREVIEW_DURATION_NANOS = 1_200_000_000L
+private const val PREVIEW_DURATION_NANOS = 1_100_000_000L
 
 private data class StarSeed(
     val xFraction: Float,
@@ -100,6 +104,7 @@ private const val NEBULA_TRACK_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
 uniform float iFill;
+uniform float iGlow;
 uniform float4 iStart;
 uniform float4 iMid;
 uniform float4 iEnd;
@@ -120,7 +125,10 @@ half4 main(float2 fragCoord) {
     float3 baseCol = mix(gradA, iEnd.rgb, smoothstep(0.45, 1.0, t));
 
     float wave = 0.5 + 0.5 * sin(uv.x * 10.0 - iTime * 2.2 + uv.y * 3.0);
-    baseCol += float3(0.05, 0.03, 0.09) * wave;
+    baseCol += float3(0.05, 0.03, 0.09) * wave * (0.75 + 0.5 * iGlow);
+
+    float edgeGlow = smoothstep(max(iFill - 0.16, 0.0), max(iFill, 0.001), uv.x) * iGlow * 0.22;
+    baseCol += iEnd.rgb * edgeGlow;
 
     float2 grid = float2(14.0, 3.0);
     float2 cell = floor(uv * grid);
@@ -136,7 +144,8 @@ half4 main(float2 fragCoord) {
         float glint = smoothstep(0.16, 0.0, abs(d.x)) * smoothstep(0.32, 0.0, abs(d.y))
                     + smoothstep(0.16, 0.0, abs(d.y)) * smoothstep(0.32, 0.0, abs(d.x));
         float twinkle = 0.52 + 0.48 * sin(iTime * (2.4 + rnd * 2.6) + rnd * 6.28318);
-        starMask = clamp((core + glint * 0.35) * twinkle, 0.0, 1.0);
+        float boost = 0.78 + 0.32 * iGlow;
+        starMask = clamp((core + glint * 0.35) * twinkle * boost, 0.0, 1.0);
     }
 
     float activeEdge = 1.0 - smoothstep(max(iFill - 0.015, 0.0), min(iFill + 0.015, 1.0), uv.x);
@@ -158,6 +167,9 @@ fun StarryEffortSlider(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     animateOnMount: Boolean = false,
+    supportedEfforts: List<EffortLevel> = EffortLevel.entries,
+    compact: Boolean = false,
+    onEffortCommit: ((EffortLevel) -> Unit)? = null,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -165,20 +177,39 @@ fun StarryEffortSlider(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
+    val effectiveEfforts = remember(supportedEfforts) {
+        val cleaned = supportedEfforts.distinct().sortedBy { it.stepIndex }
+        cleaned.ifEmpty { EffortLevel.entries }
+    }
+
     val latestEffort by rememberUpdatedState(effort)
+    val latestEfforts by rememberUpdatedState(effectiveEfforts)
     val latestOnEffortChange by rememberUpdatedState(onEffortChange)
+    val latestOnEffortCommit by rememberUpdatedState(onEffortCommit)
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
 
     var isDragging by remember { mutableStateOf(false) }
+    var shimmerPulseCount by remember(animateOnMount) {
+        mutableIntStateOf(if (animateOnMount) 1 else 0)
+    }
     var isPreviewActive by remember(animateOnMount) { mutableStateOf(animateOnMount) }
     var twinkleTimeSec by remember { mutableFloatStateOf(0f) }
     var trackWidthPx by remember { mutableIntStateOf(0) }
 
-    val thumbFraction = remember { Animatable(effortToFraction(effort)) }
+    val thumbFraction = remember { Animatable(effortToFraction(effort, effectiveEfforts)) }
     val thumbScale = rememberPressScaleState(
         pressed = isDragging,
         reducedMotion = reducedMotion,
-        pressedScale = 1.12f,
+        pressedScale = 1.14f,
+    )
+    val glowIntensity by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 1f
+            isPreviewActive -> 0.72f
+            else -> 0.28f
+        },
+        animationSpec = AgxMotion.gentleSpec(reducedMotion),
+        label = "starry_track_glow",
     )
 
     val trackRenderer = remember {
@@ -191,9 +222,9 @@ fun StarryEffortSlider(
     }
 
     // Sync thumb to external effort changes with damped spring when not dragging.
-    LaunchedEffect(effort, isDragging, reducedMotion) {
+    LaunchedEffect(effort, isDragging, reducedMotion, effectiveEfforts) {
         if (!isDragging) {
-            val target = effortToFraction(effort)
+            val target = effortToFraction(effort, effectiveEfforts)
             if (reducedMotion) {
                 thumbFraction.snapTo(target)
             } else {
@@ -205,8 +236,18 @@ fun StarryEffortSlider(
         }
     }
 
-    // Strict 0fps idle freeze: frame loop runs ONLY while dragging or during a brief mount preview.
-    LaunchedEffect(isDragging, isPreviewActive, reducedMotion) {
+    // Trigger brief nebula shimmer on mount or tap, settling back to strict 0fps idle.
+    LaunchedEffect(shimmerPulseCount, reducedMotion) {
+        if (reducedMotion || shimmerPulseCount <= 0) {
+            isPreviewActive = false
+        } else {
+            isPreviewActive = true
+        }
+    }
+
+    // Strict 0fps idle freeze: frame loop runs ONLY while dragging or during brief preview pulse.
+    // Phase accumulates monotonically without modulo wraps so stars never jump mid-twinkle.
+    LaunchedEffect(isDragging, isPreviewActive, shimmerPulseCount, reducedMotion) {
         if (reducedMotion) {
             isPreviewActive = false
             return@LaunchedEffect
@@ -224,7 +265,7 @@ fun StarryEffortSlider(
             } else {
                 val dt = ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastFrameNanos = now
-                twinkleTimeSec = (twinkleTimeSec + dt) % (PI.toFloat() * 20f)
+                twinkleTimeSec += dt
                 if (!isDragging && isPreviewActive && (now - firstFrameNanos) >= PREVIEW_DURATION_NANOS) {
                     isPreviewActive = false
                 }
@@ -232,10 +273,10 @@ fun StarryEffortSlider(
         }
     }
 
-    val thumbSizeDp = 24.dp
+    val thumbSizeDp = if (compact) 20.dp else 24.dp
     val thumbSizePx = with(density) { thumbSizeDp.toPx() }
-    val trackHeightDp = 12.dp
-    val trackCornerRadiusDp = 6.dp.coerceAtLeast(0.dp)
+    val trackHeightDp = if (compact) 10.dp else 12.dp
+    val trackCornerRadiusDp = (trackHeightDp * 0.5f).coerceAtLeast(0.dp)
 
     fun selectEffort(newEffort: EffortLevel, triggerHaptic: Boolean) {
         if (newEffort != latestEffort) {
@@ -254,48 +295,64 @@ fun StarryEffortSlider(
                 stateDescription = effort.label
             },
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Reasoning Effort",
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            OpticalPill(
-                containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.12f),
-                borderColor = colors.accentPrimary.copy(alpha = 0.45f),
+        if (!compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = effort.label,
-                    style = AgxTextStyles.badge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    text = "Reasoning Effort",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                val badgeFill by animateColorAsState(
+                    targetValue = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.12f),
+                    animationSpec = AgxMotion.snappySpec(reducedMotion),
+                    label = "effort_badge_fill",
+                )
+                val badgeText by animateColorAsState(
+                    targetValue = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    animationSpec = AgxMotion.snappySpec(reducedMotion),
+                    label = "effort_badge_text",
+                )
+                OpticalPill(
+                    containerColor = badgeFill,
+                    borderColor = colors.accentPrimary.copy(alpha = 0.45f),
+                ) {
+                    Text(
+                        text = effort.label,
+                        style = AgxTextStyles.badge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeText,
+                        maxLines = 1,
+                    )
+                }
             }
-        }
 
-        Spacer(modifier = Modifier.height(AgxSpacing.xs))
+            Spacer(modifier = Modifier.height(AgxSpacing.xs))
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
                 .onSizeChanged { size -> trackWidthPx = size.width }
-                .pointerInput(enabled, trackWidthPx) {
+                .pointerInput(enabled, trackWidthPx, effectiveEfforts) {
                     if (!enabled || trackWidthPx <= 0) return@pointerInput
                     detectTapGestures { offset ->
                         val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                         val fraction = ((offset.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
-                        val targetEffort = fractionToEffort(fraction)
+                        val targetEffort = fractionToEffort(fraction, latestEfforts)
                         selectEffort(targetEffort, triggerHaptic = true)
+                        latestOnEffortCommit?.invoke(targetEffort)
+                        if (!latestReducedMotion) {
+                            shimmerPulseCount += 1
+                        }
                         scope.launch {
-                            val snapped = effortToFraction(targetEffort)
+                            val snapped = effortToFraction(targetEffort, latestEfforts)
                             if (latestReducedMotion) {
                                 thumbFraction.snapTo(snapped)
                             } else {
@@ -304,26 +361,35 @@ fun StarryEffortSlider(
                         }
                     }
                 }
-                .pointerInput(enabled, trackWidthPx) {
+                .pointerInput(enabled, trackWidthPx, effectiveEfforts) {
                     if (!enabled || trackWidthPx <= 0) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
                             isDragging = true
                             val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                             val fraction = ((startOffset.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
-                            scope.launch { thumbFraction.snapTo(fraction) }
-                            selectEffort(fractionToEffort(fraction), triggerHaptic = true)
+                            val targetEffort = fractionToEffort(fraction, latestEfforts)
+                            scope.launch {
+                                if (!latestReducedMotion && abs(fraction - thumbFraction.value) > 0.08f) {
+                                    thumbFraction.animateTo(fraction, AgxMotion.snappySpring())
+                                } else {
+                                    thumbFraction.snapTo(fraction)
+                                }
+                            }
+                            selectEffort(targetEffort, triggerHaptic = true)
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                             val fraction = ((change.position.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
                             scope.launch { thumbFraction.snapTo(fraction) }
-                            selectEffort(fractionToEffort(fraction), triggerHaptic = true)
+                            selectEffort(fractionToEffort(fraction, latestEfforts), triggerHaptic = true)
                         },
                         onDragEnd = {
                             isDragging = false
-                            val settled = effortToFraction(latestEffort)
+                            val settledEffort = latestEffort
+                            val settled = effortToFraction(settledEffort, latestEfforts)
+                            latestOnEffortCommit?.invoke(settledEffort)
                             scope.launch {
                                 if (latestReducedMotion) {
                                     thumbFraction.snapTo(settled)
@@ -334,7 +400,7 @@ fun StarryEffortSlider(
                         },
                         onDragCancel = {
                             isDragging = false
-                            val settled = effortToFraction(latestEffort)
+                            val settled = effortToFraction(latestEffort, latestEfforts)
                             scope.launch {
                                 if (latestReducedMotion) {
                                     thumbFraction.snapTo(settled)
@@ -358,6 +424,19 @@ fun StarryEffortSlider(
                 val cornerRadius = CornerRadius(radiusPx, radiusPx)
                 val activeFill = thumbFraction.value.coerceIn(0f, 1f)
                 val visualFill = activeFill.coerceAtLeast(0.06f)
+                val currentGlow = glowIntensity
+
+                // Soft track aura behind active fill
+                if (currentGlow > 0.05f) {
+                    val glowWidth = (size.width * visualFill).coerceAtLeast(size.height)
+                    val glowPad = 2.dp.toPx()
+                    drawRoundRect(
+                        color = colors.accentPrimary.copy(alpha = (0.14f * currentGlow).coerceIn(0f, 0.22f)),
+                        topLeft = Offset(0f, -glowPad),
+                        size = Size(width = glowWidth, height = size.height + glowPad * 2f),
+                        cornerRadius = CornerRadius(radiusPx + glowPad, radiusPx + glowPad),
+                    )
+                }
 
                 // Inactive optical track base
                 drawRoundRect(
@@ -371,24 +450,27 @@ fun StarryEffortSlider(
                     drawTrack(
                         timeSec = twinkleTimeSec,
                         fillFraction = visualFill,
+                        glow = currentGlow,
                         colors = colors,
                         cornerRadius = cornerRadius,
                     )
                 }
 
-                // Subtle discrete notch markers along the 5 effort steps
-                val stepCount = EffortLevel.entries.size
+                // Subtle discrete notch markers along the supported effort stops
+                val stepCount = effectiveEfforts.size
+                val maxStopIndex = (stepCount - 1).coerceAtLeast(1)
                 for (index in 0 until stepCount) {
-                    val stepX = (size.width * (index.toFloat() / MAX_EFFORT_STEP.toFloat()))
+                    val stopFrac = if (stepCount <= 1) 1f else index.toFloat() / maxStopIndex.toFloat()
+                    val stepX = (size.width * stopFrac)
                         .coerceIn(radiusPx, (size.width - radiusPx).coerceAtLeast(radiusPx))
-                    val isFilled = index.toFloat() / MAX_EFFORT_STEP.toFloat() <= activeFill + 0.01f
+                    val isFilled = stopFrac <= activeFill + 0.01f
                     drawCircle(
                         color = if (isFilled) {
                             colors.nebulaStar.copy(alpha = 0.72f)
                         } else {
                             colors.borderHairline
                         },
-                        radius = 2.dp.toPx(),
+                        radius = if (compact) 1.75.dp.toPx() else 2.dp.toPx(),
                         center = Offset(stepX, size.height * 0.5f),
                     )
                 }
@@ -408,7 +490,7 @@ fun StarryEffortSlider(
                         val scale = thumbScale.value
                         scaleX = scale
                         scaleY = scale
-                        shadowElevation = 6.dp.toPx()
+                        shadowElevation = (if (isDragging) 10.dp else 6.dp).toPx()
                         shape = CircleShape
                         clip = false
                         ambientShadowColor = colors.accentPrimary
@@ -417,7 +499,7 @@ fun StarryEffortSlider(
                     .size(thumbSizeDp)
                     .background(color = colors.nebulaStar, shape = CircleShape)
                     .border(
-                        width = 2.5.dp,
+                        width = if (compact) 2.dp else 2.5.dp,
                         color = colors.accentPrimary,
                         shape = CircleShape,
                     ),
@@ -425,50 +507,73 @@ fun StarryEffortSlider(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(if (compact) 6.dp else 8.dp)
                         .background(color = colors.accentSecondary, shape = CircleShape),
                 )
             }
         }
 
         // Tappable discrete stop labels (compact, zero overflow at 375dp)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            EffortLevel.entries.forEach { level ->
-                val selected = level == effort
-                val interactionSource = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = AgxSpacing.minTapTarget,
-                            minHeight = AgxSpacing.minTapTarget,
-                        )
-                        .clickable(
-                            enabled = enabled,
-                            interactionSource = interactionSource,
-                            indication = null,
-                        ) {
-                            selectEffort(level, triggerHaptic = true)
-                        }
-                        .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.xs),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = level.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) {
+        if (!compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                effectiveEfforts.forEach { level ->
+                    val selected = level == effort
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val labelScale = rememberPressScaleState(
+                        pressed = pressed,
+                        reducedMotion = reducedMotion,
+                        pressedScale = 0.93f,
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (selected) {
                             if (colors.isDark) colors.accentSecondary else colors.accentPrimary
                         } else {
                             colors.textMuted
                         },
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                        animationSpec = AgxMotion.snappySpec(reducedMotion),
+                        label = "effort_stop_label_color",
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = AgxSpacing.minTapTarget,
+                                minHeight = AgxSpacing.minTapTarget,
+                            )
+                            .graphicsLayer {
+                                scaleX = labelScale.value
+                                scaleY = labelScale.value
+                            }
+                            .clickable(
+                                enabled = enabled,
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.RadioButton,
+                            ) {
+                                selectEffort(level, triggerHaptic = true)
+                                latestOnEffortCommit?.invoke(level)
+                                if (!latestReducedMotion) {
+                                    shimmerPulseCount += 1
+                                }
+                            }
+                            .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.xs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = level.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = labelColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -479,6 +584,7 @@ private interface NebulaTrackRenderer {
     fun DrawScope.drawTrack(
         timeSec: Float,
         fillFraction: Float,
+        glow: Float,
         colors: AgxColors,
         cornerRadius: CornerRadius,
     )
@@ -496,12 +602,14 @@ private class AgslNebulaTrackRenderer(
     override fun DrawScope.drawTrack(
         timeSec: Float,
         fillFraction: Float,
+        glow: Float,
         colors: AgxColors,
         cornerRadius: CornerRadius,
     ) {
         shader.setFloatUniform("iResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
         shader.setFloatUniform("iTime", timeSec)
         shader.setFloatUniform("iFill", fillFraction.coerceIn(0f, 1f))
+        shader.setFloatUniform("iGlow", glow.coerceIn(0f, 1f))
         shader.setFloatUniform(
             "iStart",
             colors.nebulaTrackStart.red,
@@ -542,6 +650,7 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
     override fun DrawScope.drawTrack(
         timeSec: Float,
         fillFraction: Float,
+        glow: Float,
         colors: AgxColors,
         cornerRadius: CornerRadius,
     ) {
@@ -562,6 +671,7 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
             cornerRadius = cornerRadius,
         )
 
+        val glowBoost = 0.80f + 0.25f * glow.coerceIn(0f, 1f)
         NebulaStarSeeds.forEach { seed ->
             val starX = size.width * seed.xFraction
             if (starX <= activeWidth - 2.dp.toPx()) {
@@ -569,12 +679,12 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
                 val starY = size.height * seed.yFraction
                 val radiusPx = seed.radiusDp.dp.toPx()
                 drawCircle(
-                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.92f).coerceIn(0.15f, 1f)),
+                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.90f * glowBoost).coerceIn(0.15f, 1f)),
                     radius = radiusPx,
                     center = Offset(starX, starY),
                 )
                 drawCircle(
-                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.28f).coerceIn(0.05f, 0.4f)),
+                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.28f * glowBoost).coerceIn(0.05f, 0.45f)),
                     radius = radiusPx * 2.1f,
                     center = Offset(starX, starY),
                 )
@@ -583,10 +693,22 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
     }
 }
 
-private fun effortToFraction(effort: EffortLevel): Float =
-    (effort.stepIndex.toFloat() / MAX_EFFORT_STEP.toFloat()).coerceIn(0f, 1f)
+private fun effortToFraction(effort: EffortLevel, efforts: List<EffortLevel>): Float {
+    if (efforts.size <= 1) return 1f
+    val exactIdx = efforts.indexOf(effort)
+    val resolvedIdx = if (exactIdx >= 0) {
+        exactIdx
+    } else {
+        efforts.indices.minByOrNull { idx -> abs(efforts[idx].stepIndex - effort.stepIndex) } ?: 0
+    }
+    val maxIdx = (efforts.size - 1).coerceAtLeast(1)
+    return (resolvedIdx.toFloat() / maxIdx.toFloat()).coerceIn(0f, 1f)
+}
 
-private fun fractionToEffort(fraction: Float): EffortLevel {
-    val step = (fraction.coerceIn(0f, 1f) * MAX_EFFORT_STEP).roundToInt()
-    return EffortLevel.fromStepIndex(step)
+private fun fractionToEffort(fraction: Float, efforts: List<EffortLevel>): EffortLevel {
+    if (efforts.isEmpty()) return EffortLevel.MEDIUM
+    if (efforts.size == 1) return efforts.first()
+    val maxIdx = efforts.size - 1
+    val step = (fraction.coerceIn(0f, 1f) * maxIdx).roundToInt().coerceIn(0, maxIdx)
+    return efforts[step]
 }

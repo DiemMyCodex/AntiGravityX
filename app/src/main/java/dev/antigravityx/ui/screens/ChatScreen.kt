@@ -1,26 +1,52 @@
 package dev.antigravityx.ui.screens
 
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +55,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -36,35 +63,62 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
+import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
+import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.components.ComposerBar
@@ -79,12 +133,42 @@ import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.ToolGroupBar
 import dev.antigravityx.ui.components.UnknownEventCard
 import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
+import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Immutable
+private data class StarterPromptItem(
+    val title: String,
+    val prompt: String,
+    val icon: ImageVector,
+)
+
+private val STARTER_PROMPTS: List<StarterPromptItem> = listOf(
+    StarterPromptItem(
+        title = "Build me a web app",
+        prompt = "Build me a modern responsive web app with clean layout and interactive states.",
+        icon = Icons.Rounded.Web,
+    ),
+    StarterPromptItem(
+        title = "Audit this workspace",
+        prompt = "Inspect the workspace structure, summarize key entry points, and flag any risks.",
+        icon = Icons.Rounded.Code,
+    ),
+    StarterPromptItem(
+        title = "Debug & refactor code",
+        prompt = "Help me trace a bug, simplify complex logic, and verify with tests.",
+        icon = Icons.Rounded.AutoFixHigh,
+    ),
+)
 
 /**
  * Primary chat workspace hosting the OpticalBackdrop, top app bar (drawer toggle, title/cwd,
@@ -120,7 +204,42 @@ fun ChatScreen(
     availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     isStatsLoading: Boolean = false,
     wallpaperOpacity: Float = 1f,
+    activeSessionId: String? = null,
+    pendingAttachments: ImmutableList<ImageAttachment> = persistentListOf(),
+    onAttachImages: ((List<Uri>) -> Unit)? = null,
+    onPasteImage: (() -> Unit)? = null,
+    onRemoveAttachment: ((String) -> Unit)? = null,
+    quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
+    isQuotaLoading: Boolean = false,
+    onRefreshQuota: (() -> Unit)? = null,
+    onQuickCompact: (() -> Unit)? = null,
+    isModelPickerOpen: Boolean = false,
 ) {
+    val reducedMotion = AgxTheme.reducedMotion
+    var lastNonReadyState by remember { mutableStateOf<ConnectionState>(ConnectionState.Disconnected) }
+    if (connectionState !is ConnectionState.Ready) {
+        lastNonReadyState = connectionState
+    }
+
+    val bannerEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(AgxMotion.standardSpec(false)) +
+                slideInVertically(AgxMotion.standardSpec(false)) { -it / 2 } +
+                expandVertically(AgxMotion.standardSpec(false))
+        }
+    }
+    val bannerExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(AgxMotion.snappySpec(false)) +
+                slideOutVertically(AgxMotion.snappySpec(false)) { -it / 2 } +
+                shrinkVertically(AgxMotion.snappySpec(false))
+        }
+    }
+
     OpticalBackdrop(
         modifier = modifier.fillMaxSize(),
         wallpaperOpacity = wallpaperOpacity,
@@ -140,9 +259,13 @@ fun ChatScreen(
                 onOpenDrawer = onOpenDrawer,
             )
 
-            if (connectionState !is ConnectionState.Ready) {
+            AnimatedVisibility(
+                visible = connectionState !is ConnectionState.Ready,
+                enter = bannerEnter,
+                exit = bannerExit,
+            ) {
                 ConnectionBanner(
-                    state = connectionState,
+                    state = lastNonReadyState,
                     onWakeTermux = onWakeTermux,
                     onSignInWithGoogle = onSignInWithGoogle,
                     onRetryConnection = onRetryConnection,
@@ -153,24 +276,43 @@ fun ChatScreen(
                 )
             }
 
-            if (messages.isEmpty()) {
-                EmptyWorkspaceBody(
-                    selectedModel = selectedModel,
-                    overviewStats = overviewStats,
-                    selectedRange = selectedStatsRange,
-                    onSelectRange = onSelectStatsRange,
-                    isStatsLoading = isStatsLoading,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-            } else {
-                ChatTimeline(
-                    messages = messages,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
+            AnimatedContent(
+                targetState = messages.isEmpty(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(AgxMotion.standardSpec(false)) +
+                            scaleIn(AgxMotion.standardSpec(false), initialScale = 0.985f)) togetherWith
+                            (fadeOut(AgxMotion.snappySpec(false)) +
+                                scaleOut(AgxMotion.snappySpec(false), targetScale = 0.985f))
+                    }
+                },
+                contentKey = { it },
+                label = "chat_workspace_content_switch",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    EmptyWorkspaceBody(
+                        workspaceCwd = workspaceCwd,
+                        connectionState = connectionState,
+                        selectedModel = selectedModel,
+                        overviewStats = overviewStats,
+                        selectedRange = selectedStatsRange,
+                        onSelectRange = onSelectStatsRange,
+                        onSelectStarterPrompt = onComposerTextChange,
+                        isStatsLoading = isStatsLoading,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    ChatTimeline(
+                        messages = messages,
+                        activeSessionId = activeSessionId,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             ComposerBar(
@@ -187,6 +329,15 @@ fun ChatScreen(
                 onCycleAgentMode = onCycleAgentMode,
                 availableCommands = availableCommands,
                 isSendEnabled = connectionState is ConnectionState.Ready,
+                onQuickCompact = onQuickCompact,
+                isModelPickerOpen = isModelPickerOpen,
+                pendingAttachments = pendingAttachments,
+                onAttachImages = onAttachImages,
+                onPasteImage = onPasteImage,
+                onRemoveAttachment = onRemoveAttachment,
+                quotaBuckets = quotaBuckets,
+                isQuotaLoading = isQuotaLoading,
+                onRefreshQuota = onRefreshQuota,
             )
         }
     }
@@ -201,11 +352,20 @@ private fun ChatTopBar(
     onOpenDrawer: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd) }
     val (dotColor, statusText) = connectionPillSpec(connectionState, colors)
     val isPulseActive = connectionState is ConnectionState.Connecting ||
         connectionState is ConnectionState.WakingTermux ||
         turnState.isActive
+    val menuInteraction = remember { MutableInteractionSource() }
+    val menuPressed by menuInteraction.collectIsPressedAsState()
+    val menuScale by rememberPressScaleState(
+        pressed = menuPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.92f,
+    )
 
     Row(
         modifier = Modifier
@@ -216,8 +376,20 @@ private fun ChatTopBar(
         Box(
             modifier = Modifier
                 .size(AgxSpacing.minTapTarget)
+                .graphicsLayer {
+                    scaleX = menuScale
+                    scaleY = menuScale
+                }
                 .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onOpenDrawer),
+                .clickable(
+                    interactionSource = menuInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenDrawer()
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -287,6 +459,8 @@ private fun ConnectionBanner(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     val title: String
     val subtitle: String
     val actionLabel: String?
@@ -362,13 +536,32 @@ private fun ConnectionBanner(
             }
             if (actionLabel != null && onAction != null) {
                 val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+                val actionInteraction = remember { MutableInteractionSource() }
+                val pressed by actionInteraction.collectIsPressedAsState()
+                val pressScale by rememberPressScaleState(
+                    pressed = pressed,
+                    reducedMotion = reducedMotion,
+                    pressedScale = 0.96f,
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(shape)
                         .background(colors.accentPrimary)
-                        .clickable(role = Role.Button, onClick = onAction)
+                        .clickable(
+                            interactionSource = actionInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAction()
+                            },
+                        )
                         .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.sm),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -385,51 +578,305 @@ private fun ConnectionBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyWorkspaceBody(
+    workspaceCwd: String,
+    connectionState: ConnectionState,
     selectedModel: ModelInfo?,
     overviewStats: OverviewStats,
     selectedRange: StatsRange,
     onSelectRange: (StatsRange) -> Unit,
+    onSelectStarterPrompt: (String) -> Unit,
     isStatsLoading: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(AgxSpacing.lg),
-    ) {
+    val reducedMotion = AgxTheme.reducedMotion
+    val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd).ifEmpty { "workspace" } }
+
+    Box(modifier = modifier) {
+        EmptyStateOpticalAura(
+            reducedMotion = reducedMotion,
+            modifier = Modifier.fillMaxSize(),
+        )
+
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = AgxSpacing.sm, start = AgxSpacing.xs, end = AgxSpacing.xs),
-            verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = AgxSpacing.md,
+                    end = AgxSpacing.md,
+                    top = AgxSpacing.sm,
+                    bottom = AgxSpacing.sm,
+                ),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = AgxSpacing.xs, start = AgxSpacing.xs, end = AgxSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                Text(
+                    text = "What are we building?",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.textPrimary,
+                )
+                val modelLine = selectedModel?.label?.ifBlank { selectedModel.id }
+                Text(
+                    text = if (modelLine != null) {
+                        "Local Antigravity session ready with $modelLine."
+                    } else {
+                        "Local Antigravity workspace powered by agy acp."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+            }
+
+            OverviewStatsCard(
+                stats = overviewStats,
+                selectedRange = selectedRange,
+                onSelectRange = onSelectRange,
+                isLoading = isStatsLoading,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Starter prompt chips with staggered entrance & tactile press-bounce
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                STARTER_PROMPTS.forEachIndexed { index, item ->
+                    StarterPromptChip(
+                        item = item,
+                        staggerIndex = index,
+                        reducedMotion = reducedMotion,
+                        onClick = { onSelectStarterPrompt(item.prompt) },
+                    )
+                }
+            }
+
+            // Compact workspace context pill: Local | <short cwd> | Live
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                WorkspaceContextPill(
+                    shortCwd = shortCwd,
+                    connectionState = connectionState,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Subtle GPU atmospheric optical aura behind EmptyWorkspaceBody.
+ * Only mounted while EmptyWorkspaceBody is active; freezes to 0fps under reducedMotion.
+ */
+@Composable
+private fun EmptyStateOpticalAura(
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AgxTheme.colors
+    val drift: Float = if (!reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "empty_aura_transition")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 8400, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "empty_aura_drift",
+        )
+        animated
+    } else {
+        0.5f
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val minDim = size.minDimension.coerceAtLeast(1f)
+        val primaryAuraAlpha = if (colors.isDark) 0.16f else 0.24f
+        val prismAuraAlpha = if (colors.isDark) 0.14f else 0.20f
+
+        val orb1Center = Offset(
+            x = w * (0.20f + 0.12f * drift),
+            y = h * (0.76f - 0.08f * drift),
+        )
+        val orb2Center = Offset(
+            x = w * (0.82f - 0.10f * drift),
+            y = h * (0.84f - 0.06f * (1f - drift)),
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    colors.accentSecondary.copy(alpha = primaryAuraAlpha),
+                    Color.Transparent,
+                ),
+                center = orb1Center,
+                radius = minDim * 0.72f,
+            ),
+            radius = minDim * 0.72f,
+            center = orb1Center,
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    colors.accentPrismBlue.copy(alpha = prismAuraAlpha),
+                    Color.Transparent,
+                ),
+                center = orb2Center,
+                radius = minDim * 0.64f,
+            ),
+            radius = minDim * 0.64f,
+            center = orb2Center,
+        )
+    }
+}
+
+@Composable
+private fun WorkspaceContextPill(
+    shortCwd: String,
+    connectionState: ConnectionState,
+) {
+    val colors = AgxTheme.colors
+    val (dotColor, statusText) = when (connectionState) {
+        ConnectionState.Ready -> colors.success to "Live"
+        ConnectionState.Connecting, ConnectionState.WakingTermux -> colors.accentPrismBlue to "Syncing"
+        is ConnectionState.AuthRequired -> colors.warning to "Sign in"
+        ConnectionState.Disconnected -> colors.textMuted to "Offline"
+        is ConnectionState.Error -> colors.error to "Error"
+    }
+
+    OpticalPill(
+        containerColor = colors.surfaceGlass,
+        borderColor = colors.borderHairline,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
         ) {
             Text(
-                text = "What are we building?",
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.textPrimary,
-            )
-            val modelLine = selectedModel?.label?.ifBlank { selectedModel.id }
-            Text(
-                text = if (modelLine != null) {
-                    "Local Antigravity session ready with $modelLine."
-                } else {
-                    "Local Antigravity workspace powered by agy acp."
-                },
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Local",
+                style = AgxTextStyles.badge,
                 color = colors.textSecondary,
+                maxLines = 1,
+            )
+            Text(
+                text = "|",
+                style = AgxTextStyles.badge,
+                color = colors.textMuted,
+                maxLines = 1,
+            )
+            Text(
+                text = shortCwd,
+                style = AgxTextStyles.codeInline,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "|",
+                style = AgxTextStyles.badge,
+                color = colors.textMuted,
+                maxLines = 1,
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(color = dotColor, shape = CircleShape),
+            )
+            Text(
+                text = statusText,
+                style = AgxTextStyles.badge,
+                color = colors.textSecondary,
+                maxLines = 1,
             )
         }
+    }
+}
 
-        OverviewStatsCard(
-            stats = overviewStats,
-            selectedRange = selectedRange,
-            onSelectRange = onSelectRange,
-            isLoading = isStatsLoading,
-            modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun StarterPromptChip(
+    item: StarterPromptItem,
+    staggerIndex: Int,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            if (reveal.value != 1f) reveal.snapTo(1f)
+        } else if (reveal.value < 1f) {
+            if (staggerIndex > 0) delay(staggerIndex * 55L)
+            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+        }
+    }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.97f,
+    )
+    val chipShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+            .graphicsLayer {
+                val p = reveal.value
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (1f - p) * 14.dp.toPx()
+                scaleX = pressScale
+                scaleY = pressScale
+                shape = chipShape
+                clip = true
+            }
+            .background(colors.surfaceGlass)
+            .border(width = 1.dp, color = colors.borderHairline, shape = chipShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+    ) {
+        Icon(
+            imageVector = item.icon,
+            contentDescription = null,
+            tint = if (colors.isDark) colors.accentPrismBlue else colors.accentPrimary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -437,37 +884,222 @@ private fun EmptyWorkspaceBody(
 @Composable
 private fun ChatTimeline(
     messages: ImmutableList<ChatMessage>,
+    activeSessionId: String?,
     modifier: Modifier = Modifier,
 ) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
 
-    LaunchedEffect(messages.size, lastMessage?.text?.length, lastMessage?.toolCalls?.size) {
-        if (messages.isNotEmpty()) {
-            val lastIndex = messages.lastIndex
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: lastIndex
-            if (lastIndex - lastVisible <= 2) {
-                listState.scrollToItem(lastIndex)
+    // Track whether the user is pinned to bottom; only unpin after manual scroll settles.
+    var userPinnedToBottom by remember(activeSessionId) { mutableStateOf(true) }
+    var pendingSessionScroll by remember(activeSessionId) { mutableStateOf(true) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var lastViewportHeightPx by remember { mutableIntStateOf(0) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+
+    val showScrollToBottom by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+
+    LaunchedEffect(listState, activeSessionId) {
+        var wasScrolling = false
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (wasScrolling && !scrolling) {
+                    userPinnedToBottom = !listState.canScrollForward
+                }
+                wasScrolling = scrolling
+            }
+    }
+
+    // Auto-scroll to bottom when switching/loading another chat.
+    LaunchedEffect(activeSessionId, messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && pendingSessionScroll) {
+            listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            pendingSessionScroll = false
+            userPinnedToBottom = true
+        }
+    }
+
+    // Auto-scroll when soft keyboard opens / viewport shrinks while pinned to bottom.
+    LaunchedEffect(imeBottomPx, viewportHeightPx, messages.size) {
+        if (messages.isNotEmpty() && viewportHeightPx > 0) {
+            val shrunk = lastViewportHeightPx > 0 && viewportHeightPx < lastViewportHeightPx
+            lastViewportHeightPx = viewportHeightPx
+            if (userPinnedToBottom && (shrunk || imeBottomPx > 0)) {
+                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
             }
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(
-            horizontal = AgxSpacing.md,
-            vertical = AgxSpacing.sm,
-        ),
-        verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+    // Sticky auto-scroll during streaming deltas when pinned to bottom.
+    LaunchedEffect(
+        messages.size,
+        lastMessage?.id,
+        lastMessage?.text?.length,
+        lastMessage?.thought?.length,
+        lastMessage?.toolCalls?.size,
     ) {
-        items(
-            items = messages,
-            key = { it.id },
-        ) { message ->
-            OndaMessageReveal(key = message.id) {
-                ChatMessageRow(message = message)
+        if (messages.isNotEmpty() && userPinnedToBottom && !listState.isScrollInProgress) {
+            listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+        }
+    }
+
+    val pillEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(AgxMotion.ondaSpec(false)) +
+                slideInVertically(AgxMotion.ondaSpec(false)) { it / 2 } +
+                scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.85f)
+        }
+    }
+    val pillExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(AgxMotion.snappySpec(false)) +
+                slideOutVertically(AgxMotion.snappySpec(false)) { it / 2 } +
+                scaleOut(AgxMotion.snappySpec(false), targetScale = 0.85f)
+        }
+    }
+
+    Box(
+        modifier = modifier.onSizeChanged { viewportHeightPx = it.height },
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val fadeHeight = 20.dp.toPx().coerceAtMost(size.height * 0.15f)
+                    if (fadeHeight > 1f) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startY = size.height - fadeHeight,
+                                endY = size.height,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+            contentPadding = PaddingValues(
+                start = AgxSpacing.md,
+                end = AgxSpacing.md,
+                top = AgxSpacing.xs,
+                bottom = AgxSpacing.lg,
+            ),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+        ) {
+            items(
+                items = messages,
+                key = { it.id },
+                contentType = { it.role },
+            ) { message ->
+                Box(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                        fadeOutSpec = null,
+                    ),
+                ) {
+                    OndaMessageReveal(key = message.id) {
+                        ChatMessageRow(message = message)
+                    }
+                }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showScrollToBottom && messages.isNotEmpty(),
+            enter = pillEnter,
+            exit = pillExit,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = AgxSpacing.sm),
+        ) {
+            ScrollToBottomPill(
+                reducedMotion = reducedMotion,
+                containerColor = colors.surfaceGlassElevated,
+                contentColor = colors.textPrimary,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    userPinnedToBottom = true
+                    scope.launch {
+                        if (messages.isNotEmpty()) {
+                            if (reducedMotion) {
+                                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                            } else {
+                                listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScrollToBottomPill(
+    reducedMotion: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.92f,
+    )
+    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+
+    OpticalSurface(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        cornerRadius = AgxRadius.pill,
+        elevation = AgxElevation.floating,
+        elevated = true,
+        containerColor = containerColor,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Scroll to latest message",
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "Latest",
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -477,7 +1109,10 @@ private fun ChatMessageRow(
     message: ChatMessage,
 ) {
     when (message.role) {
-        MessageRole.USER -> UserMessageBubble(text = message.text)
+        MessageRole.USER -> UserMessageBubble(
+            text = message.text,
+            attachments = message.attachments,
+        )
         MessageRole.SYSTEM -> SystemMessageNotice(text = message.text, isError = message.isError)
         MessageRole.ASSISTANT -> AssistantMessageBlock(message = message)
     }
@@ -486,8 +1121,11 @@ private fun ChatMessageRow(
 @Composable
 private fun UserMessageBubble(
     text: String,
+    attachments: ImmutableList<ImageAttachment> = persistentListOf(),
 ) {
     val colors = AgxTheme.colors
+    var previewAttachment by remember { mutableStateOf<ImageAttachment?>(null) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
@@ -500,13 +1138,257 @@ private fun UserMessageBubble(
             containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
             contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
         ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
+                if (attachments.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                    ) {
+                        items(
+                            items = attachments,
+                            key = { it.id },
+                        ) { attachment ->
+                            UserAttachmentThumbnail(
+                                attachment = attachment,
+                                onClick = { previewAttachment = attachment },
+                            )
+                        }
+                    }
+                }
+                if (text.isNotBlank()) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textPrimary,
+                    )
+                }
+            }
+        }
+    }
+
+    val activePreview = previewAttachment
+    if (activePreview != null) {
+        AttachmentLightboxDialog(
+            attachment = activePreview,
+            onDismiss = { previewAttachment = null },
+        )
+    }
+}
+
+@Composable
+private fun UserAttachmentThumbnail(
+    attachment: ImageAttachment,
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val bitmap = remember(attachment.id, attachment.base64Data) {
+        decodeAttachmentBitmap(attachment.base64Data)
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.94f,
+    )
+    val thumbShape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
+
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                shape = thumbShape
+                clip = true
+            }
+            .background(colors.surfaceSubtle)
+            .border(width = 1.dp, color = colors.borderHairline, shape = thumbShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Image,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = attachment.displayName.ifBlank { "Attached image" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
             Text(
-                text = text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary,
+                text = "IMG",
+                style = AgxTextStyles.badge,
+                color = colors.textMuted,
             )
         }
     }
+}
+
+@Composable
+private fun AttachmentLightboxDialog(
+    attachment: ImageAttachment,
+    onDismiss: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val bitmap = remember(attachment.id, attachment.base64Data) {
+        decodeAttachmentBitmap(attachment.base64Data)
+    }
+    val reveal = remember(attachment.id) { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(attachment.id, reducedMotion) {
+        if (reducedMotion) {
+            if (reveal.value != 1f) reveal.snapTo(1f)
+        } else if (reveal.value < 1f) {
+            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+        }
+    }
+
+    val closeInteraction = remember { MutableInteractionSource() }
+    val closePressed by closeInteraction.collectIsPressedAsState()
+    val closeScale by rememberPressScaleState(
+        pressed = closePressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.90f,
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.scrim.copy(alpha = 0.88f * reveal.value.coerceIn(0f, 1f)))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(AgxSpacing.lg),
+        ) {
+            OpticalSurface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = reveal.value
+                        alpha = p.coerceIn(0f, 1f)
+                        val s = (0.92f + 0.08f * p).coerceIn(0.90f, 1.02f)
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                cornerRadius = AgxRadius.lg,
+                elevation = AgxElevation.sheet,
+                elevated = true,
+                contentPadding = PaddingValues(AgxSpacing.md),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = attachment.displayName.ifBlank { "Attached image" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val meta = buildString {
+                                if (attachment.widthPx > 0 && attachment.heightPx > 0) {
+                                    append("${attachment.widthPx}x${attachment.heightPx}")
+                                }
+                                if (attachment.sizeBytes > 0) {
+                                    if (isNotEmpty()) append(" - ")
+                                    append("${(attachment.sizeBytes / 1024).coerceAtLeast(1)} KB")
+                                }
+                            }
+                            if (meta.isNotEmpty()) {
+                                Text(
+                                    text = meta,
+                                    style = AgxTextStyles.badge,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(AgxSpacing.minTapTarget)
+                                .graphicsLayer {
+                                    scaleX = closeScale
+                                    scaleY = closeScale
+                                }
+                                .clip(CircleShape)
+                                .background(colors.surfaceSubtle)
+                                .clickable(
+                                    interactionSource = closeInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDismiss()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close preview",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    if (bitmap != null) {
+                        val imgShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = attachment.displayName.ifBlank { "Preview image" },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(360.dp)
+                                .clip(imgShape)
+                                .background(colors.surfaceSubtle),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun decodeAttachmentBitmap(base64Data: String): ImageBitmap? {
+    if (base64Data.isBlank()) return null
+    return runCatching {
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable
@@ -559,7 +1441,9 @@ private fun AssistantMessageBlock(
         if (message.unknownEvents.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs)) {
                 message.unknownEvents.forEach { record ->
-                    UnknownEventCard(record = record)
+                    key(record.rawType, record.payload.hashCode()) {
+                        UnknownEventCard(record = record)
+                    }
                 }
             }
         }
@@ -582,7 +1466,15 @@ private fun CollapsibleThoughtBlock(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     var expanded by remember(messageId) { mutableStateOf(!isComplete) }
+    val headerInteraction = remember(messageId) { MutableInteractionSource() }
+    val headerPressed by headerInteraction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = headerPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.985f,
+    )
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
@@ -612,18 +1504,34 @@ private fun CollapsibleThoughtBlock(
     }
 
     OpticalSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
         cornerRadius = AgxRadius.md,
         blurRadius = 0.dp,
         elevation = 0.dp,
         containerColor = colors.surfaceSubtle,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion)),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
-                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .clickable(
+                        interactionSource = headerInteraction,
+                        indication = null,
+                        role = Role.Button,
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        expanded = !expanded
+                    }
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

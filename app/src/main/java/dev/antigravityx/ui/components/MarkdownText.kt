@@ -1,21 +1,36 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,19 +56,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -62,12 +86,30 @@ import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.coroutines.delay
 
 @Immutable
+private enum class TableAlign {
+    START,
+    CENTER,
+    END,
+}
+
+@Immutable
+private data class TableData(
+    val headers: List<AnnotatedString>,
+    val alignments: List<TableAlign>,
+    val rows: List<List<AnnotatedString>>,
+    val rawMarkdown: String,
+)
+
+@Immutable
 private sealed interface MarkdownBlock {
     @Immutable
     data class Heading(val level: Int, val content: AnnotatedString) : MarkdownBlock
 
     @Immutable
     data class CodeFence(val language: String, val code: String) : MarkdownBlock
+
+    @Immutable
+    data class Table(val data: TableData) : MarkdownBlock
 
     @Immutable
     data class ListItem(val marker: String, val content: AnnotatedString) : MarkdownBlock
@@ -125,6 +167,13 @@ fun MarkdownText(
                     MarkdownCodeFence(
                         language = block.language,
                         code = block.code,
+                    )
+                }
+
+                is MarkdownBlock.Table -> {
+                    MarkdownTableCard(
+                        table = block.data,
+                        isError = isError,
                     )
                 }
 
@@ -210,24 +259,13 @@ fun MarkdownText(
     }
 }
 
-@Suppress("DEPRECATION")
 @Composable
 private fun MarkdownCodeFence(
     language: String,
     code: String,
 ) {
     val colors = AgxTheme.colors
-    val clipboardManager = LocalClipboardManager.current
-    var copied by remember(code) { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1600L)
-            copied = false
-        }
-    }
-
-    val shape = remember { RoundedCornerShape(AgxRadius.sm) }
+    val shape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
     val headerLabel = language.ifBlank { "code" }
 
     Column(
@@ -252,31 +290,11 @@ private fun MarkdownCodeFence(
                 maxLines = 1,
             )
 
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .clip(RoundedCornerShape(AgxRadius.xs))
-                    .clickable(role = Role.Button) {
-                        clipboardManager.setText(AnnotatedString(code))
-                        copied = true
-                    }
-                    .padding(horizontal = AgxSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                Icon(
-                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = if (copied) "Copied code" else "Copy code",
-                    tint = if (copied) colors.success else colors.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = if (copied) "Copied" else "Copy",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (copied) colors.success else colors.textSecondary,
-                    maxLines = 1,
-                )
-            }
+            CopyFeedbackChip(
+                textToCopy = code,
+                contentDescriptionCopy = "Copy code",
+                contentDescriptionCopied = "Copied code",
+            )
         }
 
         Box(
@@ -292,6 +310,307 @@ private fun MarkdownCodeFence(
                 softWrap = false,
             )
         }
+    }
+}
+
+@Composable
+private fun MarkdownTableCard(
+    table: TableData,
+    isError: Boolean,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val cardShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+    val colWidths = remember(table) { computeTableColumnWidths(table) }
+    val baseTextColor = if (isError) colors.error else colors.textPrimary
+    val colCount = table.headers.size
+    val rowCount = table.rows.size
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.surfaceGlass)
+            .border(width = 1.dp, color = colors.borderHairline, shape = cardShape)
+            .animateContentSize(animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceHover.copy(alpha = 0.50f))
+                .padding(start = AgxSpacing.md, end = AgxSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                Text(
+                    text = "Table",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "$colCount cols x $rowCount rows",
+                    style = AgxTextStyles.badge,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                )
+            }
+
+            CopyFeedbackChip(
+                textToCopy = table.rawMarkdown,
+                contentDescriptionCopy = "Copy table",
+                contentDescriptionCopied = "Copied table",
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.borderHairline),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            // Header row
+            Row(
+                modifier = Modifier
+                    .height(IntrinsicSize.Min)
+                    .background(colors.surfaceSubtle.copy(alpha = 0.85f)),
+            ) {
+                table.headers.forEachIndexed { colIndex, headerText ->
+                    val align = table.alignments.getOrElse(colIndex) { TableAlign.START }
+                    val textAlign = align.toTextAlign()
+                    Box(
+                        modifier = Modifier
+                            .width(colWidths.getOrElse(colIndex) { 120.dp })
+                            .fillMaxHeight()
+                            .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.sm),
+                        contentAlignment = align.toBoxAlignment(),
+                    ) {
+                        Text(
+                            text = headerText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = textAlign,
+                            ),
+                            color = baseTextColor,
+                        )
+                    }
+                    if (colIndex != table.headers.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(colors.borderSubtle),
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.borderHairline),
+            )
+
+            // Body rows
+            table.rows.forEachIndexed { rowIndex, row ->
+                val zebraBg = if (rowIndex % 2 == 1) {
+                    colors.surfaceSubtle.copy(alpha = 0.36f)
+                } else {
+                    Color.Transparent
+                }
+                Row(
+                    modifier = Modifier
+                        .height(IntrinsicSize.Min)
+                        .background(zebraBg),
+                ) {
+                    for (colIndex in 0 until colCount) {
+                        val align = table.alignments.getOrElse(colIndex) { TableAlign.START }
+                        val textAlign = align.toTextAlign()
+                        val useTabularNums = align == TableAlign.END || align == TableAlign.CENTER
+                        val cellContent = row.getOrElse(colIndex) { AnnotatedString("") }
+                        Box(
+                            modifier = Modifier
+                                .width(colWidths.getOrElse(colIndex) { 120.dp })
+                                .fillMaxHeight()
+                                .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.sm),
+                            contentAlignment = align.toBoxAlignment(),
+                        ) {
+                            Text(
+                                text = cellContent,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textAlign = textAlign,
+                                    fontFeatureSettings = if (useTabularNums) "tnum" else null,
+                                ),
+                                color = baseTextColor,
+                            )
+                        }
+                        if (colIndex != colCount - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(colors.borderSubtle),
+                            )
+                        }
+                    }
+                }
+                if (rowIndex != table.rows.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colors.borderSubtle),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun CopyFeedbackChip(
+    textToCopy: String,
+    contentDescriptionCopy: String,
+    contentDescriptionCopied: String,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember(textToCopy) { mutableStateOf(false) }
+    val copyInteraction = remember { MutableInteractionSource() }
+    val copyPressed by copyInteraction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = copyPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.93f,
+    )
+    val confirmBounce = remember { Animatable(1f) }
+
+    LaunchedEffect(copied, reducedMotion) {
+        if (copied) {
+            if (!reducedMotion) {
+                confirmBounce.snapTo(0.86f)
+                confirmBounce.animateTo(1f, AgxMotion.OndaBouncyFloat)
+            } else if (confirmBounce.value != 1f) {
+                confirmBounce.snapTo(1f)
+            }
+            delay(1600L)
+            copied = false
+        }
+    }
+
+    val copyTint by animateColorAsState(
+        targetValue = if (copied) colors.success else colors.textSecondary,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "md_copy_tint",
+    )
+    val copyBg by animateColorAsState(
+        targetValue = if (copied) colors.successSurface else Color.Transparent,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "md_copy_bg",
+    )
+    val copyShape = remember { RoundedCornerShape(AgxRadius.xs.coerceAtLeast(0.dp)) }
+
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .graphicsLayer {
+                val combined = pressScale * confirmBounce.value
+                scaleX = combined
+                scaleY = combined
+            }
+            .clip(copyShape)
+            .background(copyBg)
+            .clickable(
+                interactionSource = copyInteraction,
+                indication = null,
+                role = Role.Button,
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                clipboardManager.setText(AnnotatedString(textToCopy))
+                copied = true
+            }
+            .padding(horizontal = AgxSpacing.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = copied,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (fadeIn(
+                        animationSpec = AgxMotion.ondaSpec(false),
+                    ) + scaleIn(
+                        animationSpec = AgxMotion.ondaSpec(false),
+                        initialScale = 0.82f,
+                    )) togetherWith (fadeOut(
+                        animationSpec = AgxMotion.snappySpec(false),
+                    ) + scaleOut(
+                        animationSpec = AgxMotion.snappySpec(false),
+                        targetScale = 0.82f,
+                    ))
+                }
+            },
+            label = "md_copy_feedback",
+        ) { isCopied ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                Icon(
+                    imageVector = if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = if (isCopied) contentDescriptionCopied else contentDescriptionCopy,
+                    tint = copyTint,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = if (isCopied) "Copied" else "Copy",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = copyTint,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private fun TableAlign.toTextAlign(): TextAlign = when (this) {
+    TableAlign.START -> TextAlign.Start
+    TableAlign.CENTER -> TextAlign.Center
+    TableAlign.END -> TextAlign.End
+}
+
+private fun TableAlign.toBoxAlignment(): Alignment = when (this) {
+    TableAlign.START -> Alignment.CenterStart
+    TableAlign.CENTER -> Alignment.Center
+    TableAlign.END -> Alignment.CenterEnd
+}
+
+private fun computeTableColumnWidths(table: TableData): List<Dp> {
+    val colCount = table.headers.size
+    return List(colCount) { col ->
+        var maxChars = table.headers[col].text.length
+        for (row in table.rows) {
+            val len = row.getOrNull(col)?.text?.length ?: 0
+            if (len > maxChars) maxChars = len
+        }
+        val estimatedDp = (maxChars * 7.4f + 22f).dp
+        val minCol = if (maxChars <= 3) 44.dp else 64.dp
+        estimatedDp.coerceIn(minCol, 240.dp)
     }
 }
 
@@ -392,6 +711,65 @@ private fun parseMarkdownBlocks(
             continue
         }
 
+        // GFM Pipe Table (header row followed by |---|---| alignment row)
+        if ('|' in trimmed && index + 1 < lines.size) {
+            val nextTrimmed = lines[index + 1].trim()
+            val alignments = parseTableAlignments(nextTrimmed)
+            if (alignments != null) {
+                val rawHeaderCells = splitTableRow(trimmed)
+                if (rawHeaderCells.isNotEmpty() &&
+                    (rawHeaderCells.size == alignments.size ||
+                        (rawHeaderCells.size >= 2 && alignments.size >= 2))
+                ) {
+                    flushParagraph()
+                    val colCount = rawHeaderCells.size
+                    val normalizedAlignments = List(colCount) { col ->
+                        alignments.getOrElse(col) { TableAlign.START }
+                    }
+                    val headerAnnotated = rawHeaderCells.map { cell ->
+                        parseInlineMarkdown(cell, colors, isError)
+                    }
+                    val rawLines = ArrayList<String>()
+                    rawLines.add(rawLine)
+                    rawLines.add(lines[index + 1])
+                    index += 2
+
+                    val parsedRows = ArrayList<List<AnnotatedString>>()
+                    while (index < lines.size) {
+                        val rowRaw = lines[index]
+                        val rowTrimmed = rowRaw.trim()
+                        if (rowTrimmed.isEmpty() || rowTrimmed.startsWith("```") || '|' !in rowTrimmed) {
+                            break
+                        }
+                        if (parseTableAlignments(rowTrimmed) != null) {
+                            index++
+                            continue
+                        }
+                        rawLines.add(rowRaw)
+                        val rawCells = splitTableRow(rowTrimmed)
+                        val normalizedCells = List(colCount) { col ->
+                            val rawCell = rawCells.getOrNull(col).orEmpty()
+                            parseInlineMarkdown(rawCell, colors, isError)
+                        }
+                        parsedRows.add(normalizedCells)
+                        index++
+                    }
+
+                    blocks.add(
+                        MarkdownBlock.Table(
+                            TableData(
+                                headers = headerAnnotated,
+                                alignments = normalizedAlignments,
+                                rows = parsedRows,
+                                rawMarkdown = rawLines.joinToString("\n"),
+                            ),
+                        ),
+                    )
+                    continue
+                }
+            }
+        }
+
         // Horizontal rule (---, ***, ___).
         if (HORIZONTAL_RULE_REGEX.matches(trimmed)) {
             flushParagraph()
@@ -477,6 +855,69 @@ private fun parseMarkdownBlocks(
     return blocks
 }
 
+private val TABLE_ALIGN_CELL_REGEX = Regex("^:?-{1,}:?$")
+
+private fun parseTableAlignments(trimmedLine: String): List<TableAlign>? {
+    if ('|' !in trimmedLine) return null
+    val cells = splitTableRow(trimmedLine)
+    if (cells.isEmpty()) return null
+    val alignments = ArrayList<TableAlign>(cells.size)
+    for (cell in cells) {
+        if (!TABLE_ALIGN_CELL_REGEX.matches(cell)) return null
+        val startsColon = cell.startsWith(':')
+        val endsColon = cell.endsWith(':')
+        alignments.add(
+            when {
+                startsColon && endsColon -> TableAlign.CENTER
+                endsColon -> TableAlign.END
+                else -> TableAlign.START
+            },
+        )
+    }
+    return alignments
+}
+
+private fun splitTableRow(trimmedLine: String): List<String> {
+    val cells = ArrayList<String>()
+    val current = StringBuilder()
+    var i = 0
+    val n = trimmedLine.length
+    var hasLeadingPipe = false
+    var endsWithUnescapedPipe = false
+
+    while (i < n) {
+        val ch = trimmedLine[i]
+        if (ch == '\\' && i + 1 < n && trimmedLine[i + 1] == '|') {
+            current.append('|')
+            i += 2
+            continue
+        }
+        if (ch == '|') {
+            if (i == 0) {
+                hasLeadingPipe = true
+            } else {
+                cells.add(current.toString().trim())
+                current.setLength(0)
+            }
+            if (i == n - 1) {
+                endsWithUnescapedPipe = true
+            }
+            i++
+            continue
+        }
+        current.append(ch)
+        i++
+    }
+
+    val trailing = current.toString().trim()
+    if (!endsWithUnescapedPipe || trailing.isNotEmpty() || !hasLeadingPipe) {
+        if (trailing.isNotEmpty() || !endsWithUnescapedPipe) {
+            cells.add(trailing)
+        }
+    }
+    return cells
+}
+
 private fun countHeadingPrefix(trimmedLine: String): Int {
     var hashes = 0
     while (hashes < trimmedLine.length && hashes < 6 && trimmedLine[hashes] == '#') {
@@ -542,8 +983,22 @@ private fun parseInlineMarkdown(
                         val label = raw.substring(i + 1, closeBracket)
                         val url = raw.substring(closeBracket + 2, closeParen)
                         val display = label.ifBlank { cleanLinkFallback(url) }
-                        withStyle(linkStyle) {
-                            append(display)
+                        val safeUrl = url.trim()
+                        if (safeUrl.startsWith("https://", ignoreCase = true) ||
+                            safeUrl.startsWith("http://", ignoreCase = true)
+                        ) {
+                            withLink(
+                                LinkAnnotation.Url(
+                                    url = safeUrl,
+                                    styles = TextLinkStyles(style = linkStyle),
+                                ),
+                            ) {
+                                append(display)
+                            }
+                        } else {
+                            withStyle(linkStyle) {
+                                append(display)
+                            }
                         }
                         i = closeParen + 1
                         continue

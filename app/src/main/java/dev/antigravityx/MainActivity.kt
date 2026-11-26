@@ -4,9 +4,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -32,15 +35,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.ui.components.ModelPickerSheet
+import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.PermissionDialog
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.screens.ChatScreen
 import dev.antigravityx.ui.screens.SessionDrawer
 import dev.antigravityx.ui.screens.SettingsSheet
+import dev.antigravityx.ui.theme.AgxElevation
+import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTheme
 import dev.antigravityx.viewmodel.AgxViewModel
@@ -151,6 +160,19 @@ private fun AntiGravityXApp(
                     availableCommands = state.availableCommands,
                     isStatsLoading = state.isStatsLoading,
                     wallpaperOpacity = state.wallpaperOpacity,
+                    activeSessionId = state.activeSessionId,
+                    pendingAttachments = state.pendingAttachments,
+                    onAttachImages = { uris -> viewModel.attachImagesFromUris(context, uris) },
+                    onPasteImage = { viewModel.attachImageFromClipboard(context) },
+                    onRemoveAttachment = viewModel::removePendingAttachment,
+                    quotaBuckets = state.quotaBuckets,
+                    isQuotaLoading = state.isQuotaLoading,
+                    onRefreshQuota = { viewModel.refreshQuota(forceRefresh = true) },
+                    onQuickCompact = {
+                        viewModel.updateComposerText("/compact")
+                        viewModel.sendPrompt()
+                    },
+                    isModelPickerOpen = showModelPicker,
                 )
             }
 
@@ -160,7 +182,40 @@ private fun AntiGravityXApp(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-            )
+            ) { data ->
+                OpticalSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = AgxRadius.md,
+                    elevation = AgxElevation.floating,
+                    elevated = true,
+                    contentPadding = PaddingValues(
+                        horizontal = AgxSpacing.md,
+                        vertical = AgxSpacing.sm,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AgxTheme.colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val actionLabel = data.visuals.actionLabel
+                        if (actionLabel != null) {
+                            TextButton(onClick = { data.performAction() }) {
+                                Text(
+                                    text = actionLabel,
+                                    color = AgxTheme.colors.accentPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (showModelPicker) {
@@ -176,6 +231,7 @@ private fun AntiGravityXApp(
                 onViewUsage = {
                     showModelPicker = false
                     viewModel.newConversation()
+                    viewModel.refreshQuota(forceRefresh = true)
                 },
                 onDismissRequest = { showModelPicker = false },
             )
@@ -232,9 +288,26 @@ private fun BridgeTokenDialog(
     onDismiss: () -> Unit,
 ) {
     var draftToken by rememberSaveable { mutableStateOf("") }
+    val reducedMotion = AgxTheme.reducedMotion
+    val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            if (reveal.value != 1f) reveal.snapTo(1f)
+        } else if (reveal.value < 1f) {
+            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.graphicsLayer {
+            val p = reveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = (0.94f + 0.06f * p).coerceIn(0.92f, 1.02f)
+            scaleX = s
+            scaleY = s
+        },
         containerColor = AgxTheme.colors.surfaceGlassElevated,
         titleContentColor = AgxTheme.colors.textPrimary,
         textContentColor = AgxTheme.colors.textSecondary,

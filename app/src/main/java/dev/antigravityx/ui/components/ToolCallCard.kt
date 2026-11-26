@@ -1,18 +1,24 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
@@ -35,7 +40,6 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Warning
@@ -43,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,19 +72,22 @@ import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
 import dev.antigravityx.model.UnknownEventRecord
 import dev.antigravityx.ui.motion.AgxMotion
-import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.motion.agxPressScale
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.delay
 
 private const val MAX_OUTPUT_CHARS = 4_000
 private const val MAX_DIFF_LINES = 300
 private const val MAX_UNKNOWN_PAYLOAD_CHARS = 800
 
 private enum class ToolKind { READ, EDIT, WRITE, RUN, OTHER }
+
+private enum class GroupStatusVisual { RUNNING, ERROR, WARNING, DONE }
 
 private fun toolKindOf(name: String): ToolKind {
     val n = name.lowercase()
@@ -136,7 +144,7 @@ private fun statusColors(item: ToolCallItem, colors: AgxColors): Triple<Color, C
 
 /**
  * Collapses all tool calls of an assistant turn into one compact optical single-row pill/card.
- * Tapping expands smoothly via Onda spring into a vertical progress timeline of each step.
+ * Tapping expands smoothly via Onda IntSize spring into a staggered vertical progress timeline.
  */
 @Composable
 fun ToolGroupBar(
@@ -164,14 +172,14 @@ fun ToolGroupBar(
     val summaryText = remember(tools) {
         buildToolGroupSummary(tools)
     }
+    val statusVisual = when {
+        anyRunning -> GroupStatusVisual.RUNNING
+        anyError -> GroupStatusVisual.ERROR
+        anyPendingApproval || anyDenied -> GroupStatusVisual.WARNING
+        else -> GroupStatusVisual.DONE
+    }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val headerPressed by interactionSource.collectIsPressedAsState()
-    val headerScale by rememberPressScaleState(
-        pressed = headerPressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.985f,
-    )
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
@@ -198,7 +206,7 @@ fun ToolGroupBar(
             EnterTransition.None
         } else {
             fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
-                expandVertically(animationSpec = AgxMotion.ondaSpec(reducedMotion = false))
+                expandVertically(animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = false))
         }
     }
     val exitTransition = remember(reducedMotion) {
@@ -206,7 +214,7 @@ fun ToolGroupBar(
             ExitTransition.None
         } else {
             fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
-                shrinkVertically(animationSpec = AgxMotion.snappySpec(reducedMotion = false))
+                shrinkVertically(animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = false))
         }
     }
 
@@ -216,15 +224,22 @@ fun ToolGroupBar(
         blurRadius = 0.dp,
         elevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = reducedMotion),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
-                    .graphicsLayer {
-                        scaleX = headerScale
-                        scaleY = headerScale
-                    }
+                    .agxPressScale(
+                        interactionSource = interactionSource,
+                        pressedScale = 0.985f,
+                        reducedMotion = reducedMotion,
+                    )
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -237,38 +252,51 @@ fun ToolGroupBar(
                     modifier = Modifier.size(22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    when {
-                        anyRunning -> {
-                            OndaWaveLoader(
-                                isActive = true,
-                                barCount = 3,
-                                accentColor = colors.accentPrismBlue,
-                                modifier = Modifier.size(width = 18.dp, height = 16.dp),
-                            )
-                        }
-                        anyError -> {
-                            Icon(
-                                imageVector = Icons.Rounded.Error,
-                                contentDescription = "Tool failed",
-                                tint = colors.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        anyPendingApproval || anyDenied -> {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = "Tool warning",
-                                tint = colors.warning,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        else -> {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Tools completed",
-                                tint = colors.success,
-                                modifier = Modifier.size(18.dp),
-                            )
+                    AnimatedContent(
+                        targetState = statusVisual,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (fadeIn(AgxMotion.snappySpec(false)) + scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.85f)) togetherWith
+                                    (fadeOut(AgxMotion.snappySpec(false)) + scaleOut(AgxMotion.snappySpec(false), targetScale = 0.85f))
+                            }
+                        },
+                        label = "tool_group_status_icon",
+                    ) { visual ->
+                        when (visual) {
+                            GroupStatusVisual.RUNNING -> {
+                                OndaWaveLoader(
+                                    isActive = true,
+                                    barCount = 3,
+                                    accentColor = colors.accentPrismBlue,
+                                    modifier = Modifier.size(width = 18.dp, height = 16.dp),
+                                )
+                            }
+                            GroupStatusVisual.ERROR -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Error,
+                                    contentDescription = "Tool failed",
+                                    tint = colors.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            GroupStatusVisual.WARNING -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = "Tool warning",
+                                    tint = colors.warning,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            GroupStatusVisual.DONE -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Tools completed",
+                                    tint = colors.success,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -335,15 +363,60 @@ fun ToolGroupBar(
                     Spacer(modifier = Modifier.height(AgxSpacing.xs))
 
                     tools.forEachIndexed { index, item ->
-                        ToolTimelineStep(
-                            item = item,
-                            isFirst = index == 0,
-                            isLast = index == tools.lastIndex,
-                        )
+                        StaggeredStepReveal(
+                            index = index,
+                            visible = expanded,
+                            reducedMotion = reducedMotion,
+                        ) {
+                            ToolTimelineStep(
+                                item = item,
+                                isFirst = index == 0,
+                                isLast = index == tools.lastIndex,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StaggeredStepReveal(
+    index: Int,
+    visible: Boolean,
+    reducedMotion: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val progress = remember { Animatable(if (reducedMotion || !visible) 1f else 0f) }
+
+    LaunchedEffect(visible, reducedMotion) {
+        if (reducedMotion || !visible) {
+            if (progress.value != 1f) {
+                progress.snapTo(1f)
+            }
+            return@LaunchedEffect
+        }
+        progress.snapTo(0f)
+        val delayMs = (index.coerceIn(0, 6) * 28L)
+        if (delayMs > 0L) {
+            delay(delayMs)
+        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = AgxMotion.OndaBouncyFloat,
+        )
+    }
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            clip = false
+            val p = progress.value
+            alpha = p.coerceIn(0f, 1f)
+            translationY = (1f - p) * 6.dp.toPx()
+        },
+    ) {
+        content()
     }
 }
 
@@ -364,14 +437,20 @@ private fun ToolTimelineStep(
     }
 
     val (pillFill, pillBorder, pillText) = statusColors(item, colors)
-    val dotColor = when {
+    val targetDotColor = when {
         item.isError || item.status == ToolCallStatus.FAILED -> colors.error
         item.status == ToolCallStatus.DENIED || item.status == ToolCallStatus.PENDING_APPROVAL -> colors.warning
         item.status == ToolCallStatus.RUNNING -> colors.accentPrismBlue
         else -> colors.success
     }
+    val dotColor by animateColorAsState(
+        targetValue = targetDotColor,
+        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+        label = "tool_step_dot_color",
+    )
     val railColor = colors.borderHairline
 
+    val stepInteraction = remember { MutableInteractionSource() }
     val stepChevronRotation by animateFloatAsState(
         targetValue = if (stepExpanded) 180f else 0f,
         animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
@@ -383,7 +462,7 @@ private fun ToolTimelineStep(
             EnterTransition.None
         } else {
             fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
-                expandVertically(animationSpec = AgxMotion.ondaSpec(reducedMotion = false))
+                expandVertically(animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = false))
         }
     }
     val stepExit = remember(reducedMotion) {
@@ -391,7 +470,7 @@ private fun ToolTimelineStep(
             ExitTransition.None
         } else {
             fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
-                shrinkVertically(animationSpec = AgxMotion.snappySpec(reducedMotion = false))
+                shrinkVertically(animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = false))
         }
     }
 
@@ -421,12 +500,29 @@ private fun ToolTimelineStep(
                 }
             },
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = reducedMotion),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 44.dp)
-                    .clickable(enabled = hasBody, role = Role.Button) {
+                    .agxPressScale(
+                        interactionSource = stepInteraction,
+                        pressedScale = 0.985f,
+                        enabled = hasBody,
+                        reducedMotion = reducedMotion,
+                    )
+                    .clickable(
+                        interactionSource = stepInteraction,
+                        indication = null,
+                        enabled = hasBody,
+                        role = Role.Button,
+                    ) {
                         stepExpanded = !stepExpanded
                     }
                     .padding(vertical = AgxSpacing.xs),
@@ -436,20 +532,11 @@ private fun ToolTimelineStep(
                     modifier = Modifier.size(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.status == ToolCallStatus.RUNNING) {
-                        OndaOrbitalPulse(
-                            isActive = true,
-                            color = dotColor,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
-                        )
-                    }
+                    OndaOrbitalPulse(
+                        isActive = item.status == ToolCallStatus.RUNNING,
+                        color = dotColor,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(AgxSpacing.sm))
@@ -587,6 +674,7 @@ fun ToolCallCard(
     initiallyExpanded: Boolean = false,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
     val kind = remember(item.name) { toolKindOf(item.name) }
     var expanded by remember(item.callId) {
         mutableStateOf(initiallyExpanded || item.status == ToolCallStatus.PENDING_APPROVAL)
@@ -596,27 +684,80 @@ fun ToolCallCard(
         !item.diff.isNullOrBlank() ||
         item.output.isNotBlank()
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "tool_card_chevron",
+    )
+    val enterTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
+                expandVertically(animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = false))
+        }
+    }
+    val exitTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
+                shrinkVertically(animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = false))
+        }
+    }
+
     OpticalSurface(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = AgxRadius.md,
         blurRadius = 0.dp,
         elevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = reducedMotion),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
-                    .clickable(enabled = hasBody) { expanded = !expanded }
+                    .agxPressScale(
+                        interactionSource = interactionSource,
+                        pressedScale = 0.985f,
+                        enabled = hasBody,
+                        reducedMotion = reducedMotion,
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = hasBody,
+                        role = Role.Button,
+                    ) { expanded = !expanded }
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = toolIcon(kind),
-                    contentDescription = null,
-                    tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-                    modifier = Modifier.size(20.dp),
-                )
+                Box(
+                    modifier = Modifier.size(22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (item.status == ToolCallStatus.RUNNING) {
+                        OndaOrbitalPulse(
+                            isActive = true,
+                            color = colors.accentPrismBlue,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = toolIcon(kind),
+                            contentDescription = null,
+                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(AgxSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -653,15 +794,21 @@ fun ToolCallCard(
                 if (hasBody) {
                     Spacer(modifier = Modifier.width(AgxSpacing.xs))
                     Icon(
-                        imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = if (expanded) "Collapse" else "Expand",
                         tint = colors.textMuted,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = chevronRotation },
                     )
                 }
             }
 
-            if (expanded && hasBody) {
+            AnimatedVisibility(
+                visible = expanded && hasBody,
+                enter = enterTransition,
+                exit = exitTransition,
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -704,7 +851,31 @@ fun UnknownEventCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
     var expanded by remember(record.rawType, record.payload) { mutableStateOf(false) }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "unknown_event_chevron",
+    )
+    val enterTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
+                expandVertically(animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = false))
+        }
+    }
+    val exitTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
+                shrinkVertically(animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion = false))
+        }
+    }
 
     OpticalSurface(
         modifier = modifier.fillMaxWidth(),
@@ -712,12 +883,27 @@ fun UnknownEventCard(
         blurRadius = 0.dp,
         elevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion = reducedMotion),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
-                    .clickable { expanded = !expanded }
+                    .agxPressScale(
+                        interactionSource = interactionSource,
+                        pressedScale = 0.985f,
+                        reducedMotion = reducedMotion,
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                    ) { expanded = !expanded }
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -744,13 +930,19 @@ fun UnknownEventCard(
                     )
                 }
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse" else "Expand",
                     tint = colors.textMuted,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation },
                 )
             }
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = enterTransition,
+                exit = exitTransition,
+            ) {
                 Box(
                     modifier = Modifier.padding(
                         start = AgxSpacing.md,

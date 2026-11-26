@@ -2,10 +2,18 @@ package dev.antigravityx.data
 
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.BridgeEvent
+import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.EffortLevel
+import dev.antigravityx.model.ImageAttachment
+import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.ToolCallStatus
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -543,5 +551,128 @@ class BridgeProtocolTest {
         val deleteEncoded = BridgeProtocol.encodeDeleteSession(sessionId = "sess-123")
         assertTrue(deleteEncoded.contains("\"type\":\"session.delete\""))
         assertTrue(deleteEncoded.contains("\"sessionId\":\"sess-123\""))
+    }
+
+    @Test
+    fun encodeSendPrompt_preservesStringWithoutAttachmentsAndBuildsMultiImageBlocksWithAttachments() {
+        val textOnlyRaw = BridgeProtocol.encodeSendPrompt(
+            sessionId = "sess-1",
+            prompt = "Check build status",
+            modelId = "gemini-4-neon-high",
+            effort = EffortLevel.HIGH,
+            mode = AgentMode.PLAN,
+        )
+        val textOnlyObj = BridgeProtocol.json.parseToJsonElement(textOnlyRaw).jsonObject
+        assertEquals("session.prompt", textOnlyObj["type"]?.jsonPrimitive?.content)
+        assertEquals("Check build status", textOnlyObj["prompt"]?.jsonPrimitive?.content)
+
+        val attachments = listOf(
+            ImageAttachment(
+                id = "att-1",
+                displayName = "screen1.jpg",
+                mimeType = "image/jpeg",
+                base64Data = "AQIDBA==",
+                widthPx = 1200,
+                heightPx = 800,
+                sizeBytes = 4,
+            ),
+            ImageAttachment(
+                id = "att-2",
+                displayName = "screen2.png",
+                mimeType = "image/png",
+                base64Data = "iVBORw0KGgo=",
+                widthPx = 640,
+                heightPx = 480,
+                sizeBytes = 8,
+            ),
+        )
+
+        val multiImageRaw = BridgeProtocol.encodeSendPrompt(
+            sessionId = "sess-1",
+            prompt = "Compare these two screenshots",
+            attachments = attachments,
+        )
+        val multiObj = BridgeProtocol.json.parseToJsonElement(multiImageRaw).jsonObject
+        val blocks = multiObj["prompt"] as JsonArray
+        assertEquals(3, blocks.size)
+
+        val img0 = blocks[0] as JsonObject
+        assertEquals("image", img0["type"]?.jsonPrimitive?.content)
+        assertEquals("AQIDBA==", img0["data"]?.jsonPrimitive?.content)
+        assertEquals("image/jpeg", img0["mimeType"]?.jsonPrimitive?.content)
+
+        val img1 = blocks[1] as JsonObject
+        assertEquals("image", img1["type"]?.jsonPrimitive?.content)
+        assertEquals("iVBORw0KGgo=", img1["data"]?.jsonPrimitive?.content)
+        assertEquals("image/png", img1["mimeType"]?.jsonPrimitive?.content)
+
+        val txt = blocks[2] as JsonObject
+        assertEquals("text", txt["type"]?.jsonPrimitive?.content)
+        assertEquals("Compare these two screenshots", txt["text"]?.jsonPrimitive?.content)
+
+        val blankTextMultiRaw = BridgeProtocol.encodeSendPrompt(
+            sessionId = "sess-1",
+            prompt = "   ",
+            attachments = listOf(attachments.first()),
+        )
+        val blankTextObj = BridgeProtocol.json.parseToJsonElement(blankTextMultiRaw).jsonObject
+        val blankBlocks = blankTextObj["prompt"] as JsonArray
+        assertEquals(2, blankBlocks.size)
+        assertEquals("Analyze the attached image(s).", (blankBlocks[1] as JsonObject)["text"]?.jsonPrimitive?.content)
+
+        val msgDefault = ChatMessage(id = "m1", role = MessageRole.USER, text = "hi")
+        assertTrue(msgDefault.attachments.isEmpty())
+        val msgWithAttachments = ChatMessage(
+            id = "m2",
+            role = MessageRole.USER,
+            text = "",
+            attachments = persistentListOf(attachments.first()),
+        )
+        assertEquals(1, msgWithAttachments.attachments.size)
+        assertEquals("att-1", msgWithAttachments.attachments[0].id)
+    }
+
+    @Test
+    fun parseQuota_decodesLiveUsageBucketsAndErrors() {
+        val okJson = """
+            {
+              "ok": true,
+              "updatedAt": "2026-11-26T17:30:00Z",
+              "buckets": [
+                {
+                  "group": "Gemini Models",
+                  "windowLabel": "Weekly Limit Remaining",
+                  "windowKey": "weekly",
+                  "remainingPercent": 52,
+                  "resetAt": "2026-12-03T07:02:06Z"
+                },
+                {
+                  "group": "Gemini Models",
+                  "windowLabel": "Five Hour Limit Remaining",
+                  "windowKey": "5h",
+                  "remainingPercent": 11,
+                  "resetAt": "2026-11-26T21:26:26Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val dto = BridgeProtocol.parseQuota(okJson)
+        assertTrue(dto.ok)
+        assertEquals("2026-11-26T17:30:00Z", dto.updatedAt)
+        assertEquals(2, dto.buckets.size)
+        assertEquals("Gemini Models", dto.buckets[0].group)
+        assertEquals("weekly", dto.buckets[0].windowKey)
+        assertEquals(52, dto.buckets[0].remainingPercent)
+        assertEquals("5h", dto.buckets[1].windowKey)
+        assertEquals(11, dto.buckets[1].remainingPercent)
+        assertNull(dto.error)
+
+        val errDto = BridgeProtocol.parseQuota(
+            """{"ok":false,"error":"agy quota unavailable","buckets":[]}""",
+        )
+        assertFalse(errDto.ok)
+        assertEquals("agy quota unavailable", errDto.error)
+        assertTrue(errDto.buckets.isEmpty())
     }
 }

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { AcpClient } from '../src/acp-client.mjs';
 import { AuthManager, extractOAuthUrl } from '../src/auth.mjs';
 import {
+  MAX_WS_PAYLOAD_BYTES,
   assertLoopbackHost,
   createBridgeServer,
   extractConfigFromOptions,
@@ -18,6 +19,9 @@ import {
   generateSessionToken,
   normalizeAcpMode,
   normalizeEventForWs,
+  normalizePromptBlocks,
+  parseUsageOutput,
+  redactLargeBase64,
   resolveAcpEffortValue,
   resolveAcpModelValue,
   writeTokenFile,
@@ -286,7 +290,9 @@ rl.on('line', (line) => {
     case 'session/prompt': {
       promptLog.push(msg.params);
       const sid = msg.params?.sessionId ?? 'sess-created';
-      const promptText = msg.params?.prompt?.[0]?.text ?? '';
+      const promptText = Array.isArray(msg.params?.prompt)
+        ? (msg.params.prompt.find((b) => b && b.type === 'text')?.text ?? '')
+        : String(msg.params?.prompt ?? '');
 
       if (promptText.includes('EMIT_LIVE_V2_UPDATES')) {
         send({
@@ -548,11 +554,16 @@ function connectTestWs({ port, pathWithQuery, headers = {} }) {
         header = Buffer.allocUnsafe(2);
         header[0] = 0x80 | opcode;
         header[1] = 0x80 | len;
-      } else {
+      } else if (len < 65536) {
         header = Buffer.allocUnsafe(4);
         header[0] = 0x80 | opcode;
         header[1] = 0x80 | 126;
         header.writeUInt16BE(len, 2);
+      } else {
+        header = Buffer.allocUnsafe(10);
+        header[0] = 0x80 | opcode;
+        header[1] = 0x80 | 127;
+        header.writeBigUInt64BE(BigInt(len), 2);
       }
       const masked = Buffer.allocUnsafe(len);
       for (let i = 0; i < len; i += 1) {
@@ -1255,6 +1266,195 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(bridge.getBridgeState().sessions[0].title, 'Alpha Custom');
 
       ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('validates multi-image session.prompt blocks, raises MAX_WS_PAYLOAD_BYTES to 16MB, and redacts base64 from events', async () => {
+    assert.equal(MAX_WS_PAYLOAD_BYTES, 16 * 1024 * 1024);
+
+    // Unit checks for normalizePromptBlocks and redactLargeBase64
+    const validMulti = normalizePromptBlocks([
+      { type: 'image', data: 'AQIDBA==', mimeType: 'IMAGE/JPEG' },
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+      { type: 'text', text: 'Compare these two screenshots' },
+    ]);
+    assert.equal(validMulti.ok, true);
+    assert.equal(validMulti.blocks.length, 3);
+    assert.equal(validMulti.blocks[0].mimeType, 'image/jpeg');
+    assert.equal(validMulti.blocks[1].mimeType, 'image/png');
+    assert.equal(validMulti.blocks[2].text, 'Compare these two screenshots');
+
+    assert.equal(normalizePromptBlocks([]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'audio', data: 'abc' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: 'AQID', mimeType: 'text/html' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: 'not!valid*base64', mimeType: 'image/png' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: '', mimeType: 'image/png' }]).ok, false);
+
+    const hugeFakeBase64 = 'A'.repeat(2048);
+    const sanitizedUnknown = normalizeEventForWs({
+      type: 'unknown.event',
+      rawType: 'debug_dump',
+      payload: { type: 'image', mimeType: 'image/jpeg', data: hugeFakeBase64 },
+    });
+    assert.equal(sanitizedUnknown.type, 'unknown.event');
+    assert.equal(sanitizedUnknown.payload.includes(hugeFakeBase64), false);
+    assert.equal(sanitizedUnknown.payload.includes('[BASE64_OMITTED]'), true);
+    assert.equal(redactLargeBase64(`data:image/jpeg;base64,${hugeFakeBase64}`).includes('[BASE64_OMITTED]'), true);
+
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.new' });
+      await ws.nextMessage(); // state.sync
+
+      // Reject malformed prompt array cleanly without invoking ACP
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: [{ type: 'image', data: 'bad!base64', mimeType: 'image/jpeg' }],
+      });
+      const invalidErr = await ws.nextMessage();
+      assert.equal(invalidErr.type, 'error');
+      assert.equal(invalidErr.code, 'invalid_prompt');
+      assert.equal(invalidErr.recoverable, true);
+
+      // Multi-image WS payload > 4MB (verifies 16MB MAX_WS_PAYLOAD_BYTES frame limit)
+      const largeValidBase64 = 'QUJD'.repeat(1_200_000); // ~4.8 MB valid base64 chars
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: [
+          { type: 'image', data: largeValidBase64, mimeType: 'image/jpeg' },
+          { type: 'image', data: 'AQIDBA==', mimeType: 'image/png' },
+          { type: 'text', text: 'Inspect both UI frames' },
+        ],
+      });
+
+      const streamed = [];
+      while (streamed.length < 7) {
+        streamed.push(await ws.nextMessage());
+      }
+      assert.equal(streamed[6].type, 'turn.done');
+
+      const logs = await acpClient.sendRequest('debug/get_logs', {});
+      assert.equal(logs.promptLog.length, 1);
+      assert.equal(logs.promptLog[0].prompt.length, 3);
+      assert.equal(logs.promptLog[0].prompt[0].type, 'image');
+      assert.equal(logs.promptLog[0].prompt[0].mimeType, 'image/jpeg');
+      assert.equal(logs.promptLog[0].prompt[0].data.length, largeValidBase64.length);
+      assert.equal(logs.promptLog[0].prompt[1].type, 'image');
+      assert.equal(logs.promptLog[0].prompt[1].mimeType, 'image/png');
+      assert.equal(logs.promptLog[0].prompt[2].type, 'text');
+      assert.equal(logs.promptLog[0].prompt[2].text, 'Inspect both UI frames');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('parses agy -p /usage TSV output and serves authenticated GET /quota with 45s cache and in-flight dedup', async () => {
+    const sampleTsv = [
+      'Gemini Models\tWeekly Limit Remaining\t52%\t2026-12-03T07:02:06Z',
+      'Gemini Models\tFive Hour Limit Remaining\t11%\t2026-11-26T21:26:26Z',
+      'Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z',
+      'Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z',
+      'Malformed line ignored',
+    ].join('\n');
+
+    const parsed = parseUsageOutput(sampleTsv);
+    assert.equal(parsed.length, 4);
+    assert.deepEqual(parsed[0], {
+      group: 'Gemini Models',
+      windowLabel: 'Weekly Limit Remaining',
+      windowKey: 'weekly',
+      remainingPercent: 52,
+      resetAt: '2026-12-03T07:02:06Z',
+    });
+    assert.deepEqual(parsed[1], {
+      group: 'Gemini Models',
+      windowLabel: 'Five Hour Limit Remaining',
+      windowKey: '5h',
+      remainingPercent: 11,
+      resetAt: '2026-11-26T21:26:26Z',
+    });
+    assert.equal(parsed[2].windowKey, 'weekly');
+    assert.equal(parsed[3].windowKey, '5h');
+    assert.deepEqual(parseUsageOutput(''), []);
+
+    const token = generateSessionToken();
+    let callCount = 0;
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+      fetchQuotaFn: async () => {
+        callCount += 1;
+        await new Promise((r) => setTimeout(r, 40));
+        if (callCount === 2) {
+          throw new Error('quota cli timeout');
+        }
+        return sampleTsv;
+      },
+    });
+
+    try {
+      const { port } = await bridge.start();
+
+      // Reject unauthorized GET /quota
+      const unauth = await httpRequest({ port, urlPath: '/quota' });
+      assert.equal(unauth.statusCode, 401);
+
+      // Concurrent requests share a single in-flight execution
+      const [r1, r2] = await Promise.all([
+        httpRequest({ port, urlPath: '/quota', headers: { 'X-AGX-Token': token } }),
+        httpRequest({ port, urlPath: '/quota', headers: { 'X-AGX-Token': token } }),
+      ]);
+      assert.equal(r1.statusCode, 200);
+      assert.equal(r2.statusCode, 200);
+      assert.equal(callCount, 1);
+      assert.equal(r1.json.ok, true);
+      assert.equal(r1.json.buckets.length, 4);
+      assert.equal(r1.json.buckets[1].remainingPercent, 11);
+      assert.ok(r1.json.updatedAt);
+
+      // Cached hit within 45s TTL
+      const r3 = await httpRequest({ port, urlPath: '/quota', headers: { 'X-AGX-Token': token } });
+      assert.equal(r3.statusCode, 200);
+      assert.equal(callCount, 1);
+
+      // ?refresh=1 bypasses cache and surfaces failures cleanly
+      const r4 = await httpRequest({ port, urlPath: '/quota?refresh=1', headers: { 'X-AGX-Token': token } });
+      assert.equal(r4.statusCode, 200);
+      assert.equal(callCount, 2);
+      assert.equal(r4.json.ok, false);
+      assert.deepEqual(r4.json.buckets, []);
+      assert.ok(r4.json.error.includes('quota cli timeout'));
     } finally {
       await bridge.stop();
       await acpClient.close();

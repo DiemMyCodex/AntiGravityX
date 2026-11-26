@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -145,8 +146,146 @@ export function extractConfigFromOptions(configOptions) {
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_WS_PAYLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024;
+export const MAX_PROMPT_BLOCKS = 16;
+export const MAX_PROMPT_IMAGES = 8;
+export const MAX_IMAGE_DATA_CHARS = 12 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME_REGEX = /^image\/[a-z0-9.+-]+$/i;
+const BASE64_PAYLOAD_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
+const ANSI_ESCAPE_REGEX = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+export const QUOTA_CACHE_TTL_MS = 45_000;
+
+/**
+ * Derive a normalized quota window key (`5h`, `weekly`, ...) from an `agy -p "/usage"` window label.
+ * @param {string} windowLabel
+ * @returns {string}
+ */
+function deriveQuotaWindowKey(windowLabel) {
+  const lower = String(windowLabel ?? '').trim().toLowerCase();
+  if (!lower) return 'other';
+  if (/five\s*hour|5\s*h\b|5-hour/.test(lower)) return '5h';
+  if (/week/.test(lower)) return 'weekly';
+  return lower.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'other';
+}
+
+/**
+ * Parse 4-column TSV output from `agy -p "/usage"` into structured quota buckets.
+ * @param {string} rawText
+ * @returns {Array<{ group: string, windowLabel: string, windowKey: string, remainingPercent: number, resetAt: string }>}
+ */
+export function parseUsageOutput(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return [];
+  const cleaned = rawText.replace(ANSI_ESCAPE_REGEX, '');
+  const buckets = [];
+
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cols = line.split('\t');
+    if (cols.length < 4) continue;
+
+    const group = cols[0].trim();
+    const windowLabel = cols[1].trim();
+    const pctMatch = cols[2].trim().match(/(\d+(?:\.\d+)?)\s*%?/);
+    const resetAt = cols[3].trim();
+    if (!group || !windowLabel || !pctMatch) continue;
+
+    const parsedNum = Number(pctMatch[1]);
+    if (!Number.isFinite(parsedNum)) continue;
+    const remainingPercent = Math.max(0, Math.min(100, Math.round(parsedNum)));
+
+    buckets.push({
+      group,
+      windowLabel,
+      windowKey: deriveQuotaWindowKey(windowLabel),
+      remainingPercent,
+      resetAt,
+    });
+  }
+
+  return buckets;
+}
+
+/**
+ * Strip or summarize huge raw base64 payloads so BridgeEvents and error logs never dump raw image data.
+ * @param {string} input
+ * @returns {string}
+ */
+export function redactLargeBase64(input) {
+  const str = String(input ?? '');
+  if (!str) return '';
+  return str
+    .replace(/(data:image\/[a-z0-9.+-]+;base64,)[A-Za-z0-9+/=_-]{128,}/gi, '$1[BASE64_OMITTED]')
+    .replace(/("(?:data|base64Data|base64)"\s*:\s*")[A-Za-z0-9+/=_-]{128,}(")/gi, '$1[BASE64_OMITTED]$2')
+    .replace(/[A-Za-z0-9+/=]{1024,}/g, '[BASE64_OMITTED]');
+}
+
+/**
+ * Validate and normalize `session.prompt` payloads (string or ACP content block array).
+ * @param {unknown} rawPrompt
+ * @returns {{ ok: true, blocks: Array<Record<string, any>> } | { ok: false, error: string }}
+ */
+export function normalizePromptBlocks(rawPrompt) {
+  if (!Array.isArray(rawPrompt)) {
+    if (rawPrompt === undefined || rawPrompt === null || typeof rawPrompt === 'string') {
+      return { ok: true, blocks: [{ type: 'text', text: String(rawPrompt ?? '') }] };
+    }
+    return { ok: false, error: 'Prompt must be a string or an array of content blocks' };
+  }
+
+  if (rawPrompt.length === 0) {
+    return { ok: false, error: 'Prompt content blocks cannot be empty' };
+  }
+  if (rawPrompt.length > MAX_PROMPT_BLOCKS) {
+    return { ok: false, error: `Too many prompt content blocks (max ${MAX_PROMPT_BLOCKS})` };
+  }
+
+  const blocks = [];
+  let imageCount = 0;
+
+  for (const block of rawPrompt) {
+    if (!block || typeof block !== 'object' || typeof block.type !== 'string') {
+      return { ok: false, error: 'Each prompt block must be an object with a string "type"' };
+    }
+
+    const blockType = block.type.trim().toLowerCase();
+    if (blockType === 'text') {
+      if (typeof block.text !== 'string') {
+        return { ok: false, error: 'Text prompt block requires a string "text" field' };
+      }
+      blocks.push({ type: 'text', text: block.text });
+      continue;
+    }
+
+    if (blockType === 'image') {
+      imageCount += 1;
+      if (imageCount > MAX_PROMPT_IMAGES) {
+        return { ok: false, error: `Too many image blocks in a single prompt (max ${MAX_PROMPT_IMAGES})` };
+      }
+      const mimeType = typeof block.mimeType === 'string' ? block.mimeType.trim().toLowerCase() : '';
+      if (!ALLOWED_IMAGE_MIME_REGEX.test(mimeType)) {
+        return { ok: false, error: 'Image prompt block requires a valid image/* mimeType' };
+      }
+      const rawData = typeof block.data === 'string' ? block.data.trim() : '';
+      if (!rawData) {
+        return { ok: false, error: 'Image prompt block requires non-empty base64 "data"' };
+      }
+      if (rawData.length > MAX_IMAGE_DATA_CHARS) {
+        return { ok: false, error: 'Image prompt block exceeds maximum allowed size' };
+      }
+      if (!BASE64_PAYLOAD_REGEX.test(rawData)) {
+        return { ok: false, error: 'Image prompt block contains invalid base64 data' };
+      }
+      blocks.push({ type: 'image', data: rawData, mimeType });
+      continue;
+    }
+
+    return { ok: false, error: `Unsupported prompt block type: ${block.type}` };
+  }
+
+  return { ok: true, blocks };
+}
 
 /**
  * Assert that the configured bind host is strictly loopback (never wildcard or LAN interfaces).
@@ -532,7 +671,7 @@ export function normalizeEventForWs(evt, ctx = {}) {
       return {
         type: 'unknown.event',
         rawType,
-        payload: redactSecrets(payloadStr),
+        payload: redactLargeBase64(redactSecrets(payloadStr)),
       };
     }
   }
@@ -732,6 +871,13 @@ export class WsConnection extends EventEmitter {
     }
 
     if (opcode === 0x0 && this._fragmentOpcode !== 0) {
+      const currentSize = this._fragments.reduce((sum, buf) => sum + buf.length, 0);
+      if (currentSize + payload.length > MAX_WS_PAYLOAD_BYTES) {
+        this._fragmentOpcode = 0;
+        this._fragments = [];
+        this.close(1009, 'Message too large');
+        return;
+      }
       this._fragments.push(payload);
       if (fin) {
         const combined = Buffer.concat(this._fragments);
@@ -806,6 +952,8 @@ function readRequestBody(req) {
  * @param {AuthManager} [options.authManager]
  * @param {typeof fetchLiveModels} [options.fetchModelsFn]
  * @param {typeof aggregateStats} [options.aggregateStatsFn]
+ * @param {() => Promise<string | Array<Record<string, any>>>} [options.fetchQuotaFn]
+ * @param {string} [options.agyCommand]
  */
 export function createBridgeServer(options = {}) {
   const host = assertLoopbackHost(options.host ?? DEFAULT_HOST);
@@ -823,6 +971,75 @@ export function createBridgeServer(options = {}) {
   const authManager = options.authManager ?? new AuthManager({ cwd });
   const fetchModelsFn = options.fetchModelsFn ?? fetchLiveModels;
   const aggregateStatsFn = options.aggregateStatsFn ?? aggregateStats;
+  const agyCommand = options.agyCommand ?? acpClient?.command ?? process.env.AGY_BIN ?? 'agy';
+  const fetchQuotaFn = options.fetchQuotaFn ?? null;
+
+  /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
+  let quotaCache = null;
+  let quotaCacheExpiresAt = 0;
+  /** @type {Promise<{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>>, error?: string }> | null} */
+  let quotaInFlight = null;
+
+  function runAgyUsageCli() {
+    return new Promise((resolve, reject) => {
+      execFile(
+        agyCommand,
+        ['-p', '/usage'],
+        {
+          encoding: 'utf8',
+          timeout: 15_000,
+          maxBuffer: 1024 * 1024,
+          env: process.env,
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            const detail = typeof stderr === 'string' && stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : '';
+            reject(new Error(`Failed to fetch agy quota${detail}`));
+            return;
+          }
+          resolve(parseUsageOutput(stdout || ''));
+        },
+      );
+    });
+  }
+
+  async function getQuotaSnapshot(forceRefresh = false) {
+    if (!forceRefresh && quotaCache && Date.now() < quotaCacheExpiresAt) {
+      return quotaCache;
+    }
+    if (quotaInFlight) {
+      return quotaInFlight;
+    }
+
+    quotaInFlight = (async () => {
+      try {
+        const rawOrParsed = fetchQuotaFn ? await fetchQuotaFn() : await runAgyUsageCli();
+        const buckets = typeof rawOrParsed === 'string'
+          ? parseUsageOutput(rawOrParsed)
+          : Array.isArray(rawOrParsed)
+            ? rawOrParsed
+            : [];
+        const snapshot = {
+          ok: true,
+          updatedAt: new Date().toISOString(),
+          buckets,
+        };
+        quotaCache = snapshot;
+        quotaCacheExpiresAt = Date.now() + QUOTA_CACHE_TTL_MS;
+        return snapshot;
+      } catch (err) {
+        return {
+          ok: false,
+          error: redactLargeBase64(redactSecrets(err?.message ?? 'Failed to fetch agy quota')),
+          buckets: [],
+        };
+      } finally {
+        quotaInFlight = null;
+      }
+    })();
+
+    return quotaInFlight;
+  }
 
   /** @type {Set<WsConnection>} */
   const clients = new Set();
@@ -1019,7 +1236,7 @@ export function createBridgeServer(options = {}) {
     ws.sendJson({
       type: 'error',
       code,
-      message: redactSecrets(message),
+      message: redactLargeBase64(redactSecrets(message)),
       recoverable,
     });
   }
@@ -1369,6 +1586,12 @@ export function createBridgeServer(options = {}) {
         }
 
         case 'session.prompt': {
+          const normalizedPrompt = normalizePromptBlocks(msg.prompt);
+          if (!normalizedPrompt.ok) {
+            sendWsError(ws, 'invalid_prompt', normalizedPrompt.error, true);
+            return;
+          }
+
           let sessionId = msg.sessionId || state.sessionId;
           if (!sessionId) {
             const created = await acpClient.sessionNew({ cwd: state.cwd });
@@ -1413,15 +1636,11 @@ export function createBridgeServer(options = {}) {
 
           state.currentMessageId = `msg-${Date.now()}-${messageSeq++}`;
 
-          const promptBlocks = Array.isArray(msg.prompt)
-            ? msg.prompt
-            : [{ type: 'text', text: String(msg.prompt ?? '') }];
-
           // Fire prompt asynchronously so WS stays responsive to session.cancel & permission.respond
           void acpClient
             .sessionPrompt({
               sessionId,
-              prompt: promptBlocks,
+              prompt: normalizedPrompt.blocks,
             })
             .catch((err) => {
               const code = err instanceof AcpRpcError && err.isAuthRequired ? 'auth_required' : 'prompt_error';
@@ -1537,6 +1756,14 @@ export function createBridgeServer(options = {}) {
           days: Number.isFinite(days) ? days : 30,
         });
         sendJsonResponse(res, 200, stats);
+        return;
+      }
+
+      if (req.method === 'GET' && parsedUrl.pathname === '/quota') {
+        const refreshParam = parsedUrl.searchParams.get('refresh');
+        const forceRefresh = refreshParam === '1' || refreshParam === 'true';
+        const quota = await getQuotaSnapshot(forceRefresh);
+        sendJsonResponse(res, 200, quota);
         return;
       }
 

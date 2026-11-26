@@ -1,7 +1,15 @@
 package dev.antigravityx.viewmodel
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,11 +24,13 @@ import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.HealthStatus
+import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionRequest
+import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ThemePreset
@@ -32,13 +42,18 @@ import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 @Immutable
 data class AgxUiState(
@@ -66,6 +81,10 @@ data class AgxUiState(
     val wallpaperOpacity: Float = 1f,
     val hasBridgeToken: Boolean = false,
     val statusNotice: String? = null,
+    val pendingAttachments: ImmutableList<ImageAttachment> = persistentListOf(),
+    val quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
+    val isQuotaLoading: Boolean = false,
+    val quotaError: String? = null,
 ) {
     val selectedModel: ModelInfo?
         get() = models.firstOrNull { it.id == selectedModelId } ?: models.firstOrNull()
@@ -105,19 +124,119 @@ class AgxViewModel(
         _uiState.update { it.copy(composerText = text) }
     }
 
+    fun attachImagesFromUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val existingCount = _uiState.value.pendingAttachments.size
+        if (existingCount >= MAX_PENDING_ATTACHMENTS) {
+            _uiState.update { it.copy(statusNotice = "Maximum $MAX_PENDING_ATTACHMENTS images per message.") }
+            return
+        }
+
+        val appContext = context.applicationContext
+        val availableSlots = MAX_PENDING_ATTACHMENTS - existingCount
+        val candidateUris = uris.distinct().take(availableSlots)
+        val truncatedByLimit = uris.distinct().size > availableSlots
+
+        viewModelScope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                candidateUris.mapNotNull { uri -> decodeImageAttachment(appContext, uri) }
+            }
+            if (decoded.isEmpty()) {
+                _uiState.update {
+                    it.copy(statusNotice = "Could not attach selected image(s). Confirm file is a valid image under 48 MB.")
+                }
+                return@launch
+            }
+
+            _uiState.update { state ->
+                val remaining = (MAX_PENDING_ATTACHMENTS - state.pendingAttachments.size).coerceAtLeast(0)
+                val accepted = decoded.take(remaining)
+                val notice = when {
+                    truncatedByLimit || accepted.size < decoded.size ->
+                        "Attached up to $MAX_PENDING_ATTACHMENTS images max."
+                    decoded.size < candidateUris.size ->
+                        "Some selected images could not be decoded."
+                    else -> state.statusNotice
+                }
+                state.copy(
+                    pendingAttachments = (state.pendingAttachments + accepted).toImmutableList(),
+                    statusNotice = notice,
+                )
+            }
+        }
+    }
+
+    fun attachImageFromClipboard(context: Context): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = clipboard?.primaryClip
+        if (clip == null || clip.itemCount <= 0) {
+            _uiState.update { it.copy(statusNotice = "No image in clipboard") }
+            return false
+        }
+
+        val descriptionHasImage = clip.description?.let { desc ->
+            (0 until desc.mimeTypeCount).any { idx ->
+                desc.getMimeType(idx)?.startsWith("image/", ignoreCase = true) == true
+            }
+        } == true
+
+        val uris = buildList {
+            for (i in 0 until clip.itemCount) {
+                val uri = clip.getItemAt(i).uri ?: continue
+                val itemMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                val isImageMime = itemMime?.startsWith("image/", ignoreCase = true) == true
+                val isImageScheme = uri.scheme?.equals("image", ignoreCase = true) == true
+                val isClipImageUri = descriptionHasImage && (
+                    uri.scheme.equals("content", ignoreCase = true) ||
+                        uri.scheme.equals("file", ignoreCase = true)
+                    )
+                if (isImageMime || isImageScheme || isClipImageUri) {
+                    add(uri)
+                }
+            }
+        }.distinct()
+
+        if (uris.isEmpty()) {
+            _uiState.update { it.copy(statusNotice = "No image in clipboard") }
+            return false
+        }
+
+        attachImagesFromUris(context, uris)
+        return true
+    }
+
+    fun removePendingAttachment(attachmentId: String) {
+        _uiState.update { state ->
+            state.copy(
+                pendingAttachments = state.pendingAttachments
+                    .filterNot { it.id == attachmentId }
+                    .toImmutableList(),
+            )
+        }
+    }
+
+    fun clearPendingAttachments() {
+        _uiState.update { it.copy(pendingAttachments = persistentListOf()) }
+    }
+
     fun sendPrompt() {
         val current = _uiState.value
         val prompt = current.composerText.trim()
-        if (prompt.isEmpty() || current.turnState.isActive) return
+        val attachments = current.pendingAttachments
+        if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
 
         val lowerPrompt = prompt.lowercase()
-        if (lowerPrompt == "/clear") {
+        if (attachments.isEmpty() && lowerPrompt == "/clear") {
             newConversation()
             return
         }
-        if (lowerPrompt == "/status") {
+        if (attachments.isEmpty() && lowerPrompt == "/status") {
             _uiState.update { it.copy(composerText = "") }
             checkCliUpdate()
+            return
+        }
+        if (attachments.isEmpty() && lowerPrompt == "/usage") {
+            handleUsageSlashCommand()
             return
         }
 
@@ -127,6 +246,7 @@ class AgxViewModel(
             role = MessageRole.USER,
             text = prompt,
             timestampMs = now,
+            attachments = attachments,
         )
         val assistantPlaceholder = ChatMessage(
             id = "asst-${UUID.randomUUID()}",
@@ -139,7 +259,8 @@ class AgxViewModel(
         )
 
         val nextTitle = if (current.messages.isEmpty()) {
-            prompt.lineSequence().firstOrNull()?.take(48)?.trim().orEmpty().ifEmpty { current.sessionTitle }
+            prompt.lineSequence().firstOrNull()?.take(48)?.trim().orEmpty()
+                .ifEmpty { if (attachments.isNotEmpty()) "Image prompt" else current.sessionTitle }
         } else {
             current.sessionTitle
         }
@@ -147,6 +268,7 @@ class AgxViewModel(
         _uiState.update {
             it.copy(
                 composerText = "",
+                pendingAttachments = persistentListOf(),
                 sessionTitle = nextTitle,
                 turnState = TurnState.Thinking,
                 messages = (it.messages + userMsg + assistantPlaceholder).toImmutableList(),
@@ -160,6 +282,7 @@ class AgxViewModel(
                 modelId = current.selectedModel?.id,
                 effort = current.selectedEffort,
                 mode = current.agentMode,
+                attachments = attachments,
             )
             if (!sent) {
                 markActiveAssistantError("Bridge WebSocket is not connected. Wake Termux or retry connection.")
@@ -234,6 +357,7 @@ class AgxViewModel(
                 sessionTitle = "AntiGravityX",
                 messages = persistentListOf(),
                 composerText = "",
+                pendingAttachments = persistentListOf(),
                 turnState = TurnState.Idle,
                 pendingPermission = null,
                 contextUsage = ContextUsage(),
@@ -548,6 +672,74 @@ class AgxViewModel(
         _uiState.update { it.copy(statusNotice = null) }
     }
 
+    fun refreshQuota(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            refreshQuotaInternal(forceRefresh = forceRefresh)
+        }
+    }
+
+    private fun handleUsageSlashCommand() {
+        _uiState.update { it.copy(composerText = "") }
+        viewModelScope.launch {
+            val buckets = refreshQuotaInternal(forceRefresh = true)
+            val replyText = if (buckets != null) {
+                formatQuotaMarkdown(buckets)
+            } else {
+                val errMsg = _uiState.value.quotaError ?: "Unable to query live agy quota."
+                "Could not load live quota from bridge: $errMsg"
+            }
+            val now = System.currentTimeMillis()
+            val quotaMessage = ChatMessage(
+                id = "quota-${UUID.randomUUID()}",
+                role = if (buckets != null) MessageRole.ASSISTANT else MessageRole.SYSTEM,
+                text = replyText,
+                timestampMs = now,
+                isError = buckets == null,
+            )
+            _uiState.update { state ->
+                state.copy(
+                    messages = (state.messages + quotaMessage).toImmutableList(),
+                )
+            }
+        }
+    }
+
+    private fun formatQuotaMarkdown(buckets: List<QuotaBucket>): String {
+        if (buckets.isEmpty()) {
+            return "### Live Model Quota\n\nNo quota buckets returned by `agy -p \"/usage\"`."
+        }
+        val sb = StringBuilder()
+        sb.append("### Live Model Quota\n\n")
+        sb.append("| Group | Window | Remaining | Reset (UTC) |\n")
+        sb.append("| --- | --- | --- | --- |\n")
+        for (bucket in buckets) {
+            val window = when (bucket.windowKey.lowercase()) {
+                "5h" -> "5h"
+                "weekly" -> "Weekly"
+                else -> bucket.windowLabel.ifBlank { "-" }
+            }
+            val resetText = if (
+                bucket.resetAt.isBlank() ||
+                bucket.resetAt.startsWith("1970-01-01") ||
+                bucket.remainingPercent >= 100
+            ) {
+                "Full"
+            } else {
+                bucket.resetAt
+            }
+            sb.append("| ")
+            sb.append(bucket.group.replace("|", "/"))
+            sb.append(" | ")
+            sb.append(window.replace("|", "/"))
+            sb.append(" | ")
+            sb.append(bucket.remainingPercent)
+            sb.append("% | ")
+            sb.append(resetText.replace("|", "/"))
+            sb.append(" |\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
     override fun onCleared() {
         bridgeClient.close()
         super.onCleared()
@@ -565,6 +757,8 @@ class AgxViewModel(
                     _uiState.update {
                         it.copy(connectionState = ConnectionState.AuthRequired(authUrl))
                     }
+                } else if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                    launch { refreshQuotaInternal() }
                 }
                 refreshModelsInternal()
                 refreshStatsInternal(_uiState.value.selectedStatsRange)
@@ -595,6 +789,9 @@ class AgxViewModel(
                     }
                     launch { refreshModelsInternal() }
                     launch { refreshStatsInternal(_uiState.value.selectedStatsRange) }
+                    if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                        launch { refreshQuotaInternal() }
+                    }
                 }
             }
         }
@@ -634,6 +831,32 @@ class AgxViewModel(
         }.onFailure {
             _uiState.update { it.copy(isStatsLoading = false) }
         }
+    }
+
+    private suspend fun refreshQuotaInternal(forceRefresh: Boolean = false): List<QuotaBucket>? {
+        _uiState.update { it.copy(isQuotaLoading = true, quotaError = null) }
+        val result = bridgeClient.fetchQuota(forceRefresh = forceRefresh)
+        return result.fold(
+            onSuccess = { buckets ->
+                _uiState.update {
+                    it.copy(
+                        quotaBuckets = buckets.toImmutableList(),
+                        isQuotaLoading = false,
+                        quotaError = null,
+                    )
+                }
+                buckets
+            },
+            onFailure = { err ->
+                _uiState.update {
+                    it.copy(
+                        isQuotaLoading = false,
+                        quotaError = err.message ?: "Unable to load quota",
+                    )
+                }
+                null
+            },
+        )
     }
 
     private fun reduceBridgeEvent(event: BridgeEvent) {
@@ -676,6 +899,10 @@ class AgxViewModel(
                     viewModelScope.launch {
                         val url = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
                         _uiState.update { it.copy(connectionState = ConnectionState.AuthRequired(url)) }
+                    }
+                } else if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                    viewModelScope.launch {
+                        refreshQuotaInternal()
                     }
                 }
             }
@@ -1061,12 +1288,153 @@ class AgxViewModel(
         return EFFORT_SUFFIX_REGEX.replace(modelId.trim(), "")
     }
 
+    private fun decodeImageAttachment(context: Context, uri: Uri): ImageAttachment? {
+        return runCatching {
+            val resolver = context.contentResolver
+            var displayName = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "image"
+            var rawSizeBytes = -1L
+
+            runCatching {
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0) {
+                            cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        }
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            rawSizeBytes = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+            }
+
+            if (rawSizeBytes > MAX_IMAGE_RAW_BYTES) {
+                return@runCatching null
+            }
+
+            val boundsOptions = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOptions)
+            } ?: return@runCatching null
+
+            if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
+                return@runCatching null
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(
+                    width = boundsOptions.outWidth,
+                    height = boundsOptions.outHeight,
+                    maxDim = MAX_IMAGE_DIMENSION_PX,
+                )
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+
+            var bitmap = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            } ?: return@runCatching null
+
+            val orientation = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                }
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+            bitmap = applyExifOrientation(bitmap, orientation)
+
+            val maxDim = max(bitmap.width, bitmap.height)
+            if (maxDim > MAX_IMAGE_DIMENSION_PX) {
+                val scale = MAX_IMAGE_DIMENSION_PX.toFloat() / maxDim.toFloat()
+                val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+                if (scaled !== bitmap) {
+                    bitmap.recycle()
+                }
+                bitmap = scaled
+            }
+
+            val finalWidth = bitmap.width
+            val finalHeight = bitmap.height
+            val encodedBytes = ByteArrayOutputStream().use { baos ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, IMAGE_JPEG_QUALITY, baos)
+                baos.toByteArray()
+            }
+            bitmap.recycle()
+
+            if (encodedBytes.isEmpty() || encodedBytes.size > MAX_IMAGE_ENCODED_BYTES) {
+                return@runCatching null
+            }
+
+            ImageAttachment(
+                id = "att-${UUID.randomUUID()}",
+                displayName = displayName,
+                mimeType = "image/jpeg",
+                base64Data = Base64.encodeToString(encodedBytes, Base64.NO_WRAP),
+                widthPx = finalWidth,
+                heightPx = finalHeight,
+                sizeBytes = encodedBytes.size,
+            )
+        }.getOrNull()
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var sampleSize = 1
+        while (width / (sampleSize * 2) >= maxDim || height / (sampleSize * 2) >= maxDim) {
+            sampleSize *= 2
+        }
+        return sampleSize.coerceAtLeast(1)
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+            }
+            rotated
+        }.getOrDefault(bitmap)
+    }
+
     companion object {
         private const val PREFS_NAME = "agx_prefs"
         private const val KEY_THEME_PRESET = "theme_preset"
         private const val KEY_REDUCED_MOTION = "reduced_motion"
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
+        private const val MAX_PENDING_ATTACHMENTS = 5
+        private const val MAX_IMAGE_DIMENSION_PX = 1600
+        private const val IMAGE_JPEG_QUALITY = 84
+        private const val MAX_IMAGE_RAW_BYTES = 48L * 1024L * 1024L
+        private const val MAX_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024
         private val EFFORT_SUFFIX_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
     }
 }

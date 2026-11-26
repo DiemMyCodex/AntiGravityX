@@ -1,5 +1,15 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
@@ -48,12 +59,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,13 +76,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.ui.components.OpticalPill
-import dev.antigravityx.ui.components.OpticalSurface
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
-import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
@@ -100,7 +111,7 @@ fun SessionDrawer(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
-    var actionTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
+    var expandedActionSessionId by remember { mutableStateOf<String?>(null) }
     var renameTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
 
@@ -123,6 +134,7 @@ fun SessionDrawer(
         ) {
             DrawerHeader(
                 connectionState = connectionState,
+                reducedMotion = reducedMotion,
                 onRefreshSessions = onRefreshSessions,
             )
 
@@ -134,7 +146,10 @@ fun SessionDrawer(
             ) {
                 NewConversationButton(
                     reducedMotion = reducedMotion,
-                    onClick = onNewConversation,
+                    onClick = {
+                        expandedActionSessionId = null
+                        onNewConversation()
+                    },
                 )
                 Text(
                     text = "Hold any session to resume, rename or delete",
@@ -170,22 +185,61 @@ fun SessionDrawer(
                     verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                 ) {
                     groupedSessions.forEach { group ->
-                        item(key = "workspace_${group.cwdKey}") {
+                        item(
+                            key = "workspace_${group.cwdKey}",
+                            contentType = "workspace_header",
+                        ) {
                             WorkspaceGroupHeader(
                                 label = group.label,
                                 fullPath = group.cwdKey,
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = if (reducedMotion) null else AgxMotion.standardSpec(false),
+                                    placementSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                                    fadeOutSpec = if (reducedMotion) null else AgxMotion.snappySpec(false),
+                                ),
                             )
                         }
                         items(
                             items = group.sessions,
                             key = { it.sessionId },
+                            contentType = { "session_row" },
                         ) { session ->
                             SessionHistoryRow(
                                 session = session,
                                 isActive = session.sessionId == activeSessionId,
+                                isActionsExpanded = expandedActionSessionId == session.sessionId,
                                 reducedMotion = reducedMotion,
-                                onClick = { onSelectSession(session) },
-                                onLongClick = { actionTargetSession = session },
+                                onClick = {
+                                    expandedActionSessionId = null
+                                    onSelectSession(session)
+                                },
+                                onLongClick = {
+                                    expandedActionSessionId = if (expandedActionSessionId == session.sessionId) {
+                                        null
+                                    } else {
+                                        session.sessionId
+                                    }
+                                },
+                                onResume = {
+                                    expandedActionSessionId = null
+                                    onResumeSession(session)
+                                },
+                                onRename = {
+                                    expandedActionSessionId = null
+                                    renameTargetSession = session
+                                },
+                                onDelete = {
+                                    expandedActionSessionId = null
+                                    deleteTargetSession = session
+                                },
+                                onDismissActions = {
+                                    expandedActionSessionId = null
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = if (reducedMotion) null else AgxMotion.standardSpec(false),
+                                    placementSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                                    fadeOutSpec = if (reducedMotion) null else AgxMotion.snappySpec(false),
+                                ),
                             )
                         }
                     }
@@ -199,30 +253,13 @@ fun SessionDrawer(
 
             DrawerSettingsEntry(
                 connectionState = connectionState,
-                onClick = onOpenSettings,
+                reducedMotion = reducedMotion,
+                onClick = {
+                    expandedActionSessionId = null
+                    onOpenSettings()
+                },
             )
         }
-    }
-
-    val pendingActionSession = actionTargetSession
-    if (pendingActionSession != null) {
-        SessionActionDialog(
-            session = pendingActionSession,
-            reducedMotion = reducedMotion,
-            onResume = {
-                actionTargetSession = null
-                onResumeSession(pendingActionSession)
-            },
-            onRename = {
-                actionTargetSession = null
-                renameTargetSession = pendingActionSession
-            },
-            onDelete = {
-                actionTargetSession = null
-                deleteTargetSession = pendingActionSession
-            },
-            onDismiss = { actionTargetSession = null },
-        )
     }
 
     val pendingRenameSession = renameTargetSession
@@ -253,11 +290,13 @@ fun SessionDrawer(
 @Composable
 private fun DrawerHeader(
     connectionState: ConnectionState,
+    reducedMotion: Boolean,
     onRefreshSessions: (() -> Unit)?,
 ) {
     val colors = AgxTheme.colors
     val statusDotColor = connectionDotColor(connectionState)
     val statusLabel = connectionShortLabel(connectionState)
+    val haptic = LocalHapticFeedback.current
 
     Row(
         modifier = Modifier
@@ -294,12 +333,28 @@ private fun DrawerHeader(
         }
 
         if (onRefreshSessions != null) {
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by rememberPressScaleState(
+                pressed = pressed,
+                reducedMotion = reducedMotion,
+                pressedScale = 0.90f,
+            )
             IconButton(
-                onClick = onRefreshSessions,
-                modifier = Modifier.defaultMinSize(
-                    minWidth = AgxSpacing.minTapTarget,
-                    minHeight = AgxSpacing.minTapTarget,
-                ),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onRefreshSessions()
+                },
+                interactionSource = interaction,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = AgxSpacing.minTapTarget,
+                        minHeight = AgxSpacing.minTapTarget,
+                    )
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -317,12 +372,13 @@ private fun NewConversationButton(
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by rememberPressScaleState(
         pressed = pressed,
         reducedMotion = reducedMotion,
-        pressedScale = 0.97f,
+        pressedScale = 0.96f,
     )
     val pillShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
 
@@ -341,7 +397,10 @@ private fun NewConversationButton(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             )
             .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
@@ -367,11 +426,12 @@ private fun NewConversationButton(
 private fun WorkspaceGroupHeader(
     label: String,
     fullPath: String,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(
                 start = AgxSpacing.xs,
@@ -419,9 +479,15 @@ private fun WorkspaceGroupHeader(
 private fun SessionHistoryRow(
     session: SessionSummary,
     isActive: Boolean,
+    isActionsExpanded: Boolean,
     reducedMotion: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onResume: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismissActions: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -430,146 +496,159 @@ private fun SessionHistoryRow(
     val scale by rememberPressScaleState(
         pressed = pressed,
         reducedMotion = reducedMotion,
-        pressedScale = 0.98f,
+        pressedScale = 0.975f,
     )
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            isActionsExpanded -> colors.surfaceHover
+            isActive -> colors.surfaceHover
+            else -> Color.Transparent
+        },
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "session_row_bg",
+    )
+    val rowBorder by animateColorAsState(
+        targetValue = when {
+            isActionsExpanded -> colors.accentPrimary.copy(alpha = 0.65f)
+            isActive -> colors.accentPrimary.copy(alpha = 0.50f)
+            else -> Color.Transparent
+        },
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "session_row_border",
+    )
+    val indicatorColor by animateColorAsState(
+        targetValue = if (isActive) colors.accentPrimary else Color.Transparent,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "session_indicator_color",
+    )
+    val indicatorScaleY by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0.35f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "session_indicator_scale",
+    )
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "session_indicator_alpha",
+    )
+    val menuEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(AgxMotion.standardSpec(false)) + expandVertically(AgxMotion.standardSpec(false))
+        }
+    }
+    val menuExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(AgxMotion.snappySpec(false)) + shrinkVertically(AgxMotion.snappySpec(false))
+        }
+    }
+
     val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
     val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
     val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
     val cwdBadge = remember(session.cwd) { extractFolderName(session.cwd) }
 
-    Row(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = AgxSpacing.minTapTarget)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 shape = rowShape
                 clip = true
             }
-            .background(if (isActive) colors.surfaceHover else Color.Transparent)
-            .then(
-                if (isActive) {
-                    Modifier.border(width = 1.dp, color = colors.accentPrimary.copy(alpha = 0.55f), shape = rowShape)
-                } else {
-                    Modifier
-                },
-            )
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                },
-            )
-            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(rowBg)
+            .border(width = 1.dp, color = rowBorder, shape = rowShape),
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .width(3.dp)
-                .height(24.dp)
-                .background(
-                    color = if (isActive) colors.accentPrimary else Color.Transparent,
-                    shape = RoundedCornerShape(AgxRadius.pill),
-                ),
-        )
-        Spacer(modifier = Modifier.width(AgxSpacing.sm))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .fillMaxWidth()
+                .heightIn(min = AgxSpacing.minTapTarget)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    },
+                )
+                .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = titleText,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .graphicsLayer {
+                        scaleY = indicatorScaleY
+                        alpha = indicatorAlpha
+                    }
+                    .background(
+                        color = indicatorColor,
+                        shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
+                    ),
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                if (cwdBadge.isNotEmpty()) {
-                    Text(
-                        text = cwdBadge,
-                        style = AgxTextStyles.badge,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                if (updatedLabel.isNotEmpty()) {
-                    Text(
-                        text = if (cwdBadge.isNotEmpty()) "- $updatedLabel" else updatedLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionActionDialog(
-    session: SessionSummary,
-    reducedMotion: Boolean,
-    onResume: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
-    val cwdBadge = remember(session.cwd) { extractFolderName(session.cwd) }
-    val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
-    val subtitle = remember(cwdBadge, updatedLabel) {
-        listOf(cwdBadge, updatedLabel).filter { it.isNotEmpty() }.joinToString(" - ")
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        OpticalSurface(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = AgxRadius.xl,
-            elevation = AgxElevation.sheet,
-            elevated = true,
-            contentPadding = PaddingValues(AgxSpacing.lg),
-        ) {
+            Spacer(modifier = Modifier.width(AgxSpacing.sm))
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = titleText,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
                     color = colors.textPrimary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    if (cwdBadge.isNotEmpty()) {
+                        Text(
+                            text = cwdBadge,
+                            style = AgxTextStyles.badge,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (updatedLabel.isNotEmpty()) {
+                        Text(
+                            text = if (cwdBadge.isNotEmpty()) "- $updatedLabel" else updatedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
+            }
+        }
 
+        AnimatedVisibility(
+            visible = isActionsExpanded,
+            enter = menuEnter,
+            exit = menuExit,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceSubtle.copy(alpha = 0.72f))
+                    .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.xs),
+            ) {
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = AgxSpacing.sm),
                     thickness = 1.dp,
                     color = colors.borderSubtle,
+                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
                 )
-
                 SessionActionRow(
                     icon = Icons.Rounded.PlayArrow,
                     label = "Resume session",
@@ -577,7 +656,6 @@ private fun SessionActionDialog(
                     reducedMotion = reducedMotion,
                     onClick = onResume,
                 )
-
                 SessionActionRow(
                     icon = Icons.Rounded.Edit,
                     label = "Rename",
@@ -585,13 +663,19 @@ private fun SessionActionDialog(
                     reducedMotion = reducedMotion,
                     onClick = onRename,
                 )
-
                 SessionActionRow(
                     icon = Icons.Rounded.DeleteOutline,
                     label = "Delete",
                     tint = colors.error,
                     reducedMotion = reducedMotion,
                     onClick = onDelete,
+                )
+                SessionActionRow(
+                    icon = Icons.Rounded.Close,
+                    label = "Close menu",
+                    tint = colors.textMuted,
+                    reducedMotion = reducedMotion,
+                    onClick = onDismissActions,
                 )
             }
         }
@@ -607,19 +691,20 @@ private fun SessionActionRow(
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by rememberPressScaleState(
         pressed = pressed,
         reducedMotion = reducedMotion,
-        pressedScale = 0.97f,
+        pressedScale = 0.96f,
     )
-    val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+    val rowShape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = AgxSpacing.minTapTarget)
+            .heightIn(min = 44.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -631,21 +716,24 @@ private fun SessionActionRow(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             )
-            .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.sm),
+            .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Medium,
             color = tint,
             maxLines = 1,
@@ -661,11 +749,27 @@ private fun RenameSessionDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val reveal = remember(session.sessionId) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(session.sessionId, reducedMotion) {
+        if (reducedMotion) {
+            if (reveal.value != 1f) reveal.snapTo(1f)
+        } else if (reveal.value < 1f) {
+            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+        }
+    }
     var draft by remember(session.sessionId) { mutableStateOf(session.title.trim()) }
     val trimmed = draft.trim()
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.graphicsLayer {
+            val p = reveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = (0.94f + 0.06f * p).coerceIn(0.92f, 1.02f)
+            scaleX = s
+            scaleY = s
+        },
         containerColor = colors.surfaceGlassElevated,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
@@ -707,10 +811,26 @@ private fun DeleteSessionDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val reveal = remember(session.sessionId) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(session.sessionId, reducedMotion) {
+        if (reducedMotion) {
+            if (reveal.value != 1f) reveal.snapTo(1f)
+        } else if (reveal.value < 1f) {
+            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+        }
+    }
     val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.graphicsLayer {
+            val p = reveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = (0.94f + 0.06f * p).coerceIn(0.92f, 1.02f)
+            scaleX = s
+            scaleY = s
+        },
         containerColor = colors.surfaceGlassElevated,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
@@ -777,9 +897,18 @@ private fun EmptySessionsPlaceholder(
 @Composable
 private fun DrawerSettingsEntry(
     connectionState: ConnectionState,
+    reducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.975f,
+    )
     val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
 
     Row(
@@ -788,12 +917,22 @@ private fun DrawerSettingsEntry(
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm)
             .heightIn(min = AgxSpacing.minTapTarget)
             .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
                 shape = rowShape
                 clip = true
             }
             .background(colors.surfaceSubtle)
             .border(width = 1.dp, color = colors.borderSubtle, shape = rowShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,

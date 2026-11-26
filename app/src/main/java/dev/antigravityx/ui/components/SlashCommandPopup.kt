@@ -1,6 +1,13 @@
 package dev.antigravityx.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,13 +38,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -112,11 +123,16 @@ val DEFAULT_SLASH_COMMANDS: ImmutableList<SlashCommand> = persistentListOf(
         name = "status",
         description = "Show bridge health, session and token usage",
     ),
+    SlashCommand(
+        name = "usage",
+        description = "Show 5h & weekly model quota limits",
+    ),
 )
 
 /**
  * Optical elevated glass slash command picker filtering commands by query.
- * Capped at 240dp scroll height with >=48dp tactile spring rows and GPU-only press scale.
+ * Capped at 240dp scroll height with smooth animateContentSize spring, animated
+ * item placement, >=48dp tactile spring rows, and GPU-only press scale.
  */
 @Composable
 fun SlashCommandPopup(
@@ -127,6 +143,9 @@ fun SlashCommandPopup(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+
     val cleanQuery = remember(query) {
         query.trim().removePrefix("/").lowercase()
     }
@@ -135,13 +154,27 @@ fun SlashCommandPopup(
         filterSlashCommands(source, cleanQuery)
     }
 
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val dismissPressed by dismissInteraction.collectIsPressedAsState()
+    val dismissScale = rememberPressScaleState(
+        pressed = dismissPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.88f,
+    )
+
     OpticalSurface(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = AgxRadius.lg,
         elevation = AgxElevation.floating,
         elevated = true,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -160,8 +193,20 @@ fun SlashCommandPopup(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clip(RoundedCornerShape(AgxRadius.pill))
-                        .clickable(role = Role.Button, onClick = onDismiss),
+                        .graphicsLayer {
+                            scaleX = dismissScale.value
+                            scaleY = dismissScale.value
+                        }
+                        .clip(RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)))
+                        .clickable(
+                            interactionSource = dismissInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDismiss()
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -180,43 +225,68 @@ fun SlashCommandPopup(
                     .background(colors.borderSubtle),
             )
 
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.lg),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(
-                        text = "No commands match /$cleanQuery",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 240.dp),
-                ) {
-                    itemsIndexed(
-                        items = filtered,
-                        key = { _, cmd -> cmd.name },
-                    ) { index, cmd ->
-                        SlashCommandRow(
-                            command = cmd,
-                            onClick = { onSelectCommand(cmd) },
+            AnimatedContent(
+                targetState = filtered.isEmpty(),
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(animationSpec = AgxMotion.snappySpring()) togetherWith
+                            fadeOut(animationSpec = AgxMotion.snappySpring())
+                    }
+                },
+                label = "agx_slash_empty_transition",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.lg),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = "No commands match /$cleanQuery",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (index != filtered.lastIndex) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = AgxSpacing.md)
-                                    .height(1.dp)
-                                    .background(colors.borderSubtle),
-                            )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp),
+                    ) {
+                        itemsIndexed(
+                            items = filtered,
+                            key = { _, cmd -> cmd.name },
+                        ) { index, cmd ->
+                            Column(
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = if (reducedMotion) null else AgxMotion.standardSpring(),
+                                    placementSpec = if (reducedMotion) null else AgxMotion.standardSpring(),
+                                    fadeOutSpec = if (reducedMotion) null else AgxMotion.snappySpring(),
+                                ),
+                            ) {
+                                SlashCommandRow(
+                                    command = cmd,
+                                    isHighlighted = index == 0 && cleanQuery.isNotEmpty(),
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectCommand(cmd)
+                                    },
+                                )
+                                if (index != filtered.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = AgxSpacing.md)
+                                            .height(1.dp)
+                                            .background(colors.borderSubtle),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -228,16 +298,26 @@ fun SlashCommandPopup(
 @Composable
 private fun SlashCommandRow(
     command: SlashCommand,
+    isHighlighted: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.97f else 1f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
-        label = "slash_row_press_scale",
+    val scale = rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.97f,
+    )
+    val rowBgColor by animateColorAsState(
+        targetValue = when {
+            pressed -> colors.surfaceHover
+            isHighlighted -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.14f else 0.08f)
+            else -> Color.Transparent
+        },
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "agx_slash_row_highlight",
     )
     val accentTint = if (colors.isDark) colors.accentPrismBlue else colors.accentPrimary
 
@@ -246,9 +326,10 @@ private fun SlashCommandRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale.value
+                scaleY = scale.value
             }
+            .background(rowBgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

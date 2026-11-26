@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,6 +8,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -16,22 +19,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.TurnState
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 
 private const val SPRITE_COLS = 11
 private const val SPRITE_ROWS = 9
 
-// Purple Cat (11x9 pixel grid)
+// Purple/Indigo Cat (11x9 pixel grid)
 private val CAT_IDLE: Array<String> = arrayOf(
     ".1.......1.",
     ".141...141.",
@@ -68,13 +76,25 @@ private val CAT_ACTIVE: Array<String> = arrayOf(
     "..11...11..",
 )
 
-// Orange Robot (11x9 pixel grid)
+// Orange/Terracotta Robot (11x9 pixel grid)
 private val ROBOT_IDLE: Array<String> = arrayOf(
     ".....6.....",
     ".....1.....",
     "..1111111..",
     ".132222221.",
     ".124545421.",
+    ".124444421.",
+    "..1232321..",
+    ".112252211.",
+    "...11.11...",
+)
+
+private val ROBOT_BLINK: Array<String> = arrayOf(
+    ".....6.....",
+    ".....1.....",
+    "..1111111..",
+    ".132222221.",
+    ".124444421.",
     ".124444421.",
     "..1232321..",
     ".112252211.",
@@ -119,12 +139,12 @@ private val CRAB_ACTIVE: Array<String> = arrayOf(
 )
 
 /**
- * Obsidian-Prism-inspired trio of pixel-art mascots (purple cat, orange robot, mini crab)
- * rendered with integer-snapped [DrawScope.drawRect] grids perched flush along the top
- * edge of the composer bar.
+ * Obsidian-Prism-inspired trio of pixel-art mascots (orange/terracotta robot, purple/indigo cat,
+ * mini crab) perched flush along the top edge of the composer bar with floating `+` pixel sparks
+ * when active or thinking.
  *
- * Strictly freezes at 0fps when [turnState] is [TurnState.Idle] (and [isTyping] is false),
- * when [turnState] is [TurnState.Error], or when [AgxTheme.reducedMotion] is true.
+ * Uses continuous GPU transform bob/wander (zero stair-step jitter) and smoothly eases activity
+ * energy back to resting 0fps when idle, on error, or under reduced motion.
  */
 @Composable
 fun PixelMascotBar(
@@ -144,11 +164,34 @@ fun PixelMascotBar(
             isTyping
         )
 
+    val activityEnergy = remember { Animatable(if (shouldAnimate) 1f else 0f) }
     val clockSecondsState = remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(shouldAnimate) {
-        if (!shouldAnimate) {
-            clockSecondsState.floatValue = 0f
+    LaunchedEffect(shouldAnimate, reducedMotion) {
+        val target = if (shouldAnimate) 1f else 0f
+        if (reducedMotion) {
+            if (activityEnergy.value != 0f) {
+                activityEnergy.snapTo(0f)
+            }
+        } else if (activityEnergy.value != target) {
+            activityEnergy.animateTo(
+                targetValue = target,
+                animationSpec = AgxMotion.GentleFloat,
+            )
+        }
+    }
+
+    val needsFrameLoop by remember(shouldAnimate, reducedMotion) {
+        derivedStateOf {
+            !reducedMotion && (shouldAnimate || activityEnergy.value > 0.002f || activityEnergy.isRunning)
+        }
+    }
+
+    LaunchedEffect(needsFrameLoop) {
+        if (!needsFrameLoop) {
+            if (!shouldAnimate && activityEnergy.value <= 0.002f) {
+                clockSecondsState.floatValue = 0f
+            }
             return@LaunchedEffect
         }
         var lastNanos = 0L
@@ -156,7 +199,7 @@ fun PixelMascotBar(
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    clockSecondsState.floatValue = (clockSecondsState.floatValue + dt) % 60f
+                    clockSecondsState.floatValue = (clockSecondsState.floatValue + dt) % 120f
                 }
                 lastNanos = frameNanos
             }
@@ -193,13 +236,13 @@ fun PixelMascotBar(
         is TurnState.Thinking -> colors.accentSecondary
         is TurnState.Idle -> colors.accentPrismBlue
     }
-    val robotOutline = if (colors.isDark) Color(0xFF0F172A) else Color(0xFF1E293B)
+    val robotOutline = if (colors.isDark) Color(0xFF1E1B18) else Color(0xFF431407)
     val robotPalette = remember(robotOutline, robotBeaconColor) {
         mapOf(
             '1' to robotOutline,
-            '2' to Color(0xFFF97316),
+            '2' to Color(0xFFEA580C),
             '3' to Color(0xFFFDBA74),
-            '4' to Color(0xFF0F172A),
+            '4' to Color(0xFF1C1917),
             '5' to Color(0xFF38BDF8),
             '6' to robotBeaconColor,
         )
@@ -217,8 +260,10 @@ fun PixelMascotBar(
         )
     }
 
+    val sparkPrimary = Color(0xFFF59E0B)
+    val sparkSecondary = colors.accentSecondary
     val shadowColor = colors.scrim.copy(alpha = if (colors.isDark) 0.42f else 0.16f)
-    val barHeight = (safePixelSize * (SPRITE_ROWS + 4)).coerceAtLeast(26.dp)
+    val barHeight = (safePixelSize * (SPRITE_ROWS + 6)).coerceAtLeast(30.dp)
 
     Box(
         modifier = modifier
@@ -232,27 +277,32 @@ fun PixelMascotBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight),
+                .height(barHeight)
+                .graphicsLayer { clip = false },
         ) {
             val px = floor(safePixelSize.toPx()).coerceAtLeast(2f)
             val spriteW = SPRITE_COLS * px
             val spriteH = SPRITE_ROWS * px
             val baselineY = floor(size.height - spriteH).coerceAtLeast(0f)
-            val gap = floor(px * 4.5f).coerceAtLeast(6f)
-            val startX = floor(14.dp.coerceAtLeast(0.dp).toPx())
+            val gap = floor(px * 5.0f).coerceAtLeast(8f)
+            val startX = floor(12.dp.coerceAtLeast(0.dp).toPx())
 
             val t = clockSecondsState.floatValue
-            val isBlinking = shouldAnimate && ((t % 3.2f) > 3.04f)
-            val altFrame = shouldAnimate && when (turnState) {
-                is TurnState.Streaming -> ((t * 6.0f).toInt() % 2 == 1)
-                is TurnState.Thinking -> ((t * 2.5f).toInt() % 2 == 1)
+            val energy = if (reducedMotion) 0f else activityEnergy.value.coerceIn(0f, 1f)
+            val hasMotion = energy > 0.002f
+
+            val isCatBlinking = hasMotion && ((t % 3.4f) > 3.24f)
+            val isRobotBlinking = hasMotion && (((t + 1.4f) % 3.8f) > 3.66f)
+            val altFrame = hasMotion && when (turnState) {
+                is TurnState.Streaming -> ((t * 5.2f).toInt() % 2 == 1)
+                is TurnState.Thinking -> ((t * 2.4f).toInt() % 2 == 1)
                 is TurnState.WaitingApproval -> ((t * 1.5f).toInt() % 2 == 1)
                 else -> false
             }
 
-            // Compute integer-snapped vertical hop offsets (0px when idle or reducedMotion)
-            val catHop = computeMascotHopPx(
-                shouldAnimate = shouldAnimate,
+            // Smooth continuous GPU-translated hops & wander (zero integer stair-step jitter)
+            val (catWanderX, catHopY) = computeMascotMotion(
+                energy = energy,
                 turnState = turnState,
                 isTyping = isTyping,
                 clockSeconds = t,
@@ -260,104 +310,216 @@ fun PixelMascotBar(
                 pixelStep = px,
                 mascotIndex = 0,
             )
-            val robotHop = computeMascotHopPx(
-                shouldAnimate = shouldAnimate,
+            val (robotWanderX, robotHopY) = computeMascotMotion(
+                energy = energy,
                 turnState = turnState,
                 isTyping = isTyping,
                 clockSeconds = t,
-                phaseOffset = 0.85f,
+                phaseOffset = 0.95f,
                 pixelStep = px,
                 mascotIndex = 1,
             )
-            val crabHop = computeMascotHopPx(
-                shouldAnimate = shouldAnimate,
+            val (crabWanderX, crabHopY) = computeMascotMotion(
+                energy = energy,
                 turnState = turnState,
                 isTyping = isTyping,
                 clockSeconds = t,
-                phaseOffset = 1.70f,
+                phaseOffset = 1.90f,
                 pixelStep = px,
                 mascotIndex = 2,
             )
 
             val catSprite = when {
-                isBlinking -> CAT_BLINK
+                isCatBlinking -> CAT_BLINK
                 altFrame && (turnState is TurnState.Streaming || turnState is TurnState.Thinking) -> CAT_ACTIVE
                 else -> CAT_IDLE
             }
-            val robotSprite = if (altFrame) ROBOT_ACTIVE else ROBOT_IDLE
+            val robotSprite = when {
+                isRobotBlinking -> ROBOT_BLINK
+                altFrame -> ROBOT_ACTIVE
+                else -> ROBOT_IDLE
+            }
             val crabSprite = if (altFrame && turnState is TurnState.Streaming) CRAB_ACTIVE else CRAB_IDLE
 
             val catX = startX
             val robotX = floor(catX + spriteW + gap)
             val crabX = floor(robotX + spriteW + gap)
+            val shadowY = floor(size.height - px * 0.5f)
 
-            drawPixelSprite(
+            drawMascotWithShadow(
                 grid = catSprite,
                 palette = catPalette,
                 originX = catX,
-                originY = floor(baselineY - catHop),
+                originY = baselineY,
+                wanderX = catWanderX,
+                hopY = catHopY,
                 pixelPx = px,
-                shadowY = floor(size.height - px * 0.5f),
+                shadowY = shadowY,
                 shadowColor = shadowColor,
             )
-            drawPixelSprite(
+            drawMascotWithShadow(
                 grid = robotSprite,
                 palette = robotPalette,
                 originX = robotX,
-                originY = floor(baselineY - robotHop),
+                originY = baselineY,
+                wanderX = robotWanderX,
+                hopY = robotHopY,
                 pixelPx = px,
-                shadowY = floor(size.height - px * 0.5f),
+                shadowY = shadowY,
                 shadowColor = shadowColor,
             )
-            drawPixelSprite(
+            drawMascotWithShadow(
                 grid = crabSprite,
                 palette = crabPalette,
                 originX = crabX,
-                originY = floor(baselineY - crabHop),
+                originY = baselineY,
+                wanderX = crabWanderX,
+                hopY = crabHopY,
                 pixelPx = px,
-                shadowY = floor(size.height - px * 0.5f),
+                shadowY = shadowY,
                 shadowColor = shadowColor,
             )
+
+            // Subtle floating `+` pixel sparks when active/thinking (like reference screenshots)
+            if (energy > 0.02f && (turnState.isActive || isTyping)) {
+                drawFloatingPlusSpark(
+                    centerX = catX + spriteW * 0.5f + catWanderX,
+                    baseY = baselineY - catHopY - px * 2.5f,
+                    pixelPx = px,
+                    clockSeconds = t,
+                    phaseOffset = 0.0f,
+                    energy = energy,
+                    color = sparkPrimary,
+                )
+                if (turnState is TurnState.Thinking || turnState is TurnState.Streaming) {
+                    drawFloatingPlusSpark(
+                        centerX = robotX + spriteW * 0.5f + robotWanderX,
+                        baseY = baselineY - robotHopY - px * 2.5f,
+                        pixelPx = px,
+                        clockSeconds = t,
+                        phaseOffset = 0.55f,
+                        energy = energy,
+                        color = sparkPrimary,
+                    )
+                    drawFloatingPlusSpark(
+                        centerX = crabX + spriteW * 0.5f + crabWanderX,
+                        baseY = baselineY - crabHopY - px * 2.0f,
+                        pixelPx = px,
+                        clockSeconds = t,
+                        phaseOffset = 1.15f,
+                        energy = energy,
+                        color = sparkSecondary,
+                    )
+                }
+            }
         }
     }
 }
 
-private fun computeMascotHopPx(
-    shouldAnimate: Boolean,
+private fun computeMascotMotion(
+    energy: Float,
     turnState: TurnState,
     isTyping: Boolean,
     clockSeconds: Float,
     phaseOffset: Float,
     pixelStep: Float,
     mascotIndex: Int,
-): Float {
-    if (!shouldAnimate) return 0f
+): Pair<Float, Float> {
+    if (energy <= 0.002f) return 0f to 0f
     return when (turnState) {
         is TurnState.Streaming -> {
-            val wave = abs(sin((clockSeconds * 5.6f + phaseOffset).toDouble())).toFloat()
-            floor(wave * 2.2f) * pixelStep
+            val arc = abs(sin((clockSeconds * 4.4f + phaseOffset).toDouble())).toFloat().pow(0.78f)
+            val hop = arc * pixelStep * 2.8f * energy
+            val wander = sin((clockSeconds * 1.4f + phaseOffset).toDouble()).toFloat() * pixelStep * 1.6f * energy
+            wander to hop
         }
         is TurnState.Thinking -> {
-            val wave = abs(sin((clockSeconds * 3.1f + phaseOffset).toDouble())).toFloat()
-            floor(wave * 1.6f) * pixelStep
+            val arc = abs(sin((clockSeconds * 2.6f + phaseOffset).toDouble())).toFloat().pow(0.85f)
+            val hop = arc * pixelStep * 1.9f * energy
+            val wander = sin((clockSeconds * 0.9f + phaseOffset).toDouble()).toFloat() * pixelStep * 1.8f * energy
+            wander to hop
         }
         is TurnState.WaitingApproval -> {
             if (mascotIndex == 1) {
-                val wave = abs(sin((clockSeconds * 2.2f).toDouble())).toFloat()
-                floor(wave * 1.4f) * pixelStep
+                val arc = abs(sin((clockSeconds * 2.2f).toDouble())).toFloat()
+                val hop = arc * pixelStep * 1.6f * energy
+                0f to hop
             } else {
-                0f
+                val bob = (0.5f + 0.5f * cos((clockSeconds * 1.6f + phaseOffset).toDouble())).toFloat()
+                0f to (bob * pixelStep * 0.45f * energy)
             }
         }
         is TurnState.Idle -> {
             if (isTyping && mascotIndex == 0) {
-                val wave = abs(sin((clockSeconds * 4.0f).toDouble())).toFloat()
-                floor(wave * 1.2f) * pixelStep
+                val arc = abs(sin((clockSeconds * 3.4f).toDouble())).toFloat()
+                val hop = arc * pixelStep * 1.3f * energy
+                val wander = sin((clockSeconds * 1.2f).toDouble()).toFloat() * pixelStep * 0.9f * energy
+                wander to hop
             } else {
-                0f
+                0f to 0f
             }
         }
-        is TurnState.Error -> 0f
+        is TurnState.Error -> 0f to 0f
+    }
+}
+
+private fun DrawScope.drawMascotWithShadow(
+    grid: Array<String>,
+    palette: Map<Char, Color>,
+    originX: Float,
+    originY: Float,
+    wanderX: Float,
+    hopY: Float,
+    pixelPx: Float,
+    shadowY: Float,
+    shadowColor: Color,
+) {
+    // Contact shadow tracks horizontal wander and subtly shrinks as mascot hops higher
+    val hopScale = (1f - (hopY / (pixelPx * 6f)).coerceIn(0f, 0.35f))
+    val shadowW = pixelPx * (SPRITE_COLS - 4) * hopScale
+    val shadowCenterX = originX + wanderX + (SPRITE_COLS * pixelPx) * 0.5f
+    drawRect(
+        color = shadowColor.copy(alpha = shadowColor.alpha * hopScale),
+        topLeft = Offset(shadowCenterX - shadowW * 0.5f, shadowY),
+        size = Size(shadowW, (pixelPx * 0.5f).coerceAtLeast(1f)),
+    )
+
+    withTransform({
+        translate(left = wanderX, top = -hopY)
+    }) {
+        drawPixelSprite(
+            grid = grid,
+            palette = palette,
+            originX = originX,
+            originY = originY,
+            pixelPx = pixelPx,
+        )
+    }
+}
+
+private fun DrawScope.drawFloatingPlusSpark(
+    centerX: Float,
+    baseY: Float,
+    pixelPx: Float,
+    clockSeconds: Float,
+    phaseOffset: Float,
+    energy: Float,
+    color: Color,
+) {
+    val cycle = ((clockSeconds * 0.75f + phaseOffset) % 1f + 1f) % 1f
+    val alpha = (sin(cycle * PI).toFloat().coerceIn(0f, 1f) * 0.92f * energy).coerceIn(0f, 1f)
+    if (alpha <= 0.02f) return
+
+    val floatY = baseY - cycle * pixelPx * 5.2f
+    val swayX = centerX + sin((clockSeconds * 2.2f + phaseOffset * 3f).toDouble()).toFloat() * pixelPx * 0.8f
+    val sparkColor = color.copy(alpha = alpha)
+    val arm = pixelPx
+
+    withTransform({
+        translate(left = swayX - arm * 0.5f, top = floatY - arm * 0.5f)
+    }) {
+        drawRect(color = sparkColor, topLeft = Offset(0f, -arm), size = Size(arm, arm * 3f))
+        drawRect(color = sparkColor, topLeft = Offset(-arm, 0f), size = Size(arm * 3f, arm))
     }
 }
 
@@ -367,16 +529,7 @@ private fun DrawScope.drawPixelSprite(
     originX: Float,
     originY: Float,
     pixelPx: Float,
-    shadowY: Float,
-    shadowColor: Color,
 ) {
-    // Ground contact shadow flush with composer rim
-    drawRect(
-        color = shadowColor,
-        topLeft = Offset(floor(originX + pixelPx * 2f), shadowY),
-        size = Size(pixelPx * (SPRITE_COLS - 4), (pixelPx * 0.5f).coerceAtLeast(1f)),
-    )
-
     val pixelSize = Size(pixelPx, pixelPx)
     for (row in grid.indices) {
         val line = grid[row]

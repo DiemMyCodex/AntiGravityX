@@ -1,8 +1,22 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,13 +55,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +77,8 @@ import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.OpticalPill
+import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxPalettes
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -183,9 +203,34 @@ fun SettingsSheet(
 
             // 2. Motion & Backdrop Preferences
             SectionLabel(title = "Motion & Backdrop")
+            val reducedMotion = AgxTheme.reducedMotion
+            val haptic = LocalHapticFeedback.current
             SettingsCardContainer {
                 if (onWallpaperOpacityChange != null) {
                     val percent = (wallpaperOpacity.coerceIn(0f, 1f) * 100f).roundToInt()
+                    val sliderInteraction = remember { MutableInteractionSource() }
+                    val isDragging by sliderInteraction.collectIsDraggedAsState()
+                    val badgeScale by animateFloatAsState(
+                        targetValue = if (isDragging && !reducedMotion) 1.08f else 1f,
+                        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+                        label = "settings_slider_badge_scale",
+                    )
+                    val badgeBg by animateColorAsState(
+                        targetValue = if (isDragging) {
+                            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
+                        } else {
+                            colors.surfaceHover
+                        },
+                        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+                        label = "settings_slider_badge_bg",
+                    )
+                    val badgeTextColor by animateColorAsState(
+                        targetValue = if (isDragging) colors.accentPrimary else colors.textSecondary,
+                        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+                        label = "settings_slider_badge_text",
+                    )
+                    val badgeShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -201,16 +246,30 @@ fun SettingsSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textPrimary,
                             )
-                            Text(
-                                text = "$percent%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.textSecondary,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = badgeScale
+                                        scaleY = badgeScale
+                                        shape = badgeShape
+                                        clip = true
+                                    }
+                                    .background(badgeBg)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "$percent%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = badgeTextColor,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                         Slider(
                             value = wallpaperOpacity.coerceIn(0f, 1f),
                             onValueChange = onWallpaperOpacityChange,
                             valueRange = 0f..1f,
+                            interactionSource = sliderInteraction,
                             colors = SliderDefaults.colors(
                                 thumbColor = colors.accentPrimary,
                                 activeTrackColor = colors.accentPrimary,
@@ -221,13 +280,40 @@ fun SettingsSheet(
                     HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
                 }
 
+                val motionRowInteraction = remember { MutableInteractionSource() }
+                val motionRowPressed by motionRowInteraction.collectIsPressedAsState()
+                val motionRowScale by rememberPressScaleState(
+                    pressed = motionRowPressed,
+                    reducedMotion = reducedMotion,
+                    pressedScale = 0.985f,
+                )
+                val motionRowBg by animateColorAsState(
+                    targetValue = if (reducedMotionOverride) {
+                        colors.accentPrimary.copy(alpha = if (colors.isDark) 0.10f else 0.06f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+                    label = "settings_motion_row_bg",
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = AgxSpacing.minTapTarget)
+                        .graphicsLayer {
+                            scaleX = motionRowScale
+                            scaleY = motionRowScale
+                        }
+                        .background(motionRowBg)
                         .clickable(
+                            interactionSource = motionRowInteraction,
+                            indication = null,
                             role = Role.Switch,
-                            onClick = { onToggleReducedMotion(!reducedMotionOverride) },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleReducedMotion(!reducedMotionOverride)
+                            },
                         )
                         .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
@@ -238,11 +324,35 @@ fun SettingsSheet(
                             .weight(1f)
                             .padding(end = AgxSpacing.md),
                     ) {
-                        Text(
-                            text = "Reduced Motion",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                        ) {
+                            Text(
+                                text = "Reduced Motion",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                            )
+                            AnimatedContent(
+                                targetState = reducedMotionOverride,
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (fadeIn(AgxMotion.snappySpec(false)) + scaleIn(AgxMotion.snappySpec(false), 0.85f)) togetherWith
+                                            (fadeOut(AgxMotion.snappySpec(false)) + scaleOut(AgxMotion.snappySpec(false), 0.85f))
+                                    }
+                                },
+                                label = "settings_reduced_motion_badge",
+                            ) { active ->
+                                Text(
+                                    text = if (active) "On" else "Off",
+                                    style = AgxTextStyles.badge,
+                                    color = if (active) colors.accentPrimary else colors.textMuted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Text(
                             text = "Snap transitions and freeze ambient shader effects",
                             style = MaterialTheme.typography.bodySmall,
@@ -251,7 +361,10 @@ fun SettingsSheet(
                     }
                     Switch(
                         checked = reducedMotionOverride,
-                        onCheckedChange = onToggleReducedMotion,
+                        onCheckedChange = { enabled ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleReducedMotion(enabled)
+                        },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = colors.textOnAccent,
                             checkedTrackColor = colors.accentPrimary,
@@ -384,6 +497,8 @@ private fun ThemePresetCard(
     modifier: Modifier = Modifier,
 ) {
     val activeColors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     val preview = remember(preset) { AgxPalettes.forPreset(preset) }
     val cardShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
     val swatchShape = remember { RoundedCornerShape(AgxRadius.xs.coerceAtLeast(0.dp)) }
@@ -392,22 +507,69 @@ private fun ThemePresetCard(
             colors = listOf(preview.backdropStart, preview.backdropMid, preview.backdropEnd),
         )
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.96f,
+    )
+    val selectScale by animateFloatAsState(
+        targetValue = if (selected) 1.0f else 0.985f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "theme_preset_select_scale",
+    )
+    val cardBackground by animateColorAsState(
+        targetValue = if (selected) activeColors.surfaceHover else activeColors.surfaceSubtle,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "theme_preset_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) activeColors.accentPrimary else activeColors.borderHairline,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "theme_preset_border",
+    )
+    val checkEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(AgxMotion.ondaSpec(false)) + scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.55f)
+        }
+    }
+    val checkExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(AgxMotion.snappySpec(false)) + scaleOut(AgxMotion.snappySpec(false), targetScale = 0.55f)
+        }
+    }
 
     Column(
         modifier = modifier
             .heightIn(min = AgxSpacing.minTapTarget)
             .semantics { this.selected = selected }
             .graphicsLayer {
+                val combined = pressScale * selectScale
+                scaleX = combined
+                scaleY = combined
                 shape = cardShape
                 clip = true
             }
-            .background(if (selected) activeColors.surfaceHover else activeColors.surfaceSubtle)
+            .background(cardBackground)
             .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) activeColors.accentPrimary else activeColors.borderHairline,
+                width = 1.5.dp,
+                color = borderColor,
                 shape = cardShape,
             )
-            .clickable(role = Role.RadioButton, onClick = onSelect)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect()
+                },
+            )
             .padding(AgxSpacing.md),
         verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
     ) {
@@ -456,7 +618,11 @@ private fun ThemePresetCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = checkEnter,
+                exit = checkExit,
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected",
@@ -533,12 +699,39 @@ private fun SettingsActionRow(
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.98f,
+    )
+    val rowBg by animateColorAsState(
+        targetValue = if (pressed) colors.surfaceHover else Color.Transparent,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "settings_action_row_bg",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = AgxSpacing.minTapTarget)
-            .clickable(role = Role.Button, onClick = onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(rowBg)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),

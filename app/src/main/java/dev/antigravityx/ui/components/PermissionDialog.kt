@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionRequest
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -102,10 +107,35 @@ fun PermissionDialogContent(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val revealProgress = remember(request.requestId) {
+        Animatable(if (reducedMotion) 1f else 0f)
+    }
+
+    LaunchedEffect(request.requestId, reducedMotion) {
+        if (reducedMotion) {
+            if (revealProgress.value != 1f) {
+                revealProgress.snapTo(1f)
+            }
+        } else if (revealProgress.value < 1f) {
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = AgxMotion.OndaBouncyFloat,
+            )
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                val p = revealProgress.value
+                alpha = p.coerceIn(0f, 1f)
+                val s = (0.94f + 0.06f * p).coerceIn(0.92f, 1.02f)
+                scaleX = s
+                scaleY = s
+                translationY = (1f - p) * 16.dp.toPx()
+            }
             .padding(horizontal = AgxSpacing.lg)
             .padding(bottom = AgxSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
@@ -206,9 +236,14 @@ private fun DecisionButton(
     onClick: () -> Unit,
 ) {
     val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(pressed = pressed, reducedMotion = reducedMotion)
+    val scale = rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.96f,
+    )
     val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
 
     Box(
@@ -226,7 +261,10 @@ private fun DecisionButton(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             )
             .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.md),
         contentAlignment = Alignment.Center,

@@ -149,6 +149,24 @@ data class ModelsResponseDto(
 
 @Immutable
 @Serializable
+data class QuotaBucket(
+    val group: String,
+    val windowLabel: String,
+    val windowKey: String = "",
+    val remainingPercent: Int,
+    val resetAt: String = "",
+)
+
+@Serializable
+data class QuotaResponseDto(
+    val ok: Boolean = true,
+    val updatedAt: String = "",
+    val buckets: List<QuotaBucket> = emptyList(),
+    val error: String? = null,
+)
+
+@Immutable
+@Serializable
 data class HeatmapCell(
     val date: String,
     val tokens: Long = 0L,
@@ -274,6 +292,17 @@ data class UnknownEventRecord(
 )
 
 @Immutable
+data class ImageAttachment(
+    val id: String,
+    val displayName: String = "image",
+    val mimeType: String = "image/jpeg",
+    val base64Data: String,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val sizeBytes: Int = 0,
+)
+
+@Immutable
 data class ChatMessage(
     val id: String,
     val role: MessageRole,
@@ -285,6 +314,7 @@ data class ChatMessage(
     val timestampMs: Long = 0L,
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
+    val attachments: ImmutableList<ImageAttachment> = persistentListOf(),
 )
 
 @Immutable

@@ -8,6 +8,7 @@ import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.DEFAULT_MAX_CONTEXT_TOKENS
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.HealthStatus
+import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.ModelsResponseDto
 import dev.antigravityx.model.OverviewStats
@@ -15,6 +16,8 @@ import dev.antigravityx.model.OverviewStatsDto
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionOption
 import dev.antigravityx.model.PermissionRequest
+import dev.antigravityx.model.QuotaBucket
+import dev.antigravityx.model.QuotaResponseDto
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ToolCallItem
@@ -43,6 +46,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -50,6 +54,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -108,6 +113,9 @@ object BridgeProtocol {
 
     fun parseAuthLogin(rawJson: String): AuthLoginResponse =
         json.decodeFromString(AuthLoginResponse.serializer(), rawJson)
+
+    fun parseQuota(rawJson: String): QuotaResponseDto =
+        json.decodeFromString(QuotaResponseDto.serializer(), rawJson)
 
     fun parseEvent(rawJson: String): BridgeEvent {
         val rootElement = runCatching { json.parseToJsonElement(rawJson) }.getOrNull()
@@ -250,6 +258,42 @@ object BridgeProtocol {
             put("sessionId", sessionId)
         },
     )
+
+    fun encodeSendPrompt(
+        sessionId: String?,
+        prompt: String,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
+        attachments: List<ImageAttachment> = emptyList(),
+    ): String = encodeCommand(
+        type = "session.prompt",
+        payload = buildJsonObject {
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+            if (attachments.isEmpty()) {
+                put("prompt", prompt)
+            } else {
+                putJsonArray("prompt") {
+                    for (att in attachments) {
+                        addJsonObject {
+                            put("type", "image")
+                            put("data", att.base64Data)
+                            put("mimeType", att.mimeType)
+                        }
+                    }
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", prompt.ifBlank { DEFAULT_IMAGE_PROMPT_TEXT })
+                    }
+                }
+            }
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
+        },
+    )
+
+    private const val DEFAULT_IMAGE_PROMPT_TEXT: String = "Analyze the attached image(s)."
 
     private fun parseStateSync(root: JsonObject, body: JsonObject): BridgeEvent.StateSync {
         val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
@@ -550,6 +594,18 @@ class BridgeClient(
         )
     }
 
+    suspend fun fetchQuota(forceRefresh: Boolean = false): Result<List<QuotaBucket>> = executeGet(
+        path = "quota",
+        queryParams = if (forceRefresh) mapOf("refresh" to "1") else emptyMap(),
+        parser = { rawJson ->
+            val dto = BridgeProtocol.parseQuota(rawJson)
+            if (!dto.ok) {
+                throw IOException(dto.error?.takeIf { it.isNotBlank() } ?: "Failed to fetch agy quota")
+            }
+            dto.buckets
+        },
+    )
+
     suspend fun startOAuthLogin(): Result<AuthLoginResponse> = withContext(ioDispatcher) {
         runCatching {
             val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/login"))
@@ -593,15 +649,16 @@ class BridgeClient(
         modelId: String? = null,
         effort: EffortLevel? = null,
         mode: AgentMode? = null,
-    ): Boolean = sendWsCommand(
-        type = "session.prompt",
-        payload = buildJsonObject {
-            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
-            put("prompt", prompt)
-            if (!modelId.isNullOrBlank()) put("modelId", modelId)
-            if (effort != null) put("effort", effort.wireValue)
-            if (mode != null) put("mode", mode.wireValue)
-        },
+        attachments: List<ImageAttachment> = emptyList(),
+    ): Boolean = sendEncodedWsCommand(
+        BridgeProtocol.encodeSendPrompt(
+            sessionId = sessionId,
+            prompt = prompt,
+            modelId = modelId,
+            effort = effort,
+            mode = mode,
+            attachments = attachments,
+        ),
     )
 
     suspend fun cancelTurn(sessionId: String? = null): Boolean = sendWsCommand(
