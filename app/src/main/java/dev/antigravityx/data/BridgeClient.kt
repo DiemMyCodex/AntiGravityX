@@ -16,6 +16,7 @@ import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionOption
 import dev.antigravityx.model.PermissionRequest
 import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
 import kotlinx.collections.immutable.ImmutableList
@@ -124,6 +125,46 @@ object BridgeProtocol {
 
         return when (eventType) {
             "state.sync" -> parseStateSync(root, body)
+            "user.delta" -> BridgeEvent.UserDelta(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                messageId = body.stringOf("messageId", "message_id") ?: root.stringOf("messageId", "message_id").orEmpty(),
+                delta = body.stringOf("delta", "text", "content").orEmpty(),
+            )
+            "commands.updated" -> BridgeEvent.CommandsUpdated(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                commands = parseCommandsArray(
+                    body["commands"] ?: root["commands"] ?: body["availableCommands"] ?: root["availableCommands"],
+                ),
+            )
+            "session.info" -> BridgeEvent.SessionInfoUpdated(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                title = body.stringOf("title", "name") ?: root.stringOf("title", "name").orEmpty(),
+                updatedAt = body.stringOf("updatedAt", "updated_at") ?: root.stringOf("updatedAt", "updated_at").orEmpty(),
+            )
+            "config.updated" -> parseConfigUpdated(root, body)
+            "mode.updated" -> {
+                val modeStr = body.stringOf(
+                    "modeId",
+                    "mode_id",
+                    "currentModeId",
+                    "current_mode_id",
+                    "mode",
+                    "agentMode",
+                    "agent_mode",
+                ) ?: root.stringOf(
+                    "modeId",
+                    "mode_id",
+                    "currentModeId",
+                    "current_mode_id",
+                    "mode",
+                    "agentMode",
+                    "agent_mode",
+                )
+                BridgeEvent.ConfigUpdated(
+                    sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                    mode = modeStr?.takeIf { it.isNotBlank() }?.let { AgentMode.fromWireValue(it) },
+                )
+            }
             "thought.delta" -> BridgeEvent.ThoughtDelta(
                 sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
                 messageId = body.stringOf("messageId", "message_id") ?: root.stringOf("messageId", "message_id").orEmpty(),
@@ -187,8 +228,34 @@ object BridgeProtocol {
         return envelope.toString()
     }
 
+    fun encodeResumeSession(sessionId: String, cwd: String? = null): String = encodeCommand(
+        type = "session.resume",
+        payload = buildJsonObject {
+            put("sessionId", sessionId)
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        },
+    )
+
+    fun encodeRenameSession(sessionId: String, title: String): String = encodeCommand(
+        type = "session.rename",
+        payload = buildJsonObject {
+            put("sessionId", sessionId)
+            put("title", title)
+        },
+    )
+
+    fun encodeDeleteSession(sessionId: String): String = encodeCommand(
+        type = "session.delete",
+        payload = buildJsonObject {
+            put("sessionId", sessionId)
+        },
+    )
+
     private fun parseStateSync(root: JsonObject, body: JsonObject): BridgeEvent.StateSync {
         val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
+        val commands = parseCommandsArray(
+            body["commands"] ?: root["commands"] ?: body["availableCommands"] ?: root["availableCommands"],
+        )
         return BridgeEvent.StateSync(
             sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id"),
             cwd = body.stringOf("cwd").orEmpty(),
@@ -198,7 +265,69 @@ object BridgeProtocol {
             authenticated = body.boolOf("authenticated") ?: false,
             agyVersion = body.stringOf("agyVersion", "agy_version").orEmpty(),
             sessions = sessions,
+            commands = commands,
         )
+    }
+
+    private fun parseConfigUpdated(root: JsonObject, body: JsonObject): BridgeEvent.ConfigUpdated {
+        var optModel = ""
+        var optEffort: String? = null
+        var optMode: String? = null
+
+        val configArray = (body["configOptions"] as? JsonArray)
+            ?: (root["configOptions"] as? JsonArray)
+            ?: (body["options"] as? JsonArray)
+            ?: (root["options"] as? JsonArray)
+        if (configArray != null) {
+            for (elem in configArray) {
+                val obj = elem as? JsonObject ?: continue
+                val id = (obj.stringOf("id", "category") ?: "").trim().lowercase()
+                val currentVal = obj.stringOf("currentValue", "current_value", "value")?.trim().orEmpty()
+                if (currentVal.isEmpty()) continue
+                when (id) {
+                    "model" -> optModel = currentVal
+                    "thought_level", "effort" -> optEffort = currentVal
+                    "mode" -> optMode = currentVal
+                }
+            }
+        }
+
+        val flatModel = body.stringOf("modelId", "model_id", "model")
+            ?: root.stringOf("modelId", "model_id", "model")
+            ?: ""
+        val flatEffort = body.stringOf("effort", "reasoningEffort", "reasoning_effort", "thoughtLevel", "thought_level")
+            ?: root.stringOf("effort", "reasoningEffort", "reasoning_effort", "thoughtLevel", "thought_level")
+        val flatMode = body.stringOf("mode", "modeId", "mode_id", "currentModeId", "agentMode", "agent_mode")
+            ?: root.stringOf("mode", "modeId", "mode_id", "currentModeId", "agentMode", "agent_mode")
+
+        val resolvedModel = optModel.ifBlank { flatModel.trim() }
+        val resolvedEffortStr = optEffort?.takeIf { it.isNotBlank() } ?: flatEffort?.takeIf { it.isNotBlank() }
+        val resolvedModeStr = optMode?.takeIf { it.isNotBlank() } ?: flatMode?.takeIf { it.isNotBlank() }
+
+        return BridgeEvent.ConfigUpdated(
+            sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+            modelId = resolvedModel,
+            effort = resolvedEffortStr?.let { EffortLevel.fromWireValue(it) },
+            mode = resolvedModeStr?.let { AgentMode.fromWireValue(it) },
+        )
+    }
+
+    private fun parseCommandsArray(element: JsonElement?): ImmutableList<SlashCommand> {
+        val arr = element as? JsonArray ?: return persistentListOf()
+        return arr.mapNotNull { item ->
+            val obj = runCatching { item.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val rawName = obj.stringOf("name", "command")?.trim()?.trimStart('/').orEmpty()
+            if (rawName.isEmpty()) return@mapNotNull null
+            val inputObj = obj["input"] as? JsonObject
+            val hint = obj.stringOf("inputHint", "input_hint")
+                ?: inputObj?.stringOf("hint")
+                ?: ""
+            SlashCommand(
+                name = rawName,
+                description = obj.stringOf("description").orEmpty().trim(),
+                inputHint = hint.trim(),
+            )
+        }.toImmutableList()
     }
 
     private fun parseToolCall(root: JsonObject, body: JsonObject): BridgeEvent.ToolCall {
@@ -530,6 +659,26 @@ class BridgeClient(
         },
     )
 
+    suspend fun resumeSession(
+        sessionId: String,
+        cwd: String? = null,
+    ): Boolean = sendEncodedWsCommand(
+        BridgeProtocol.encodeResumeSession(sessionId = sessionId, cwd = cwd),
+    )
+
+    suspend fun renameSession(
+        sessionId: String,
+        title: String,
+    ): Boolean = sendEncodedWsCommand(
+        BridgeProtocol.encodeRenameSession(sessionId = sessionId, title = title),
+    )
+
+    suspend fun deleteSession(
+        sessionId: String,
+    ): Boolean = sendEncodedWsCommand(
+        BridgeProtocol.encodeDeleteSession(sessionId = sessionId),
+    )
+
     suspend fun updateSessionConfig(
         sessionId: String? = null,
         modelId: String? = null,
@@ -570,9 +719,11 @@ class BridgeClient(
         }.recoverCatching { throw sanitizeThrowable(it) }
     }
 
-    private suspend fun sendWsCommand(type: String, payload: JsonObject): Boolean = withContext(ioDispatcher) {
+    private suspend fun sendWsCommand(type: String, payload: JsonObject): Boolean =
+        sendEncodedWsCommand(BridgeProtocol.encodeCommand(type, payload))
+
+    private suspend fun sendEncodedWsCommand(encoded: String): Boolean = withContext(ioDispatcher) {
         val socket = activeSocket.get() ?: return@withContext false
-        val encoded = BridgeProtocol.encodeCommand(type, payload)
         socket.send(encoded)
     }
 

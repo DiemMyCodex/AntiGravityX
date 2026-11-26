@@ -5,7 +5,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -35,6 +35,9 @@ object AgxMotion {
     const val GentleStiffness: Float = 320f
     const val GentleDamping: Float = 0.82f
 
+    const val OndaStiffness: Float = 460f
+    const val OndaDamping: Float = 0.72f
+
     val StandardFloat: SpringSpec<Float> = spring(
         dampingRatio = StandardDamping,
         stiffness = StandardStiffness,
@@ -48,6 +51,11 @@ object AgxMotion {
     val GentleFloat: SpringSpec<Float> = spring(
         dampingRatio = GentleDamping,
         stiffness = GentleStiffness,
+    )
+
+    val OndaBouncyFloat: SpringSpec<Float> = spring(
+        dampingRatio = OndaDamping,
+        stiffness = OndaStiffness,
     )
 
     val StandardDp: SpringSpec<Dp> = spring(
@@ -65,6 +73,11 @@ object AgxMotion {
         stiffness = GentleStiffness,
     )
 
+    val OndaBouncyDp: SpringSpec<Dp> = spring(
+        dampingRatio = OndaDamping,
+        stiffness = OndaStiffness,
+    )
+
     val StandardIntOffset: SpringSpec<IntOffset> = spring(
         dampingRatio = StandardDamping,
         stiffness = StandardStiffness,
@@ -73,6 +86,11 @@ object AgxMotion {
     val GentleIntOffset: SpringSpec<IntOffset> = spring(
         dampingRatio = GentleDamping,
         stiffness = GentleStiffness,
+    )
+
+    val OndaBouncyIntOffset: SpringSpec<IntOffset> = spring(
+        dampingRatio = OndaDamping,
+        stiffness = OndaStiffness,
     )
 
     fun <T> standardSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
@@ -93,21 +111,46 @@ object AgxMotion {
         visibilityThreshold = visibilityThreshold,
     )
 
+    fun <T> ondaSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = OndaDamping,
+        stiffness = OndaStiffness,
+        visibilityThreshold = visibilityThreshold,
+    )
+
     fun <T> standardSpec(
         reducedMotion: Boolean,
         visibilityThreshold: T? = null,
-    ): AnimationSpec<T> = if (reducedMotion) snap() else standardSpring(visibilityThreshold)
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else standardSpring(visibilityThreshold)
 
     fun <T> snappySpec(
         reducedMotion: Boolean,
         visibilityThreshold: T? = null,
-    ): AnimationSpec<T> = if (reducedMotion) snap() else snappySpring(visibilityThreshold)
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else snappySpring(visibilityThreshold)
 
     fun <T> gentleSpec(
         reducedMotion: Boolean,
         visibilityThreshold: T? = null,
-    ): AnimationSpec<T> = if (reducedMotion) snap() else gentleSpring(visibilityThreshold)
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else gentleSpring(visibilityThreshold)
+
+    fun <T> ondaSpec(
+        reducedMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else ondaSpring(visibilityThreshold)
 }
+
+/**
+ * Top-level convenience aliases for Onda fluid spring presets.
+ */
+val OndaBouncyFloat: SpringSpec<Float>
+    get() = AgxMotion.OndaBouncyFloat
+
+fun <T> ondaSpec(
+    reducedMotion: Boolean,
+    visibilityThreshold: T? = null,
+): FiniteAnimationSpec<T> = AgxMotion.ondaSpec(
+    reducedMotion = reducedMotion,
+    visibilityThreshold = visibilityThreshold,
+)
 
 /**
  * Observes Android's system-level Animator Duration Scale and merges with the

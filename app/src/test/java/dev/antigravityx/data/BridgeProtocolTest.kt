@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URI
@@ -364,5 +365,183 @@ class BridgeProtocolTest {
         assertEquals("approve_once", PermissionDecision.APPROVE_ONCE.wireValue)
         assertEquals("approve_session", PermissionDecision.APPROVE_SESSION.wireValue)
         assertEquals("deny", PermissionDecision.DENY.wireValue)
+    }
+
+    @Test
+    fun agentMode_acceptEditsWireValueAndFlexibleParsing() {
+        assertEquals("accept-edits", AgentMode.ACCEPT_EDITS.wireValue)
+        assertEquals(AgentMode.ACCEPT_EDITS, AgentMode.fromWireValue("accept-edits"))
+        assertEquals(AgentMode.ACCEPT_EDITS, AgentMode.fromWireValue("accept_edits"))
+        assertEquals(AgentMode.ACCEPT_EDITS, AgentMode.fromWireValue("acceptedits"))
+        assertEquals(AgentMode.ACCEPT_EDITS, AgentMode.fromWireValue("ACCEPT-EDITS"))
+        assertEquals(AgentMode.PLAN, AgentMode.fromWireValue("plan"))
+        assertEquals(AgentMode.AUTO, AgentMode.fromWireValue("auto"))
+        assertEquals(AgentMode.DEFAULT, AgentMode.fromWireValue("unknown_mode"))
+    }
+
+    @Test
+    fun parseEvent_userDeltaAndSessionLoadedTurnDone() {
+        val userDelta = BridgeProtocol.parseEvent(
+            """{"type":"user.delta","sessionId":"s-replay","messageId":"u1","delta":"Explain ACP"}""",
+        ) as BridgeEvent.UserDelta
+        assertEquals("s-replay", userDelta.sessionId)
+        assertEquals("u1", userDelta.messageId)
+        assertEquals("Explain ACP", userDelta.delta)
+
+        val userDeltaTextFallback = BridgeProtocol.parseEvent(
+            """{"type":"user.delta","payload":{"session_id":"s-replay","text":" continued"}}""",
+        ) as BridgeEvent.UserDelta
+        assertEquals("s-replay", userDeltaTextFallback.sessionId)
+        assertEquals(" continued", userDeltaTextFallback.delta)
+
+        val loadedDone = BridgeProtocol.parseEvent(
+            """{"type":"turn.done","sessionId":"s-replay","stopReason":"session_loaded"}""",
+        ) as BridgeEvent.TurnDone
+        assertEquals("s-replay", loadedDone.sessionId)
+        assertEquals("session_loaded", loadedDone.stopReason)
+    }
+
+    @Test
+    fun parseEvent_commandsUpdatedAndStateSyncCommands() {
+        val cmdEvent = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "commands.updated",
+              "sessionId": "s1",
+              "commands": [
+                { "name": "/plan", "description": "Create implementation plan", "inputHint": "<task>" },
+                { "name": "swarm", "description": "Spawn worker swarm", "input": { "hint": "<goal>" } }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.CommandsUpdated
+
+        assertEquals("s1", cmdEvent.sessionId)
+        assertEquals(2, cmdEvent.commands.size)
+        assertEquals("plan", cmdEvent.commands[0].name)
+        assertEquals("Create implementation plan", cmdEvent.commands[0].description)
+        assertEquals("<task>", cmdEvent.commands[0].inputHint)
+        assertEquals("swarm", cmdEvent.commands[1].name)
+        assertEquals("<goal>", cmdEvent.commands[1].inputHint)
+
+        val stateSync = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "state.sync",
+              "sessionId": "s1",
+              "modelId": "gemini-4-neon",
+              "effort": "high",
+              "mode": "accept-edits",
+              "authenticated": true,
+              "commands": [
+                { "name": "compact", "description": "Compact conversation context" }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.StateSync
+
+        assertEquals(AgentMode.ACCEPT_EDITS, stateSync.mode)
+        assertEquals(1, stateSync.commands.size)
+        assertEquals("compact", stateSync.commands[0].name)
+    }
+
+    @Test
+    fun parseEvent_sessionInfoUpdated() {
+        val info = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "session.info",
+              "sessionId": "sess-42",
+              "title": "Refactored Bridge v2",
+              "updatedAt": "2026-11-26T16:30:00Z"
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.SessionInfoUpdated
+
+        assertEquals("sess-42", info.sessionId)
+        assertEquals("Refactored Bridge v2", info.title)
+        assertEquals("2026-11-26T16:30:00Z", info.updatedAt)
+    }
+
+    @Test
+    fun parseEvent_configUpdatedFromConfigOptionsAndFlatFields() {
+        val fromOptions = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "config.updated",
+              "sessionId": "s1",
+              "configOptions": [
+                { "id": "model", "currentValue": "gemini-4-neon" },
+                { "id": "thought_level", "currentValue": "xhigh" },
+                { "id": "mode", "currentValue": "accept-edits" }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ConfigUpdated
+
+        assertEquals("s1", fromOptions.sessionId)
+        assertEquals("gemini-4-neon", fromOptions.modelId)
+        assertEquals(EffortLevel.XHIGH, fromOptions.effort)
+        assertEquals(AgentMode.ACCEPT_EDITS, fromOptions.mode)
+
+        val fromFlat = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "config.updated",
+              "sessionId": "s2",
+              "modelId": "claude-sonnet-4",
+              "effort": "high"
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ConfigUpdated
+
+        assertEquals("s2", fromFlat.sessionId)
+        assertEquals("claude-sonnet-4", fromFlat.modelId)
+        assertEquals(EffortLevel.HIGH, fromFlat.effort)
+        assertNull(fromFlat.mode)
+    }
+
+    @Test
+    fun parseEvent_modeUpdated() {
+        val modeEvt = BridgeProtocol.parseEvent(
+            """{"type":"mode.updated","sessionId":"s1","modeId":"accept-edits"}""",
+        ) as BridgeEvent.ConfigUpdated
+
+        assertEquals("s1", modeEvt.sessionId)
+        assertEquals("", modeEvt.modelId)
+        assertNull(modeEvt.effort)
+        assertEquals(AgentMode.ACCEPT_EDITS, modeEvt.mode)
+
+        val legacyModeEvt = BridgeProtocol.parseEvent(
+            """{"type":"mode.updated","sessionId":"s2","mode":"accept_edits"}""",
+        ) as BridgeEvent.ConfigUpdated
+        assertEquals(AgentMode.ACCEPT_EDITS, legacyModeEvt.mode)
+    }
+
+    @Test
+    fun encodeSessionManagementCommands_resumeRenameDelete() {
+        val resumeEncoded = BridgeProtocol.encodeResumeSession(
+            sessionId = "sess-123",
+            cwd = "/root/workspaces/AntiGravityX",
+        )
+        assertTrue(resumeEncoded.contains("\"type\":\"session.resume\""))
+        assertTrue(resumeEncoded.contains("\"sessionId\":\"sess-123\""))
+        assertTrue(resumeEncoded.contains("\"cwd\":\"/root/workspaces/AntiGravityX\""))
+
+        val resumeNoCwd = BridgeProtocol.encodeResumeSession(sessionId = "sess-123")
+        assertTrue(resumeNoCwd.contains("\"type\":\"session.resume\""))
+        assertFalse(resumeNoCwd.contains("\"cwd\""))
+
+        val renameEncoded = BridgeProtocol.encodeRenameSession(
+            sessionId = "sess-123",
+            title = "Onda Motion Upgrade",
+        )
+        assertTrue(renameEncoded.contains("\"type\":\"session.rename\""))
+        assertTrue(renameEncoded.contains("\"sessionId\":\"sess-123\""))
+        assertTrue(renameEncoded.contains("\"title\":\"Onda Motion Upgrade\""))
+
+        val deleteEncoded = BridgeProtocol.encodeDeleteSession(sessionId = "sess-123")
+        assertTrue(deleteEncoded.contains("\"type\":\"session.delete\""))
+        assertTrue(deleteEncoded.contains("\"sessionId\":\"sess-123\""))
     }
 }

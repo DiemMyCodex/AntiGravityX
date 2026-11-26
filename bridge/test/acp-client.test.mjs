@@ -144,6 +144,37 @@ rl.on('line', (line) => {
       });
       break;
 
+    case 'session/resume':
+      if (msg.params?.sessionId === 'sess-fallback') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32601, message: 'Method not found: session/resume' },
+        });
+      } else {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            sessionId: msg.params?.sessionId,
+            resumed: true,
+          },
+        });
+      }
+      break;
+
+    case 'session/set_config_option':
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          ok: true,
+          configId: msg.params?.configId,
+          value: msg.params?.value,
+        },
+      });
+      break;
+
     case 'session/prompt': {
       const sid = msg.params?.sessionId ?? 'sess-1';
       const mode = msg.params?.mode ?? 'stream';
@@ -630,6 +661,86 @@ describe('acp-client.mjs JSON-RPC 2.0 transport & lifecycle', () => {
       assert.equal(client.getStatus().sleeping, false);
       assert.equal(client.getStatus().spawnCount, 2);
       assert.notEqual(client.getStatus().pid, firstPid);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('normalizeSessionUpdate handles all agy 1.5.18 v2 events without falling into unknown.event', () => {
+    const userDelta = normalizeSessionUpdate({
+      sessionId: 's1',
+      update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Replay user turn' } },
+    });
+    assert.equal(userDelta.type, 'user.delta');
+    assert.equal(userDelta.text, 'Replay user turn');
+
+    const cmds = normalizeSessionUpdate({
+      sessionId: 's1',
+      update: {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [
+          { name: '/plan', description: 'Create plan', input: { hint: '<goal>' } },
+          { name: 'compact', description: 'Compact context' },
+        ],
+      },
+    });
+    assert.equal(cmds.type, 'commands.updated');
+    assert.deepEqual(cmds.commands, [
+      { name: 'plan', description: 'Create plan', inputHint: '<goal>' },
+      { name: 'compact', description: 'Compact context', inputHint: '' },
+    ]);
+
+    const info = normalizeSessionUpdate({
+      sessionId: 's1',
+      update: { sessionUpdate: 'session_info_update', title: 'Optical Redesign', updatedAt: '2026-11-26T16:00:00Z' },
+    });
+    assert.equal(info.type, 'session.info');
+    assert.equal(info.title, 'Optical Redesign');
+    assert.equal(info.updatedAt, '2026-11-26T16:00:00Z');
+
+    const cfg = normalizeSessionUpdate({
+      sessionId: 's1',
+      update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }],
+      },
+    });
+    assert.equal(cfg.type, 'config.updated');
+    assert.equal(cfg.configOptions.length, 1);
+    assert.equal(cfg.configOptions[0].currentValue, 'gemini-4-neon');
+
+    const mode = normalizeSessionUpdate({
+      sessionId: 's1',
+      update: { sessionUpdate: 'current_mode_update', currentModeId: 'accept-edits' },
+    });
+    assert.equal(mode.type, 'mode.updated');
+    assert.equal(mode.modeId, 'accept-edits');
+  });
+
+  test('sessionResume calls session/resume and falls back to session/load on -32601', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+
+    try {
+      const resumed = await client.sessionResume({ sessionId: 'sess-1' });
+      assert.equal(resumed.resumed, true);
+      assert.equal(resumed.sessionId, 'sess-1');
+
+      const fallbackLoaded = await client.sessionResume({ sessionId: 'sess-fallback' });
+      assert.equal(fallbackLoaded.loaded, true);
+      assert.equal(fallbackLoaded.sessionId, 'sess-fallback');
+
+      const cfgRes = await client.sessionSetConfig({
+        sessionId: 'sess-1',
+        configId: 'thought_level',
+        value: 'xhigh',
+      });
+      assert.equal(cfgRes.ok, true);
+      assert.equal(cfgRes.configId, 'thought_level');
+      assert.equal(cfgRes.value, 'xhigh');
     } finally {
       await client.close();
     }

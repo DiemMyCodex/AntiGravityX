@@ -130,6 +130,67 @@ export function normalizeSessionUpdate(params) {
   );
 
   switch (rawType) {
+    case 'user_message_chunk':
+    case 'user_delta':
+      return {
+        type: 'user.delta',
+        sessionId,
+        text: extractText(update),
+        content: update.content ?? null,
+        raw: safeParams,
+      };
+
+    case 'available_commands_update': {
+      const rawCommands = Array.isArray(update.availableCommands)
+        ? update.availableCommands
+        : Array.isArray(update.commands)
+          ? update.commands
+          : [];
+      const commands = rawCommands
+        .filter((item) => item && typeof item.name === 'string' && item.name.trim())
+        .map((item) => ({
+          name: item.name.trim().replace(/^\/+/, ''),
+          description: String(item.description ?? '').trim(),
+          inputHint: String(item.input?.hint ?? item.inputHint ?? '').trim(),
+        }));
+      return {
+        type: 'commands.updated',
+        sessionId,
+        commands,
+        raw: safeParams,
+      };
+    }
+
+    case 'session_info_update':
+      return {
+        type: 'session.info',
+        sessionId,
+        title: String(update.title ?? update.name ?? '').trim(),
+        updatedAt: String(update.updatedAt ?? update.updated_at ?? '').trim(),
+        raw: safeParams,
+      };
+
+    case 'config_option_update':
+    case 'config_options_update':
+      return {
+        type: 'config.updated',
+        sessionId,
+        configOptions: Array.isArray(update.configOptions)
+          ? update.configOptions
+          : Array.isArray(update.options)
+            ? update.options
+            : [],
+        raw: safeParams,
+      };
+
+    case 'current_mode_update':
+      return {
+        type: 'mode.updated',
+        sessionId,
+        modeId: String(update.currentModeId ?? update.modeId ?? update.mode ?? '').trim(),
+        raw: safeParams,
+      };
+
     case 'agent_thought_chunk':
     case 'thought_delta':
     case 'thought':
@@ -562,6 +623,28 @@ export class AcpClient extends EventEmitter {
       mcpServers: params.mcpServers ?? [],
       ...params,
     });
+  }
+
+  /**
+   * ACP `session/resume` with fallback to `session/load`.
+   * @param {Record<string, any>} params
+   */
+  async sessionResume(params) {
+    if (!params || !params.sessionId) {
+      throw new Error('sessionResume requires params.sessionId');
+    }
+    try {
+      return await this.sendRequest('session/resume', {
+        cwd: params.cwd ?? this.cwd,
+        mcpServers: params.mcpServers ?? [],
+        ...params,
+      });
+    } catch (err) {
+      if (err instanceof AcpRpcError && err.code === -32601) {
+        return this.sessionLoad(params);
+      }
+      throw err;
+    }
   }
 
   /**

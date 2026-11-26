@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  DEFAULT_AGY_HOME_DIR,
   DEFAULT_HOST,
+  DEFAULT_META_PATH,
   DEFAULT_PID_PATH,
   DEFAULT_PORT,
   DEFAULT_TOKEN_PATH,
@@ -19,6 +21,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 const tokenPath = process.env.AGX_TOKEN_PATH || DEFAULT_TOKEN_PATH;
 const pidPath = process.env.AGX_PID_PATH || DEFAULT_PID_PATH;
+const metaPath = process.env.AGX_META_PATH || DEFAULT_META_PATH;
+const agyHomeDir = process.env.AGX_AGY_HOME_DIR || DEFAULT_AGY_HOME_DIR;
 const brainDir = process.env.AGX_BRAIN_DIR || undefined;
 const cwd = process.env.AGX_CWD || process.cwd();
 const token = process.env.AGX_BRIDGE_TOKEN?.trim() || generateSessionToken();
@@ -28,6 +32,8 @@ const bridge = createBridgeServer({
   port,
   token,
   tokenPath,
+  metaPath,
+  agyHomeDir,
   brainDir,
   cwd,
 });

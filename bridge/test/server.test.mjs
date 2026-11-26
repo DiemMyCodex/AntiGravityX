@@ -12,10 +12,14 @@ import { AuthManager, extractOAuthUrl } from '../src/auth.mjs';
 import {
   assertLoopbackHost,
   createBridgeServer,
+  extractConfigFromOptions,
   formatToolOutput,
   formatUnifiedDiff,
   generateSessionToken,
+  normalizeAcpMode,
   normalizeEventForWs,
+  resolveAcpEffortValue,
+  resolveAcpModelValue,
   writeTokenFile,
 } from '../src/server.mjs';
 
@@ -25,6 +29,41 @@ import readline from 'node:readline';
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 let pendingPrompt = null;
+const configLog = [];
+const promptLog = [];
+
+const defaultConfigOptions = () => ([
+  {
+    id: 'model',
+    category: 'model',
+    currentValue: 'gemini-4-neon',
+    options: [
+      { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+      { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    ],
+  },
+  {
+    id: 'thought_level',
+    category: 'thought_level',
+    currentValue: 'medium',
+    options: [
+      { value: 'low', name: 'Low' },
+      { value: 'medium', name: 'Medium' },
+      { value: 'high', name: 'High' },
+      { value: 'xhigh', name: 'XHigh' },
+    ],
+  },
+  {
+    id: 'mode',
+    category: 'mode',
+    currentValue: 'default',
+    options: [
+      { value: 'default', name: 'Default' },
+      { value: 'accept-edits', name: 'Accept Edits' },
+      { value: 'plan', name: 'Plan' },
+    ],
+  },
+]);
 
 rl.on('line', (line) => {
   if (!line.trim()) return;
@@ -85,6 +124,12 @@ rl.on('line', (line) => {
               title: 'Optical Bridge',
               updatedAt: '2026-11-26T15:00:00Z',
             },
+            {
+              sessionId: '11111111-2222-3333-4444-555555555555',
+              cwd: '/root/workspaces/AntiGravityX',
+              title: 'Original UUID Title',
+              updatedAt: '2026-11-26T15:10:00Z',
+            },
           ],
         },
       });
@@ -94,21 +139,189 @@ rl.on('line', (line) => {
       send({
         jsonrpc: '2.0',
         id: msg.id,
-        result: { sessionId: 'sess-created', cwd: msg.params?.cwd ?? '/tmp' },
+        result: {
+          sessionId: 'sess-created',
+          cwd: msg.params?.cwd ?? '/tmp',
+          models: { currentModelId: 'gemini-4-neon-medium' },
+          modes: { currentModeId: 'default' },
+          configOptions: defaultConfigOptions(),
+        },
       });
       break;
 
     case 'session/load':
+    case 'session/resume': {
+      const sid = msg.params?.sessionId;
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text: 'Previous user prompt' },
+          },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Previous assistant reply' },
+          },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'available_commands_update',
+            availableCommands: [
+              { name: '/plan', description: 'Plan work', input: { hint: '<task>' } },
+              { name: 'compact', description: 'Compact context' },
+            ],
+          },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'session_info_update',
+            title: 'Loaded Session Title',
+            updatedAt: '2026-11-26T16:10:00Z',
+          },
+        },
+      });
       send({
         jsonrpc: '2.0',
         id: msg.id,
-        result: { sessionId: msg.params?.sessionId, loaded: true },
+        result: {
+          sessionId: sid,
+          loaded: true,
+          models: { currentModelId: 'claude-opus-5-5-high' },
+          modes: { currentModeId: 'accept-edits' },
+          configOptions: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: 'claude-opus-5-5',
+              options: [
+                { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+                { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+              ],
+            },
+            {
+              id: 'thought_level',
+              category: 'thought_level',
+              currentValue: 'high',
+              options: [
+                { value: 'low', name: 'Low' },
+                { value: 'medium', name: 'Medium' },
+                { value: 'high', name: 'High' },
+                { value: 'xhigh', name: 'XHigh' },
+              ],
+            },
+            {
+              id: 'mode',
+              category: 'mode',
+              currentValue: 'accept-edits',
+              options: [
+                { value: 'default', name: 'Default' },
+                { value: 'accept-edits', name: 'Accept Edits' },
+                { value: 'plan', name: 'Plan' },
+              ],
+            },
+          ],
+        },
+      });
+      break;
+    }
+
+    case 'session/set_config_option': {
+      configLog.push(msg.params);
+      if (msg.params?.value === 'reject-invalid') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32602, message: 'Invalid option value' },
+        });
+        break;
+      }
+      if (msg.params?.value === 'reject-unimpl') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32601, message: 'Config option unsupported' },
+        });
+        break;
+      }
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          configOptions: defaultConfigOptions().map((opt) =>
+            opt.id === msg.params?.configId ? { ...opt, currentValue: msg.params?.value } : opt,
+          ),
+        },
+      });
+      break;
+    }
+
+    case 'debug/get_logs':
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { configLog, promptLog },
       });
       break;
 
     case 'session/prompt': {
+      promptLog.push(msg.params);
       const sid = msg.params?.sessionId ?? 'sess-created';
       const promptText = msg.params?.prompt?.[0]?.text ?? '';
+
+      if (promptText.includes('EMIT_LIVE_V2_UPDATES')) {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'config_option_update',
+              configOptions: [
+                { id: 'model', currentValue: 'claude-opus-5-5' },
+                { id: 'thought_level', currentValue: 'xhigh' },
+                { id: 'mode', currentValue: 'accept-edits' },
+              ],
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'current_mode_update',
+              currentModeId: 'plan',
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { stopReason: 'end_turn' },
+        });
+        break;
+      }
 
       if (promptText.includes('NEED_PERMISSION')) {
         pendingPrompt = { promptRpcId: msg.id, permId: 'perm-42', sessionId: sid };
@@ -634,7 +847,7 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       ws.sendJson({ type: 'session.list' });
       const listEvt = await ws.nextMessage();
       assert.equal(listEvt.type, 'session.list');
-      assert.equal(listEvt.sessions.length, 1);
+      assert.equal(listEvt.sessions.length, 2);
       assert.equal(listEvt.sessions[0].sessionId, 'sess-alpha');
 
       // session.new -> state.sync
@@ -684,6 +897,362 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(toolDone.output, 'tests passed');
       const turnDone = await ws.nextMessage();
       assert.equal(turnDone.type, 'turn.done');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('normalizes v2 ACP events and resolves config helpers accurately', () => {
+    assert.equal(normalizeAcpMode('accept_edits'), 'accept-edits');
+    assert.equal(normalizeAcpMode('acceptedits'), 'accept-edits');
+    assert.equal(normalizeAcpMode('plan'), 'plan');
+    assert.equal(normalizeAcpMode(''), 'default');
+
+    const cfgOpts = [
+      { id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }, { value: 'claude-opus-5-5' }] },
+      { id: 'thought_level', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
+      { id: 'mode', currentValue: 'accept_edits', options: [{ value: 'default' }, { value: 'accept-edits' }] },
+    ];
+    assert.equal(resolveAcpModelValue('gemini-4-neon-high', cfgOpts), 'gemini-4-neon');
+    assert.equal(resolveAcpModelValue('claude-opus-5-5-xhigh', cfgOpts), 'claude-opus-5-5');
+    assert.equal(resolveAcpEffortValue('max', cfgOpts), 'xhigh');
+    assert.equal(resolveAcpEffortValue('high', cfgOpts), 'high');
+    assert.deepEqual(extractConfigFromOptions(cfgOpts), {
+      modelId: 'gemini-4-neon',
+      effort: 'medium',
+      mode: 'accept-edits',
+    });
+
+    const userEvt = normalizeEventForWs({ type: 'user.delta', sessionId: 's1', text: 'hello' }, { messageId: 'm1' });
+    assert.deepEqual(userEvt, { type: 'user.delta', sessionId: 's1', messageId: 'm1', delta: 'hello' });
+
+    const cmdEvt = normalizeEventForWs({
+      type: 'commands.updated',
+      sessionId: 's1',
+      commands: [{ name: '/plan', description: 'Plan', inputHint: '<goal>' }],
+    });
+    assert.deepEqual(cmdEvt, {
+      type: 'commands.updated',
+      sessionId: 's1',
+      commands: [{ name: 'plan', description: 'Plan', inputHint: '<goal>' }],
+    });
+
+    const infoEvt = normalizeEventForWs({
+      type: 'session.info',
+      sessionId: 's1',
+      title: 'My Chat',
+      updatedAt: '2026-11-26T16:00:00Z',
+    });
+    assert.deepEqual(infoEvt, {
+      type: 'session.info',
+      sessionId: 's1',
+      title: 'My Chat',
+      updatedAt: '2026-11-26T16:00:00Z',
+    });
+
+    const cfgEvt = normalizeEventForWs({
+      type: 'config.updated',
+      sessionId: 's1',
+      configOptions: cfgOpts,
+    });
+    assert.equal(cfgEvt.type, 'config.updated');
+    assert.equal(cfgEvt.modelId, 'gemini-4-neon');
+    assert.equal(cfgEvt.effort, 'medium');
+    assert.equal(cfgEvt.mode, 'accept-edits');
+
+    const modeEvt = normalizeEventForWs({
+      type: 'mode.updated',
+      sessionId: 's1',
+      modeId: 'accept_edits',
+    });
+    assert.deepEqual(modeEvt, {
+      type: 'mode.updated',
+      sessionId: 's1',
+      mode: 'accept-edits',
+      modeId: 'accept-edits',
+    });
+
+    // Raw ACP sessionUpdate names must never fall into unknown.event
+    for (const rawType of [
+      'user_message_chunk',
+      'available_commands_update',
+      'session_info_update',
+      'config_option_update',
+      'current_mode_update',
+    ]) {
+      const normalized = normalizeEventForWs({ type: rawType, sessionId: 's1' });
+      assert.notEqual(normalized.type, 'unknown.event');
+    }
+  });
+
+  test('applies session.config via session/set_config_option, emits config_warning on -32601/-32602, and keeps session.prompt clean', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Create session -> captures models.currentModelId, modes.currentModeId, configOptions
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.type, 'state.sync');
+      assert.equal(syncNew.sessionId, 'sess-created');
+      assert.equal(syncNew.modelId, 'gemini-4-neon-medium');
+      assert.equal(syncNew.effort, 'medium');
+      assert.equal(syncNew.mode, 'default');
+      assert.deepEqual(syncNew.commands, []);
+
+      // session.config maps model -> base id, max -> xhigh, accept_edits -> accept-edits
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'claude-opus-5-5-high',
+        effort: 'max',
+        mode: 'accept_edits',
+      });
+      const syncCfg = await ws.nextMessage();
+      assert.equal(syncCfg.type, 'state.sync');
+      assert.equal(syncCfg.modelId, 'claude-opus-5-5-high');
+      assert.equal(syncCfg.mode, 'accept-edits');
+
+      // session.config with invalid (-32602) and unsupported (-32601) values emits config_warning without breaking chat
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'reject-invalid',
+        effort: 'reject-unimpl',
+        mode: 'plan',
+      });
+      const warn1 = await ws.nextMessage();
+      const warn2 = await ws.nextMessage();
+      const syncAfterWarn = await ws.nextMessage();
+      assert.equal(warn1.type, 'error');
+      assert.equal(warn1.code, 'config_warning');
+      assert.equal(warn1.recoverable, true);
+      assert.equal(warn2.type, 'error');
+      assert.equal(warn2.code, 'config_warning');
+      assert.equal(warn2.recoverable, true);
+      assert.equal(syncAfterWarn.type, 'state.sync');
+      assert.equal(syncAfterWarn.mode, 'plan');
+
+      // session.prompt with unchanged mode='plan' should NOT resend mode; only changed modelId triggers set_config_option
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: 'EMIT_LIVE_V2_UPDATES',
+        modelId: 'gemini-4-neon-high',
+        mode: 'plan',
+      });
+      const liveEvts = [];
+      while (liveEvts.length < 3) {
+        liveEvts.push(await ws.nextMessage());
+      }
+      assert.deepEqual(
+        liveEvts.map((e) => e.type),
+        ['config.updated', 'mode.updated', 'turn.done'],
+      );
+      assert.equal(liveEvts[0].modelId, 'claude-opus-5-5');
+      assert.equal(liveEvts[0].effort, 'xhigh');
+      assert.equal(liveEvts[1].mode, 'plan');
+      assert.equal(bridge.getBridgeState().modelId, 'claude-opus-5-5');
+      assert.equal(bridge.getBridgeState().effort, 'xhigh');
+      assert.equal(bridge.getBridgeState().mode, 'plan');
+
+      // Verify exact ACP RPC logs: session/prompt receives ONLY { sessionId, prompt }
+      const logs = await acpClient.sendRequest('debug/get_logs', {});
+      assert.deepEqual(logs.configLog.slice(0, 3), [
+        { sessionId: 'sess-created', configId: 'model', value: 'claude-opus-5-5' },
+        { sessionId: 'sess-created', configId: 'thought_level', value: 'xhigh' },
+        { sessionId: 'sess-created', configId: 'mode', value: 'accept-edits' },
+      ]);
+      // From the prompt call, mode='plan' was unchanged so only model='gemini-4-neon' was sent
+      const lastConfigOp = logs.configLog[logs.configLog.length - 1];
+      assert.deepEqual(lastConfigOp, {
+        sessionId: 'sess-created',
+        configId: 'model',
+        value: 'gemini-4-neon',
+      });
+      assert.equal(logs.promptLog.length, 1);
+      assert.deepEqual(Object.keys(logs.promptLog[0]).sort(), ['prompt', 'sessionId']);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('session.load and session.resume replay history, update state, and always broadcast turn.done(session_loaded) + state.sync', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Prime session list so session.info updates matching session title
+      ws.sendJson({ type: 'session.list' });
+      await ws.nextMessage();
+
+      for (const cmdType of ['session.load', 'session.resume']) {
+        ws.sendJson({ type: cmdType, sessionId: 'sess-alpha' });
+        const evts = [];
+        while (evts.length < 6) {
+          evts.push(await ws.nextMessage());
+        }
+        assert.deepEqual(
+          evts.map((e) => e.type),
+          ['user.delta', 'text.delta', 'commands.updated', 'session.info', 'turn.done', 'state.sync'],
+        );
+        assert.equal(evts[0].delta, 'Previous user prompt');
+        assert.equal(evts[1].delta, 'Previous assistant reply');
+        assert.equal(evts[2].commands.length, 2);
+        assert.equal(evts[2].commands[0].name, 'plan');
+        assert.equal(evts[3].title, 'Loaded Session Title');
+        assert.equal(evts[4].stopReason, 'session_loaded');
+        assert.equal(evts[4].sessionId, 'sess-alpha');
+        assert.equal(evts[5].sessionId, 'sess-alpha');
+        assert.equal(evts[5].modelId, 'claude-opus-5-5-high');
+        assert.equal(evts[5].effort, 'high');
+        assert.equal(evts[5].mode, 'accept-edits');
+        assert.equal(evts[5].commands.length, 2);
+        assert.equal(evts[5].sessions.find((s) => s.sessionId === 'sess-alpha').title, 'Loaded Session Title');
+      }
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('session.rename and session.delete persist 0600 meta, update agyHomeDir safely, and overlay/filter session.list & /health', async () => {
+    const token = generateSessionToken();
+    const metaPath = path.join(tmpDir, 'meta', 'session-meta.json');
+    const agyHomeDir = path.join(tmpDir, 'agy-home');
+    const uuidId = '11111111-2222-3333-4444-555555555555';
+
+    // Seed fake agy home artifacts for uuidId
+    fs.mkdirSync(path.join(agyHomeDir, 'conversations'), { recursive: true });
+    fs.mkdirSync(path.join(agyHomeDir, 'annotations'), { recursive: true });
+    fs.mkdirSync(path.join(agyHomeDir, 'brain', uuidId), { recursive: true });
+    fs.writeFileSync(path.join(agyHomeDir, 'conversations', `${uuidId}.db`), 'sqlite-placeholder', 'utf8');
+    fs.writeFileSync(path.join(agyHomeDir, 'annotations', `${uuidId}.pbtxt`), 'title:"Old Title"\n', 'utf8');
+    fs.writeFileSync(path.join(agyHomeDir, 'brain', uuidId, 'notes.txt'), 'artifact', 'utf8');
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      metaPath,
+      agyHomeDir,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Load session list first
+      ws.sendJson({ type: 'session.list' });
+      const initialList = await ws.nextMessage();
+      assert.equal(initialList.sessions.length, 2);
+
+      // Invalid traversal sessionId rejected
+      ws.sendJson({ type: 'session.delete', sessionId: '../etc/passwd' });
+      const badErr = await ws.nextMessage();
+      assert.equal(badErr.type, 'error');
+      assert.equal(badErr.code, 'invalid_session_id');
+
+      // Rename UUID session (with quotes & newline to verify escaping)
+      ws.sendJson({
+        type: 'session.rename',
+        sessionId: uuidId,
+        title: 'Renamed "Optical"\nSession',
+      });
+      const renameInfo = await ws.nextMessage();
+      const renameList = await ws.nextMessage();
+      assert.equal(renameInfo.type, 'session.info');
+      assert.equal(renameInfo.sessionId, uuidId);
+      assert.equal(renameInfo.title, 'Renamed "Optical"\nSession');
+      assert.equal(renameList.type, 'session.list');
+      assert.equal(renameList.sessions.find((s) => s.sessionId === uuidId).title, 'Renamed "Optical"\nSession');
+
+      // Verify 0600 meta file + escaped pbtxt
+      const metaStat = fs.statSync(metaPath);
+      assert.equal(metaStat.mode & 0o777, 0o600);
+      const pbtxt = fs.readFileSync(path.join(agyHomeDir, 'annotations', `${uuidId}.pbtxt`), 'utf8');
+      assert.equal(pbtxt, 'title:"Renamed \\"Optical\\" Session"\n');
+
+      // Rename non-UUID session (persisted in meta, no pbtxt created)
+      ws.sendJson({ type: 'session.rename', sessionId: 'sess-alpha', title: 'Alpha Custom' });
+      await ws.nextMessage(); // session.info
+      await ws.nextMessage(); // session.list
+      assert.equal(fs.existsSync(path.join(agyHomeDir, 'annotations', 'sess-alpha.pbtxt')), false);
+
+      // Verify session.list overlays renamed titles
+      ws.sendJson({ type: 'session.list' });
+      const overlaidList = await ws.nextMessage();
+      assert.equal(overlaidList.sessions.find((s) => s.sessionId === 'sess-alpha').title, 'Alpha Custom');
+      assert.equal(overlaidList.sessions.find((s) => s.sessionId === uuidId).title, 'Renamed "Optical"\nSession');
+
+      // Activate uuidId then delete it -> clears active sessionId + removes fs files + broadcasts list & state.sync
+      ws.sendJson({ type: 'session.load', sessionId: uuidId });
+      for (let i = 0; i < 6; i += 1) await ws.nextMessage();
+      assert.equal(bridge.getBridgeState().sessionId, uuidId);
+
+      ws.sendJson({ type: 'session.delete', sessionId: uuidId });
+      const delList = await ws.nextMessage();
+      const delSync = await ws.nextMessage();
+      assert.equal(delList.type, 'session.list');
+      assert.equal(delList.sessions.length, 1);
+      assert.equal(delList.sessions[0].sessionId, 'sess-alpha');
+      assert.equal(delSync.type, 'state.sync');
+      assert.equal(delSync.sessionId, null);
+
+      // Verify filesystem artifacts for uuidId were safely deleted
+      assert.equal(fs.existsSync(path.join(agyHomeDir, 'conversations', `${uuidId}.db`)), false);
+      assert.equal(fs.existsSync(path.join(agyHomeDir, 'annotations', `${uuidId}.pbtxt`)), false);
+      assert.equal(fs.existsSync(path.join(agyHomeDir, 'brain', uuidId)), false);
+
+      // Verify probeHealth (/health) overlays renamed titles and filters deletedIds
+      const health = await httpRequest({ port, urlPath: '/health', headers: { 'X-AGX-Token': token } });
+      assert.equal(health.statusCode, 200);
+      assert.equal(bridge.getBridgeState().sessions.length, 1);
+      assert.equal(bridge.getBridgeState().sessions[0].sessionId, 'sess-alpha');
+      assert.equal(bridge.getBridgeState().sessions[0].title, 'Alpha Custom');
 
       ws.close();
     } finally {

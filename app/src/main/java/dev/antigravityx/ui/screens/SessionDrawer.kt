@@ -1,8 +1,10 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,32 +30,46 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.ui.components.OpticalPill
+import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
@@ -78,9 +94,15 @@ fun SessionDrawer(
     modifier: Modifier = Modifier,
     connectionState: ConnectionState = ConnectionState.Disconnected,
     onRefreshSessions: (() -> Unit)? = null,
+    onResumeSession: (SessionSummary) -> Unit = onSelectSession,
+    onRenameSession: (SessionSummary, String) -> Unit = { _, _ -> },
+    onDeleteSession: (SessionSummary) -> Unit = {},
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    var actionTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
+    var renameTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
+    var deleteTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
 
     val groupedSessions = remember(sessions) {
         buildWorkspaceGroups(sessions)
@@ -104,19 +126,28 @@ fun SessionDrawer(
                 onRefreshSessions = onRefreshSessions,
             )
 
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
             ) {
                 NewConversationButton(
                     reducedMotion = reducedMotion,
                     onClick = onNewConversation,
                 )
+                Text(
+                    text = "Hold any session to resume, rename or delete",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = AgxSpacing.xs),
+                )
             }
 
             HorizontalDivider(
-                modifier = Modifier.padding(top = AgxSpacing.sm),
+                modifier = Modifier.padding(top = AgxSpacing.xs),
                 thickness = 1.dp,
                 color = colors.borderSubtle,
             )
@@ -152,7 +183,9 @@ fun SessionDrawer(
                             SessionHistoryRow(
                                 session = session,
                                 isActive = session.sessionId == activeSessionId,
+                                reducedMotion = reducedMotion,
                                 onClick = { onSelectSession(session) },
+                                onLongClick = { actionTargetSession = session },
                             )
                         }
                     }
@@ -169,6 +202,51 @@ fun SessionDrawer(
                 onClick = onOpenSettings,
             )
         }
+    }
+
+    val pendingActionSession = actionTargetSession
+    if (pendingActionSession != null) {
+        SessionActionDialog(
+            session = pendingActionSession,
+            reducedMotion = reducedMotion,
+            onResume = {
+                actionTargetSession = null
+                onResumeSession(pendingActionSession)
+            },
+            onRename = {
+                actionTargetSession = null
+                renameTargetSession = pendingActionSession
+            },
+            onDelete = {
+                actionTargetSession = null
+                deleteTargetSession = pendingActionSession
+            },
+            onDismiss = { actionTargetSession = null },
+        )
+    }
+
+    val pendingRenameSession = renameTargetSession
+    if (pendingRenameSession != null) {
+        RenameSessionDialog(
+            session = pendingRenameSession,
+            onConfirm = { newTitle ->
+                renameTargetSession = null
+                onRenameSession(pendingRenameSession, newTitle)
+            },
+            onDismiss = { renameTargetSession = null },
+        )
+    }
+
+    val pendingDeleteSession = deleteTargetSession
+    if (pendingDeleteSession != null) {
+        DeleteSessionDialog(
+            session = pendingDeleteSession,
+            onConfirm = {
+                deleteTargetSession = null
+                onDeleteSession(pendingDeleteSession)
+            },
+            onDismiss = { deleteTargetSession = null },
+        )
     }
 }
 
@@ -336,13 +414,24 @@ private fun WorkspaceGroupHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionHistoryRow(
     session: SessionSummary,
     isActive: Boolean,
+    reducedMotion: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.98f,
+    )
     val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
     val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
     val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
@@ -353,6 +442,8 @@ private fun SessionHistoryRow(
             .fillMaxWidth()
             .heightIn(min = AgxSpacing.minTapTarget)
             .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
                 shape = rowShape
                 clip = true
             }
@@ -364,7 +455,16 @@ private fun SessionHistoryRow(
                     Modifier
                 },
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                },
+            )
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -416,6 +516,230 @@ private fun SessionHistoryRow(
             }
         }
     }
+}
+
+@Composable
+private fun SessionActionDialog(
+    session: SessionSummary,
+    reducedMotion: Boolean,
+    onResume: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
+    val cwdBadge = remember(session.cwd) { extractFolderName(session.cwd) }
+    val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
+    val subtitle = remember(cwdBadge, updatedLabel) {
+        listOf(cwdBadge, updatedLabel).filter { it.isNotEmpty() }.joinToString(" - ")
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        OpticalSurface(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = AgxRadius.xl,
+            elevation = AgxElevation.sheet,
+            elevated = true,
+            contentPadding = PaddingValues(AgxSpacing.lg),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+            ) {
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = AgxSpacing.sm),
+                    thickness = 1.dp,
+                    color = colors.borderSubtle,
+                )
+
+                SessionActionRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = "Resume session",
+                    tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    reducedMotion = reducedMotion,
+                    onClick = onResume,
+                )
+
+                SessionActionRow(
+                    icon = Icons.Rounded.Edit,
+                    label = "Rename",
+                    tint = colors.textPrimary,
+                    reducedMotion = reducedMotion,
+                    onClick = onRename,
+                )
+
+                SessionActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "Delete",
+                    tint = colors.error,
+                    reducedMotion = reducedMotion,
+                    onClick = onDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.97f,
+    )
+    val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = AgxSpacing.minTapTarget)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                shape = rowShape
+                clip = true
+            }
+            .background(if (pressed) colors.surfaceHover else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RenameSessionDialog(
+    session: SessionSummary,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    var draft by remember(session.sessionId) { mutableStateOf(session.title.trim()) }
+    val trimmed = draft.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceGlassElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        title = {
+            Text(
+                text = "Rename session",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Session title") },
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(trimmed) },
+                enabled = trimmed.isNotEmpty(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun DeleteSessionDialog(
+    session: SessionSummary,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceGlassElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        title = {
+            Text(
+                text = "Delete session?",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Text(
+                text = "Remove \"$titleText\" from this device and local bridge history? This cannot be undone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = "Delete",
+                    color = colors.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

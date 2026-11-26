@@ -17,6 +17,131 @@ export const TOKEN_QUERY_PARAM = 'token';
 export const DEFAULT_TOKEN_DIR = path.join(os.homedir(), '.gemini', 'antigravityx');
 export const DEFAULT_TOKEN_PATH = path.join(DEFAULT_TOKEN_DIR, 'bridge.token');
 export const DEFAULT_PID_PATH = path.join(DEFAULT_TOKEN_DIR, 'bridge.pid');
+export const DEFAULT_META_PATH = path.join(DEFAULT_TOKEN_DIR, 'session-meta.json');
+export const DEFAULT_AGY_HOME_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli');
+
+const SAFE_SESSION_ID_REGEX = /^[A-Za-z0-9._-]{3,80}$/;
+const SAFE_FS_UUID_REGEX = /^[0-9a-fA-F-]{8,64}$/;
+const EFFORT_SUFFIX_REGEX = /-(low|medium|high|xhigh|max)$/i;
+
+/**
+ * Normalize AgentMode wire value for ACP (`accept_edits` -> `accept-edits`).
+ * @param {string} mode
+ * @returns {string}
+ */
+export function normalizeAcpMode(mode) {
+  const s = String(mode ?? '').trim().toLowerCase();
+  if (s === 'accept_edits' || s === 'acceptedits') return 'accept-edits';
+  return s || 'default';
+}
+
+/**
+ * Resolve full model id (e.g. `gemini-4-neon-high`) to ACP `configId: "model"` base value
+ * (e.g. `gemini-4-neon`) using live `configOptions` when available.
+ * @param {string} modelId
+ * @param {Array<Record<string, any>>} configOptions
+ * @returns {string}
+ */
+export function resolveAcpModelValue(modelId, configOptions = []) {
+  const raw = String(modelId ?? '').trim();
+  if (!raw) return '';
+  const modelOpt = Array.isArray(configOptions)
+    ? configOptions.find((o) => o && (o.id === 'model' || o.category === 'model'))
+    : null;
+  const optionValues = Array.isArray(modelOpt?.options)
+    ? modelOpt.options.map((o) => String(o.value ?? '')).filter(Boolean)
+    : [];
+
+  if (optionValues.includes(raw)) return raw;
+  const stripped = raw.replace(EFFORT_SUFFIX_REGEX, '');
+  if (optionValues.includes(stripped)) return stripped;
+  if (optionValues.length === 0 && stripped) return stripped;
+  return stripped || raw;
+}
+
+/**
+ * Resolve effort wire value against available ACP `thought_level` options (e.g. map `max` -> `xhigh`).
+ * @param {string} effort
+ * @param {Array<Record<string, any>>} configOptions
+ * @returns {string}
+ */
+export function resolveAcpEffortValue(effort, configOptions = []) {
+  const raw = String(effort ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  const opt = Array.isArray(configOptions)
+    ? configOptions.find((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'))
+    : null;
+  const optionValues = Array.isArray(opt?.options)
+    ? opt.options.map((o) => String(o.value ?? '').toLowerCase()).filter(Boolean)
+    : [];
+  if (optionValues.includes(raw)) return raw;
+  if (raw === 'max' && optionValues.includes('xhigh')) return 'xhigh';
+  if (raw === 'max' && optionValues.includes('high')) return 'high';
+  return raw;
+}
+
+function loadSessionMeta(metaPath) {
+  if (!metaPath) return { renamed: {}, deleted: [] };
+  try {
+    const raw = fs.readFileSync(metaPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      renamed: parsed && typeof parsed.renamed === 'object' && parsed.renamed ? parsed.renamed : {},
+      deleted: Array.isArray(parsed?.deleted) ? parsed.deleted.map(String) : [],
+    };
+  } catch {
+    return { renamed: {}, deleted: [] };
+  }
+}
+
+function saveSessionMeta(metaPath, meta) {
+  if (!metaPath) return;
+  try {
+    const dir = path.dirname(metaPath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.chmodSync(metaPath, 0o600);
+  } catch {
+    // Non-fatal persistence failure
+  }
+}
+
+function escapePbtxtString(str) {
+  return String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n/g, ' ');
+}
+
+function isPathInsideDir(baseDir, targetPath) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  return resolvedTarget.startsWith(resolvedBase + path.sep);
+}
+
+/**
+ * Extract `{ modelId, effort, mode }` from an ACP `configOptions` array.
+ * @param {unknown} configOptions
+ * @returns {{ modelId: string, effort: string, mode: string }}
+ */
+export function extractConfigFromOptions(configOptions) {
+  const result = { modelId: '', effort: '', mode: '' };
+  if (!Array.isArray(configOptions)) return result;
+  for (const opt of configOptions) {
+    if (!opt || typeof opt !== 'object') continue;
+    const id = String(opt.id ?? opt.category ?? '').trim().toLowerCase();
+    const val = String(opt.currentValue ?? opt.current_value ?? opt.value ?? '').trim();
+    if (!val) continue;
+    if (id === 'model') {
+      result.modelId = val;
+    } else if (id === 'thought_level' || id === 'effort') {
+      result.effort = val.toLowerCase();
+    } else if (id === 'mode') {
+      result.mode = normalizeAcpMode(val);
+    }
+  }
+  return result;
+}
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -185,6 +310,79 @@ export function normalizeEventForWs(evt, ctx = {}) {
   const messageId = evt.messageId ?? ctx.messageId ?? '';
 
   switch (evt.type) {
+    case 'user.delta':
+    case 'user_message_chunk':
+      return {
+        type: 'user.delta',
+        sessionId,
+        messageId,
+        delta: evt.text ?? evt.delta ?? '',
+      };
+
+    case 'commands.updated':
+    case 'available_commands_update': {
+      const rawCommands = Array.isArray(evt.commands)
+        ? evt.commands
+        : Array.isArray(evt.availableCommands)
+          ? evt.availableCommands
+          : [];
+      const commands = rawCommands
+        .filter((item) => item && typeof item.name === 'string' && item.name.trim())
+        .map((item) => ({
+          name: item.name.trim().replace(/^\/+/, ''),
+          description: String(item.description ?? '').trim(),
+          inputHint: String(item.inputHint ?? item.input?.hint ?? '').trim(),
+        }));
+      return {
+        type: 'commands.updated',
+        sessionId,
+        commands,
+      };
+    }
+
+    case 'session.info':
+    case 'session_info_update':
+      return {
+        type: 'session.info',
+        sessionId,
+        title: String(evt.title ?? evt.name ?? '').trim(),
+        updatedAt: String(evt.updatedAt ?? evt.updated_at ?? '').trim(),
+      };
+
+    case 'config.updated':
+    case 'config_option_update':
+    case 'config_options_update': {
+      const configOptions = Array.isArray(evt.configOptions)
+        ? evt.configOptions
+        : Array.isArray(evt.options)
+          ? evt.options
+          : [];
+      const extracted = extractConfigFromOptions(configOptions);
+      const modelId = String(evt.modelId ?? evt.model_id ?? extracted.modelId ?? '').trim();
+      const effort = String(evt.effort ?? evt.thought_level ?? extracted.effort ?? '').trim().toLowerCase();
+      const rawMode = String(evt.mode ?? evt.modeId ?? evt.currentModeId ?? extracted.mode ?? '').trim();
+      const mode = rawMode ? normalizeAcpMode(rawMode) : '';
+      return {
+        type: 'config.updated',
+        sessionId,
+        configOptions,
+        ...(modelId ? { modelId } : {}),
+        ...(effort ? { effort } : {}),
+        ...(mode ? { mode } : {}),
+      };
+    }
+
+    case 'mode.updated':
+    case 'current_mode_update': {
+      const mode = normalizeAcpMode(evt.modeId ?? evt.currentModeId ?? evt.mode ?? '');
+      return {
+        type: 'mode.updated',
+        sessionId,
+        mode,
+        modeId: mode,
+      };
+    }
+
     case 'thought.delta':
       return {
         type: 'thought.delta',
@@ -600,6 +798,8 @@ function readRequestBody(req) {
  * @param {number} [options.port]
  * @param {string} [options.token]
  * @param {string | null} [options.tokenPath]
+ * @param {string | null} [options.metaPath]
+ * @param {string | null} [options.agyHomeDir]
  * @param {string} [options.cwd]
  * @param {string} [options.brainDir]
  * @param {AcpClient} [options.acpClient]
@@ -612,6 +812,8 @@ export function createBridgeServer(options = {}) {
   const port = options.port ?? DEFAULT_PORT;
   const token = options.token ?? generateSessionToken();
   const tokenPath = options.tokenPath === undefined ? null : options.tokenPath;
+  const metaPath = options.metaPath === undefined ? null : options.metaPath;
+  const agyHomeDir = options.agyHomeDir === undefined ? DEFAULT_AGY_HOME_DIR : options.agyHomeDir;
   const cwd = options.cwd ?? process.cwd();
   const brainDir = options.brainDir;
 
@@ -625,6 +827,9 @@ export function createBridgeServer(options = {}) {
   /** @type {Set<WsConnection>} */
   const clients = new Set();
 
+  const sessionMeta = loadSessionMeta(metaPath);
+  const deletedSet = new Set(sessionMeta.deleted);
+
   const state = {
     sessionId: null,
     cwd,
@@ -635,10 +840,164 @@ export function createBridgeServer(options = {}) {
     agyVersion: '',
     protocolVersion: 1,
     sessions: [],
+    commands: [],
+    configOptions: [],
     currentMessageId: '',
   };
 
+  /** Tracks last config values confirmed/applied on ACP for the active session. */
+  const appliedConfig = {
+    sessionId: null,
+    modelValue: '',
+    effortValue: '',
+    modeValue: '',
+  };
+
+  /** Tracks config choices requested before a session existed or while ACP was asleep. */
+  const pendingConfig = {
+    modelId: '',
+    effort: '',
+    mode: '',
+  };
+
   let messageSeq = 1;
+
+  /**
+   * Persist current session metadata (renamed titles & deleted IDs) with 0600 permissions.
+   */
+  function persistSessionMeta() {
+    saveSessionMeta(metaPath, {
+      renamed: sessionMeta.renamed,
+      deleted: Array.from(deletedSet),
+    });
+  }
+
+  /**
+   * Filter deleted sessions and overlay renamed titles.
+   * @param {unknown} rawSessions
+   * @returns {Array<Record<string, any>>}
+   */
+  function applySessionMetaToList(rawSessions) {
+    if (!Array.isArray(rawSessions)) return [];
+    return rawSessions
+      .filter((s) => s && typeof s.sessionId === 'string' && !deletedSet.has(s.sessionId))
+      .map((s) => {
+        const renamedTitle = sessionMeta.renamed[s.sessionId];
+        if (typeof renamedTitle === 'string' && renamedTitle.trim()) {
+          return { ...s, title: renamedTitle.trim() };
+        }
+        return s;
+      });
+  }
+
+  /**
+   * Capture `models.currentModelId`, `modes.currentModeId`, and `configOptions`
+   * returned by ACP `session/new`, `session/load`, or `session/resume`.
+   * @param {any} res
+   */
+  function captureSessionResultState(res) {
+    if (!res || typeof res !== 'object') return;
+    if (Array.isArray(res.configOptions)) {
+      state.configOptions = res.configOptions;
+      const extracted = extractConfigFromOptions(res.configOptions);
+      if (extracted.modelId) state.modelId = extracted.modelId;
+      if (extracted.effort) state.effort = extracted.effort;
+      if (extracted.mode) state.mode = extracted.mode;
+    }
+    const currentModelId = res.models?.currentModelId ?? res.models?.current_model_id;
+    if (typeof currentModelId === 'string' && currentModelId.trim()) {
+      state.modelId = currentModelId.trim();
+    }
+    const currentModeId = res.modes?.currentModeId ?? res.modes?.current_mode_id;
+    if (typeof currentModeId === 'string' && currentModeId.trim()) {
+      state.mode = normalizeAcpMode(currentModeId);
+    }
+  }
+
+  /**
+   * Snapshot what ACP itself reported as active config for `sessionId`.
+   * @param {string | null} sessionId
+   * @param {any} res
+   */
+  function syncAppliedConfigFromResult(sessionId, res) {
+    const extracted = extractConfigFromOptions(res?.configOptions);
+    const resModel = String(
+      res?.models?.currentModelId ?? res?.models?.current_model_id ?? extracted.modelId ?? '',
+    ).trim();
+    const resEffort = String(extracted.effort ?? '').trim().toLowerCase();
+    const resModeRaw = String(
+      res?.modes?.currentModeId ?? res?.modes?.current_mode_id ?? extracted.mode ?? '',
+    ).trim();
+
+    appliedConfig.sessionId = sessionId;
+    appliedConfig.modelValue = resModel ? resolveAcpModelValue(resModel, state.configOptions) : '';
+    appliedConfig.effortValue = resEffort ? resolveAcpEffortValue(resEffort, state.configOptions) : '';
+    appliedConfig.modeValue = resModeRaw ? normalizeAcpMode(resModeRaw) : '';
+  }
+
+  /**
+   * Apply model/effort/mode via ACP `session/set_config_option` individually.
+   * Rejections with -32601/-32602 emit recoverable `config_warning` instead of breaking chat.
+   * @param {WsConnection | null} ws
+   * @param {string} sessionId
+   * @param {{ modelId?: string, effort?: string, mode?: string }} desired
+   * @param {{ onlyIfChanged?: boolean }} [opts]
+   */
+  async function applyAcpConfigOptions(ws, sessionId, desired, opts = {}) {
+    if (!sessionId || !acpClient.getStatus().initialized) return;
+    const onlyIfChanged = Boolean(opts.onlyIfChanged);
+    const sameSession = appliedConfig.sessionId === sessionId;
+
+    const ops = [];
+    if (desired.modelId) {
+      const value = resolveAcpModelValue(desired.modelId, state.configOptions);
+      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modelValue !== value)) {
+        ops.push({ configId: 'model', value, field: 'modelValue' });
+      }
+    }
+    if (desired.effort) {
+      const value = resolveAcpEffortValue(desired.effort, state.configOptions);
+      if (value && (!onlyIfChanged || !sameSession || appliedConfig.effortValue !== value)) {
+        ops.push({ configId: 'thought_level', value, field: 'effortValue' });
+      }
+    }
+    if (desired.mode) {
+      const value = normalizeAcpMode(desired.mode);
+      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modeValue !== value)) {
+        ops.push({ configId: 'mode', value, field: 'modeValue' });
+      }
+    }
+
+    if (ops.length === 0) return;
+
+    appliedConfig.sessionId = sessionId;
+    for (const op of ops) {
+      try {
+        const res = await acpClient.sessionSetConfig({
+          sessionId,
+          configId: op.configId,
+          value: op.value,
+        });
+        if (Array.isArray(res?.configOptions)) {
+          state.configOptions = res.configOptions;
+        }
+        appliedConfig[op.field] = op.value;
+      } catch (err) {
+        if (err instanceof AcpRpcError && (err.code === -32601 || err.code === -32602)) {
+          if (ws) {
+            sendWsError(
+              ws,
+              'config_warning',
+              `ACP rejected ${op.configId}="${op.value}": ${err.message}`,
+              true,
+            );
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
 
   /**
    * @param {Record<string, any>} payload
@@ -680,6 +1039,7 @@ export function createBridgeServer(options = {}) {
       authenticated: state.authenticated,
       agyVersion: acpStatus.agentInfo?.version ?? state.agyVersion,
       sessions: state.sessions,
+      commands: state.commands,
     };
   }
 
@@ -703,7 +1063,7 @@ export function createBridgeServer(options = {}) {
         const listRes = await acpClient.sessionList({});
         authenticated = true;
         if (Array.isArray(listRes?.sessions)) {
-          state.sessions = listRes.sessions;
+          state.sessions = applySessionMetaToList(listRes.sessions);
         }
       } catch (err) {
         if (err instanceof AcpRpcError && err.isAuthRequired) {
@@ -732,6 +1092,50 @@ export function createBridgeServer(options = {}) {
       sessionId: state.sessionId,
       messageId: state.currentMessageId,
     });
+
+    if (normalized.type === 'commands.updated') {
+      state.commands = normalized.commands;
+    } else if (normalized.type === 'session.info' && normalized.sessionId) {
+      const effectiveTitle = sessionMeta.renamed[normalized.sessionId] || normalized.title;
+      if (effectiveTitle) {
+        normalized.title = effectiveTitle;
+        state.sessions = state.sessions.map((s) =>
+          s && s.sessionId === normalized.sessionId
+            ? {
+                ...s,
+                title: effectiveTitle,
+                ...(normalized.updatedAt ? { updatedAt: normalized.updatedAt } : {}),
+              }
+            : s,
+        );
+      }
+    } else if (normalized.type === 'config.updated') {
+      if (Array.isArray(normalized.configOptions) && normalized.configOptions.length > 0) {
+        state.configOptions = normalized.configOptions;
+      }
+      if (normalized.modelId) state.modelId = normalized.modelId;
+      if (normalized.effort) state.effort = normalized.effort;
+      if (normalized.mode) state.mode = normalized.mode;
+      if (!normalized.sessionId || normalized.sessionId === state.sessionId) {
+        if (normalized.modelId) {
+          appliedConfig.modelValue = resolveAcpModelValue(normalized.modelId, state.configOptions);
+        }
+        if (normalized.effort) {
+          appliedConfig.effortValue = resolveAcpEffortValue(normalized.effort, state.configOptions);
+        }
+        if (normalized.mode) {
+          appliedConfig.modeValue = normalizeAcpMode(normalized.mode);
+        }
+      }
+    } else if (normalized.type === 'mode.updated') {
+      if (normalized.mode) {
+        state.mode = normalized.mode;
+        if (!normalized.sessionId || normalized.sessionId === state.sessionId) {
+          appliedConfig.modeValue = normalized.mode;
+        }
+      }
+    }
+
     broadcast(normalized);
   };
   acpClient.on('event', onAcpEvent);
@@ -767,7 +1171,7 @@ export function createBridgeServer(options = {}) {
       switch (msg.type) {
         case 'session.list': {
           const res = await acpClient.sessionList(msg.cwd ? { cwd: msg.cwd } : {});
-          const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+          const sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
           state.sessions = sessions;
           state.authenticated = true;
           ws.sendJson({ type: 'session.list', sessions });
@@ -779,24 +1183,187 @@ export function createBridgeServer(options = {}) {
           const res = await acpClient.sessionNew({ cwd: targetCwd });
           state.sessionId = res?.sessionId ?? null;
           state.cwd = targetCwd;
-          if (msg.modelId) state.modelId = String(msg.modelId);
-          if (msg.effort) state.effort = String(msg.effort);
-          if (msg.mode) state.mode = String(msg.mode);
+          captureSessionResultState(res);
+          syncAppliedConfigFromResult(state.sessionId, res);
+
+          const requestedModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
+          const requestedEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
+          const requestedMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+
+          if (requestedModelId) state.modelId = requestedModelId;
+          if (requestedEffort) state.effort = requestedEffort;
+          if (requestedMode) state.mode = requestedMode;
+
+          if (state.sessionId && (requestedModelId || requestedEffort || requestedMode)) {
+            await applyAcpConfigOptions(
+              ws,
+              state.sessionId,
+              {
+                ...(requestedModelId ? { modelId: requestedModelId } : {}),
+                ...(requestedEffort ? { effort: requestedEffort } : {}),
+                ...(requestedMode ? { mode: requestedMode } : {}),
+              },
+              { onlyIfChanged: true },
+            );
+            pendingConfig.modelId = '';
+            pendingConfig.effort = '';
+            pendingConfig.mode = '';
+          }
+
           state.authenticated = true;
           broadcast(buildStateSync());
           break;
         }
 
-        case 'session.load': {
-          if (!msg.sessionId) {
-            sendWsError(ws, 'missing_session_id', 'session.load requires sessionId', true);
+        case 'session.load':
+        case 'session.resume': {
+          const requestedId = String(msg.sessionId ?? '').trim();
+          if (!requestedId) {
+            sendWsError(ws, 'missing_session_id', `${msg.type} requires sessionId`, true);
+            return;
+          }
+          if (!SAFE_SESSION_ID_REGEX.test(requestedId)) {
+            sendWsError(ws, 'invalid_session_id', `Invalid sessionId for ${msg.type}`, true);
             return;
           }
           const targetCwd = msg.cwd || state.cwd;
-          await acpClient.sessionLoad({ sessionId: msg.sessionId, cwd: targetCwd });
-          state.sessionId = String(msg.sessionId);
+          state.currentMessageId = '';
+          const res = msg.type === 'session.resume'
+            ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
+            : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+
+          state.sessionId = String(res?.sessionId ?? requestedId);
           state.cwd = targetCwd;
           state.authenticated = true;
+          captureSessionResultState(res);
+          syncAppliedConfigFromResult(state.sessionId, res);
+
+          broadcast({
+            type: 'turn.done',
+            sessionId: state.sessionId,
+            stopReason: 'session_loaded',
+          });
+          broadcast(buildStateSync());
+          break;
+        }
+
+        case 'session.rename': {
+          const targetId = String(msg.sessionId ?? '').trim();
+          const newTitle = String(msg.title ?? '').trim().slice(0, 200);
+          if (!targetId || !SAFE_SESSION_ID_REGEX.test(targetId)) {
+            sendWsError(ws, 'invalid_session_id', 'session.rename requires a valid sessionId', true);
+            return;
+          }
+          if (!newTitle) {
+            sendWsError(ws, 'invalid_title', 'session.rename requires a non-empty title', true);
+            return;
+          }
+
+          sessionMeta.renamed[targetId] = newTitle;
+          persistSessionMeta();
+
+          if (agyHomeDir && SAFE_FS_UUID_REGEX.test(targetId) && fs.existsSync(agyHomeDir)) {
+            try {
+              const annotationsDir = path.join(agyHomeDir, 'annotations');
+              fs.mkdirSync(annotationsDir, { recursive: true, mode: 0o700 });
+              const pbtxtPath = path.join(annotationsDir, `${targetId}.pbtxt`);
+              if (isPathInsideDir(annotationsDir, pbtxtPath)) {
+                const titleLine = `title:"${escapePbtxtString(newTitle)}"`;
+                let content = `${titleLine}\n`;
+                if (fs.existsSync(pbtxtPath)) {
+                  const existing = fs.readFileSync(pbtxtPath, 'utf8');
+                  if (/^title\s*:/m.test(existing)) {
+                    content = existing.replace(/^title\s*:.*$/m, titleLine);
+                    if (!content.endsWith('\n')) content += '\n';
+                  } else {
+                    content = existing ? `${titleLine}\n${existing}` : `${titleLine}\n`;
+                  }
+                }
+                fs.writeFileSync(pbtxtPath, content, { encoding: 'utf8', mode: 0o600 });
+              }
+            } catch {
+              // Non-fatal annotation write failure
+            }
+          }
+
+          const updatedAt = new Date().toISOString();
+          state.sessions = state.sessions.map((s) =>
+            s && s.sessionId === targetId ? { ...s, title: newTitle, updatedAt } : s,
+          );
+
+          broadcast({
+            type: 'session.info',
+            sessionId: targetId,
+            title: newTitle,
+            updatedAt,
+          });
+          broadcast({
+            type: 'session.list',
+            sessions: state.sessions,
+          });
+          break;
+        }
+
+        case 'session.delete': {
+          const targetId = String(msg.sessionId ?? '').trim();
+          if (!targetId || !SAFE_SESSION_ID_REGEX.test(targetId)) {
+            sendWsError(ws, 'invalid_session_id', 'session.delete requires a valid sessionId', true);
+            return;
+          }
+
+          deletedSet.add(targetId);
+          delete sessionMeta.renamed[targetId];
+          persistSessionMeta();
+
+          if (agyHomeDir && SAFE_FS_UUID_REGEX.test(targetId)) {
+            const cleanupTargets = [
+              {
+                base: path.join(agyHomeDir, 'conversations'),
+                target: path.join(agyHomeDir, 'conversations', `${targetId}.db`),
+                recursive: false,
+              },
+              {
+                base: path.join(agyHomeDir, 'conversations'),
+                target: path.join(agyHomeDir, 'conversations', `${targetId}.db-wal`),
+                recursive: false,
+              },
+              {
+                base: path.join(agyHomeDir, 'conversations'),
+                target: path.join(agyHomeDir, 'conversations', `${targetId}.db-shm`),
+                recursive: false,
+              },
+              {
+                base: path.join(agyHomeDir, 'annotations'),
+                target: path.join(agyHomeDir, 'annotations', `${targetId}.pbtxt`),
+                recursive: false,
+              },
+              {
+                base: path.join(agyHomeDir, 'brain'),
+                target: path.join(agyHomeDir, 'brain', targetId),
+                recursive: true,
+              },
+            ];
+            for (const { base, target, recursive } of cleanupTargets) {
+              if (!isPathInsideDir(base, target)) continue;
+              try {
+                fs.rmSync(target, { recursive, force: true });
+              } catch {
+                // Non-fatal cleanup failure
+              }
+            }
+          }
+
+          state.sessions = state.sessions.filter((s) => s && s.sessionId !== targetId);
+          if (state.sessionId === targetId) {
+            state.sessionId = null;
+            state.currentMessageId = '';
+            appliedConfig.sessionId = null;
+          }
+
+          broadcast({
+            type: 'session.list',
+            sessions: state.sessions,
+          });
           broadcast(buildStateSync());
           break;
         }
@@ -807,6 +1374,11 @@ export function createBridgeServer(options = {}) {
             const created = await acpClient.sessionNew({ cwd: state.cwd });
             sessionId = created?.sessionId ?? null;
             state.sessionId = sessionId;
+            captureSessionResultState(created);
+            syncAppliedConfigFromResult(sessionId, created);
+            if (pendingConfig.modelId) state.modelId = pendingConfig.modelId;
+            if (pendingConfig.effort) state.effort = pendingConfig.effort;
+            if (pendingConfig.mode) state.mode = pendingConfig.mode;
             broadcast(buildStateSync());
           }
           if (!sessionId) {
@@ -814,9 +1386,31 @@ export function createBridgeServer(options = {}) {
             return;
           }
 
-          if (msg.modelId) state.modelId = String(msg.modelId);
-          if (msg.effort) state.effort = String(msg.effort);
-          if (msg.mode) state.mode = String(msg.mode);
+          const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
+          const desiredEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
+          const desiredMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+
+          if (desiredModelId) state.modelId = desiredModelId;
+          if (desiredEffort) state.effort = desiredEffort;
+          if (desiredMode) state.mode = desiredMode;
+
+          if (desiredModelId || desiredEffort || desiredMode) {
+            await acpClient.ensureStarted();
+            await applyAcpConfigOptions(
+              ws,
+              sessionId,
+              {
+                ...(desiredModelId ? { modelId: desiredModelId } : {}),
+                ...(desiredEffort ? { effort: desiredEffort } : {}),
+                ...(desiredMode ? { mode: desiredMode } : {}),
+              },
+              { onlyIfChanged: true },
+            );
+            pendingConfig.modelId = '';
+            pendingConfig.effort = '';
+            pendingConfig.mode = '';
+          }
+
           state.currentMessageId = `msg-${Date.now()}-${messageSeq++}`;
 
           const promptBlocks = Array.isArray(msg.prompt)
@@ -828,9 +1422,6 @@ export function createBridgeServer(options = {}) {
             .sessionPrompt({
               sessionId,
               prompt: promptBlocks,
-              ...(msg.modelId ? { modelId: msg.modelId } : {}),
-              ...(msg.effort ? { effort: msg.effort } : {}),
-              ...(msg.mode ? { mode: msg.mode } : {}),
             })
             .catch((err) => {
               const code = err instanceof AcpRpcError && err.isAuthRequired ? 'auth_required' : 'prompt_error';
@@ -865,29 +1456,33 @@ export function createBridgeServer(options = {}) {
         }
 
         case 'session.config': {
-          if (msg.modelId) state.modelId = String(msg.modelId);
-          if (msg.effort) state.effort = String(msg.effort);
-          if (msg.mode) state.mode = String(msg.mode);
+          const nextModelId = msg.modelId ? String(msg.modelId) : '';
+          const nextEffort = msg.effort ? String(msg.effort).toLowerCase() : '';
+          const nextMode = msg.mode ? normalizeAcpMode(msg.mode) : '';
+
+          if (nextModelId) state.modelId = nextModelId;
+          if (nextEffort) state.effort = nextEffort;
+          if (nextMode) state.mode = nextMode;
 
           const targetSessionId = msg.sessionId || state.sessionId;
           if (targetSessionId && acpClient.getStatus().initialized) {
-            try {
-              if (msg.mode) {
-                await acpClient.sessionSetMode({ sessionId: targetSessionId, modeId: msg.mode });
-              }
-              if (msg.modelId || msg.effort) {
-                await acpClient.sessionSetConfig({
-                  sessionId: targetSessionId,
-                  ...(msg.modelId ? { modelId: msg.modelId } : {}),
-                  ...(msg.effort ? { effort: msg.effort } : {}),
-                });
-              }
-            } catch (err) {
-              // Forward-compat: ignore Method Not Found (-32601) from older/minimal ACP servers
-              if (!(err instanceof AcpRpcError && err.code === -32601)) {
-                throw err;
-              }
-            }
+            await applyAcpConfigOptions(
+              ws,
+              targetSessionId,
+              {
+                ...(nextModelId ? { modelId: nextModelId } : {}),
+                ...(nextEffort ? { effort: nextEffort } : {}),
+                ...(nextMode ? { mode: nextMode } : {}),
+              },
+              { onlyIfChanged: false },
+            );
+            if (nextModelId) pendingConfig.modelId = '';
+            if (nextEffort) pendingConfig.effort = '';
+            if (nextMode) pendingConfig.mode = '';
+          } else {
+            if (nextModelId) pendingConfig.modelId = nextModelId;
+            if (nextEffort) pendingConfig.effort = nextEffort;
+            if (nextMode) pendingConfig.mode = nextMode;
           }
           broadcast(buildStateSync());
           break;

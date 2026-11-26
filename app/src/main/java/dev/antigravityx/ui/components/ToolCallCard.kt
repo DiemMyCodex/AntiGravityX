@@ -1,8 +1,18 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,19 +21,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,23 +50,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
 import dev.antigravityx.model.UnknownEventRecord
+import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlinx.collections.immutable.ImmutableList
 
 private const val MAX_OUTPUT_CHARS = 4_000
 private const val MAX_DIFF_LINES = 300
@@ -110,6 +132,447 @@ private fun statusColors(item: ToolCallItem, colors: AgxColors): Triple<Color, C
             colors.success,
         )
     }
+}
+
+/**
+ * Collapses all tool calls of an assistant turn into one compact optical single-row pill/card.
+ * Tapping expands smoothly via Onda spring into a vertical progress timeline of each step.
+ */
+@Composable
+fun ToolGroupBar(
+    tools: ImmutableList<ToolCallItem>,
+    modifier: Modifier = Modifier,
+) {
+    if (tools.isEmpty()) return
+
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    var expanded by remember { mutableStateOf(false) }
+
+    val anyRunning = remember(tools) {
+        tools.any { it.status == ToolCallStatus.RUNNING }
+    }
+    val anyPendingApproval = remember(tools) {
+        tools.any { it.status == ToolCallStatus.PENDING_APPROVAL }
+    }
+    val anyError = remember(tools) {
+        tools.any { it.isError || it.status == ToolCallStatus.FAILED }
+    }
+    val anyDenied = remember(tools) {
+        tools.any { it.status == ToolCallStatus.DENIED }
+    }
+    val summaryText = remember(tools) {
+        buildToolGroupSummary(tools)
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val headerPressed by interactionSource.collectIsPressedAsState()
+    val headerScale by rememberPressScaleState(
+        pressed = headerPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.985f,
+    )
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "tool_group_chevron",
+    )
+
+    val (badgeFill, badgeBorder, badgeText) = when {
+        anyError -> Triple(colors.errorSurface, colors.error.copy(alpha = 0.45f), colors.error)
+        anyPendingApproval || anyDenied -> Triple(
+            colors.warningSurface,
+            colors.warning.copy(alpha = 0.45f),
+            colors.warning,
+        )
+        anyRunning -> Triple(
+            colors.surfaceSubtle,
+            colors.accentPrismBlue.copy(alpha = 0.45f),
+            if (colors.isDark) colors.accentPrismBlue else colors.accentPrimary,
+        )
+        else -> Triple(colors.successSurface, colors.success.copy(alpha = 0.45f), colors.success)
+    }
+
+    val enterTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
+                expandVertically(animationSpec = AgxMotion.ondaSpec(reducedMotion = false))
+        }
+    }
+    val exitTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
+                shrinkVertically(animationSpec = AgxMotion.snappySpec(reducedMotion = false))
+        }
+    }
+
+    OpticalSurface(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = AgxRadius.md,
+        blurRadius = 0.dp,
+        elevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+                    .graphicsLayer {
+                        scaleX = headerScale
+                        scaleY = headerScale
+                    }
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                    ) { expanded = !expanded }
+                    .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        anyRunning -> {
+                            OndaWaveLoader(
+                                isActive = true,
+                                barCount = 3,
+                                accentColor = colors.accentPrismBlue,
+                                modifier = Modifier.size(width = 18.dp, height = 16.dp),
+                            )
+                        }
+                        anyError -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Error,
+                                contentDescription = "Tool failed",
+                                tint = colors.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        anyPendingApproval || anyDenied -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = "Tool warning",
+                                tint = colors.warning,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Tools completed",
+                                tint = colors.success,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+
+                OpticalPill(
+                    containerColor = badgeFill,
+                    borderColor = badgeBorder,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "${tools.size}",
+                        style = AgxTextStyles.badge,
+                        color = badgeText,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(AgxSpacing.xs))
+
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse tools" else "Expand tools",
+                    tint = colors.textMuted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = enterTransition,
+                exit = exitTransition,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = AgxSpacing.md,
+                            end = AgxSpacing.md,
+                            bottom = AgxSpacing.md,
+                        ),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colors.borderSubtle),
+                    )
+                    Spacer(modifier = Modifier.height(AgxSpacing.xs))
+
+                    tools.forEachIndexed { index, item ->
+                        ToolTimelineStep(
+                            item = item,
+                            isFirst = index == 0,
+                            isLast = index == tools.lastIndex,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolTimelineStep(
+    item: ToolCallItem,
+    isFirst: Boolean,
+    isLast: Boolean,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val kind = remember(item.name) { toolKindOf(item.name) }
+    val hasBody = item.argumentsSummary.isNotBlank() ||
+        !item.diff.isNullOrBlank() ||
+        item.output.isNotBlank()
+    var stepExpanded by remember(item.callId) {
+        mutableStateOf(item.status == ToolCallStatus.PENDING_APPROVAL)
+    }
+
+    val (pillFill, pillBorder, pillText) = statusColors(item, colors)
+    val dotColor = when {
+        item.isError || item.status == ToolCallStatus.FAILED -> colors.error
+        item.status == ToolCallStatus.DENIED || item.status == ToolCallStatus.PENDING_APPROVAL -> colors.warning
+        item.status == ToolCallStatus.RUNNING -> colors.accentPrismBlue
+        else -> colors.success
+    }
+    val railColor = colors.borderHairline
+
+    val stepChevronRotation by animateFloatAsState(
+        targetValue = if (stepExpanded) 180f else 0f,
+        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        label = "tool_step_chevron",
+    )
+
+    val stepEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(animationSpec = AgxMotion.ondaSpec(reducedMotion = false)) +
+                expandVertically(animationSpec = AgxMotion.ondaSpec(reducedMotion = false))
+        }
+    }
+    val stepExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(animationSpec = AgxMotion.snappySpec(reducedMotion = false)) +
+                shrinkVertically(animationSpec = AgxMotion.snappySpec(reducedMotion = false))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val railX = 10.dp.toPx()
+                val dotCenterY = 22.dp.toPx()
+                val dotGap = 7.dp.toPx()
+                val stroke = 1.5.dp.toPx()
+                if (!isFirst) {
+                    drawLine(
+                        color = railColor,
+                        start = Offset(railX, 0f),
+                        end = Offset(railX, (dotCenterY - dotGap).coerceAtLeast(0f)),
+                        strokeWidth = stroke,
+                    )
+                }
+                if (!isLast) {
+                    drawLine(
+                        color = railColor,
+                        start = Offset(railX, (dotCenterY + dotGap).coerceAtMost(size.height)),
+                        end = Offset(railX, size.height),
+                        strokeWidth = stroke,
+                    )
+                }
+            },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 44.dp)
+                    .clickable(enabled = hasBody, role = Role.Button) {
+                        stepExpanded = !stepExpanded
+                    }
+                    .padding(vertical = AgxSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (item.status == ToolCallStatus.RUNNING) {
+                        OndaOrbitalPulse(
+                            isActive = true,
+                            color = dotColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+
+                Icon(
+                    imageVector = toolIcon(kind),
+                    contentDescription = null,
+                    tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title.ifBlank { item.name },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.argumentsSummary.isNotBlank()) {
+                        Text(
+                            text = item.argumentsSummary,
+                            style = AgxTextStyles.codeInline,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(AgxSpacing.xs))
+
+                OpticalPill(
+                    containerColor = pillFill,
+                    borderColor = pillBorder,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = statusLabel(item),
+                        style = AgxTextStyles.badge,
+                        color = pillText,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                if (hasBody) {
+                    Spacer(modifier = Modifier.width(AgxSpacing.xs))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (stepExpanded) "Collapse step" else "Expand step",
+                        tint = colors.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = stepChevronRotation },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = stepExpanded && hasBody,
+                enter = stepEnter,
+                exit = stepExit,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 28.dp, bottom = AgxSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                ) {
+                    if (item.argumentsSummary.isNotBlank()) {
+                        SectionLabel(if (kind == ToolKind.RUN) "Command" else "Arguments")
+                        CodeBlock(
+                            text = if (kind == ToolKind.RUN) "$ ${item.argumentsSummary}" else item.argumentsSummary,
+                        )
+                    }
+                    if (!item.diff.isNullOrBlank()) {
+                        SectionLabel("Diff")
+                        DiffText(diff = item.diff)
+                    }
+                    if (item.output.isNotBlank()) {
+                        SectionLabel("Output")
+                        CodeBlock(
+                            text = truncate(item.output, MAX_OUTPUT_CHARS),
+                            textColor = if (item.isError) colors.error else colors.textPrimary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildToolGroupSummary(tools: ImmutableList<ToolCallItem>): String {
+    val count = tools.size
+    val running = tools.lastOrNull { it.status == ToolCallStatus.RUNNING }
+    if (running != null) {
+        val label = running.title.ifBlank { running.name }
+        return if (count == 1) {
+            "Running $label"
+        } else {
+            "$count tools - Running $label"
+        }
+    }
+    val pending = tools.lastOrNull { it.status == ToolCallStatus.PENDING_APPROVAL }
+    if (pending != null) {
+        val noun = if (count == 1) "tool" else "tools"
+        return "$count $noun - Awaiting approval"
+    }
+    val failedCount = tools.count { it.isError || it.status == ToolCallStatus.FAILED }
+    if (failedCount > 0) {
+        val noun = if (count == 1) "step" else "steps"
+        return "$count tool $noun - $failedCount failed"
+    }
+    val anyDenied = tools.any { it.status == ToolCallStatus.DENIED }
+    if (anyDenied) {
+        val noun = if (count == 1) "step" else "steps"
+        return "$count tool $noun - Denied"
+    }
+    val noun = if (count == 1) "step" else "steps"
+    return "$count tool $noun completed"
 }
 
 /**

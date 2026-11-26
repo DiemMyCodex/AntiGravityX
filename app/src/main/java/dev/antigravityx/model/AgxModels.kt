@@ -86,20 +86,32 @@ enum class AgentMode(
     val label: String,
 ) {
     DEFAULT("default", "Default"),
-    ACCEPT_EDITS("accept_edits", "Accept Edits"),
+    ACCEPT_EDITS("accept-edits", "Accept Edits"),
     AUTO("auto", "Auto"),
     PLAN("plan", "Plan");
 
     companion object {
         fun fromWireValue(value: String?): AgentMode {
             if (value.isNullOrBlank()) return DEFAULT
+            val normalized = value.trim().lowercase()
+            if (normalized == "accept-edits" || normalized == "accept_edits" || normalized == "acceptedits") {
+                return ACCEPT_EDITS
+            }
             return entries.firstOrNull {
-                it.wireValue.equals(value.trim(), ignoreCase = true) ||
-                    it.name.equals(value.trim(), ignoreCase = true)
+                it.wireValue.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
             } ?: DEFAULT
         }
     }
 }
+
+@Immutable
+@Serializable
+data class SlashCommand(
+    val name: String,
+    val description: String = "",
+    val inputHint: String = "",
+)
 
 @Immutable
 @Serializable
@@ -311,6 +323,35 @@ sealed interface BridgeEvent {
         val authenticated: Boolean = false,
         val agyVersion: String = "",
         val sessions: ImmutableList<SessionSummary> = persistentListOf(),
+        val commands: ImmutableList<SlashCommand> = persistentListOf(),
+    ) : BridgeEvent
+
+    @Immutable
+    data class UserDelta(
+        val sessionId: String = "",
+        val messageId: String = "",
+        val delta: String,
+    ) : BridgeEvent
+
+    @Immutable
+    data class CommandsUpdated(
+        val sessionId: String = "",
+        val commands: ImmutableList<SlashCommand>,
+    ) : BridgeEvent
+
+    @Immutable
+    data class SessionInfoUpdated(
+        val sessionId: String = "",
+        val title: String = "",
+        val updatedAt: String = "",
+    ) : BridgeEvent
+
+    @Immutable
+    data class ConfigUpdated(
+        val sessionId: String = "",
+        val modelId: String = "",
+        val effort: EffortLevel? = null,
+        val mode: AgentMode? = null,
     ) : BridgeEvent
 
     @Immutable

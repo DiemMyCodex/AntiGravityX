@@ -1,5 +1,19 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +59,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -54,6 +69,7 @@ import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxElevation
@@ -61,11 +77,13 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlinx.collections.immutable.ImmutableList
 
 /**
- * Floating optical glass chat composer integrating PixelMascotBar perched on the top rim,
- * ContextVial beside the prompt input, active Model selector chip (ModelFamilyGlyph),
- * AgentMode toggle pill, and >=48dp Send/Stop button with damped-spring press feedback.
+ * Floating optical glass chat composer integrating SlashCommandPopup, PixelMascotBar perched on
+ * the top rim, ContextVial beside the prompt input, slash trigger pill, active Model selector
+ * chip (ModelFamilyGlyph), AgentMode toggle pill, and >=48dp Send/Stop button with Onda spring
+ * press feedback and orbital pulse halo.
  */
 @Composable
 fun ComposerBar(
@@ -81,19 +99,84 @@ fun ComposerBar(
     onOpenModelPicker: () -> Unit,
     onCycleAgentMode: () -> Unit,
     modifier: Modifier = Modifier,
+    availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     isSendEnabled: Boolean = true,
     onContextVialClick: (() -> Unit)? = null,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
     var isFocused by remember { mutableStateOf(false) }
+    var manualSlashOpen by remember { mutableStateOf(false) }
+    var dismissedSlashText by remember { mutableStateOf<String?>(null) }
+
     val isTyping = isFocused && text.isNotBlank()
     val canSend = isSendEnabled && text.isNotBlank() && !turnState.isActive
+    val isTypingSlash = text.startsWith("/") && !text.contains(' ') && !text.contains('\n')
+    val slashPopupVisible = availableCommands.isNotEmpty() &&
+        (manualSlashOpen || (isTypingSlash && dismissedSlashText != text))
+    val slashQuery = if (isTypingSlash) text.removePrefix("/") else ""
+
+    val popupEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+            ) + slideInVertically(
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                initialOffsetY = { it / 4 },
+            ) + scaleIn(
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                initialScale = 0.96f,
+            )
+        }
+    }
+    val popupExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+            ) + slideOutVertically(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+                targetOffsetY = { it / 5 },
+            ) + scaleOut(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+                targetScale = 0.97f,
+            )
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.xs),
     ) {
+        AnimatedVisibility(
+            visible = slashPopupVisible,
+            enter = popupEnter,
+            exit = popupExit,
+        ) {
+            SlashCommandPopup(
+                commands = availableCommands,
+                query = slashQuery,
+                onSelectCommand = { cmd ->
+                    manualSlashOpen = false
+                    dismissedSlashText = null
+                    onTextChange("/${cmd.name} ")
+                },
+                onDismiss = {
+                    manualSlashOpen = false
+                    if (isTypingSlash) {
+                        dismissedSlashText = text
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = AgxSpacing.xs),
+            )
+        }
+
         // Pixel mascots perched flush on the top edge of the floating composer card.
         PixelMascotBar(
             turnState = turnState,
@@ -138,7 +221,12 @@ fun ComposerBar(
                         }
                         BasicTextField(
                             value = text,
-                            onValueChange = onTextChange,
+                            onValueChange = { updated ->
+                                if (updated != dismissedSlashText) {
+                                    dismissedSlashText = null
+                                }
+                                onTextChange(updated)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onFocusChanged { state -> isFocused = state.isFocused },
@@ -153,7 +241,10 @@ fun ComposerBar(
                             ),
                             keyboardActions = KeyboardActions(
                                 onSend = {
-                                    if (canSend) onSend()
+                                    if (canSend) {
+                                        manualSlashOpen = false
+                                        onSend()
+                                    }
                                 },
                             ),
                         )
@@ -168,12 +259,27 @@ fun ComposerBar(
 
                 Spacer(modifier = Modifier.height(AgxSpacing.xs))
 
-                // Bottom action strip: Model chip + AgentMode pill + Send/Stop button
+                // Bottom action strip: Slash trigger + Model chip + AgentMode pill + Send/Stop button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                 ) {
+                    SlashTriggerPill(
+                        isOpen = slashPopupVisible,
+                        onClick = {
+                            if (slashPopupVisible) {
+                                manualSlashOpen = false
+                                if (isTypingSlash) {
+                                    dismissedSlashText = text
+                                }
+                            } else {
+                                dismissedSlashText = null
+                                manualSlashOpen = true
+                            }
+                        },
+                    )
+
                     ModelChip(
                         model = selectedModel,
                         effort = selectedEffort,
@@ -189,12 +295,82 @@ fun ComposerBar(
                     SendStopButton(
                         isActive = turnState.isActive,
                         canSend = canSend,
-                        onSend = onSend,
+                        onSend = {
+                            manualSlashOpen = false
+                            onSend()
+                        },
                         onCancel = onCancel,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SlashTriggerPill(
+    isOpen: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale = rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.92f,
+    )
+    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = AgxSpacing.minTapTarget)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(shape)
+            .background(
+                if (isOpen) {
+                    colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
+                } else {
+                    colors.surfaceSubtle
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = if (isOpen) colors.accentPrimary.copy(alpha = 0.55f) else colors.borderHairline,
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .semantics {
+                contentDescription = if (isOpen) "Close slash commands" else "Open slash commands"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "/",
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = if (isOpen) {
+                if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+            } else {
+                colors.textSecondary
+            },
+            maxLines = 1,
+        )
     }
 }
 
@@ -346,10 +522,14 @@ private fun SendStopButton(
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.92f,
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = 460f)
+        },
+        label = "agx_send_stop_press_scale",
     )
     val enabled = isActive || canSend
     val containerColor = when {
@@ -366,11 +546,9 @@ private fun SendStopButton(
         modifier = Modifier
             .size(AgxSpacing.minTapTarget)
             .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
+                scaleX = scale
+                scaleY = scale
             }
-            .clip(CircleShape)
-            .background(containerColor)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
@@ -386,11 +564,49 @@ private fun SendStopButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (isActive) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-            contentDescription = null,
-            tint = iconColor,
-            modifier = Modifier.size(22.dp),
-        )
+        if (isActive) {
+            OndaOrbitalPulse(
+                isActive = true,
+                color = colors.error,
+                modifier = Modifier.size(AgxSpacing.minTapTarget),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(containerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = isActive,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                        ) + scaleIn(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                            initialScale = 0.65f,
+                        )) togetherWith (fadeOut(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+                        ) + scaleOut(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+                            targetScale = 0.65f,
+                        ))
+                    }
+                },
+                label = "agx_send_stop_icon_morph",
+            ) { active ->
+                Icon(
+                    imageVector = if (active) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
     }
 }

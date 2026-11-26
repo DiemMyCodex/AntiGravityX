@@ -22,10 +22,12 @@ import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.PermissionRequest
 import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.model.UnknownEventRecord
+import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -52,6 +54,7 @@ data class AgxUiState(
     val sessionTitle: String = "AntiGravityX",
     val workspaceCwd: String = "",
     val messages: ImmutableList<ChatMessage> = persistentListOf(),
+    val availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     val composerText: String = "",
     val contextUsage: ContextUsage = ContextUsage(),
     val overviewStats: OverviewStats = OverviewStats(),
@@ -106,6 +109,17 @@ class AgxViewModel(
         val current = _uiState.value
         val prompt = current.composerText.trim()
         if (prompt.isEmpty() || current.turnState.isActive) return
+
+        val lowerPrompt = prompt.lowercase()
+        if (lowerPrompt == "/clear") {
+            newConversation()
+            return
+        }
+        if (lowerPrompt == "/status") {
+            _uiState.update { it.copy(composerText = "") }
+            checkCliUpdate()
+            return
+        }
 
         val now = System.currentTimeMillis()
         val userMsg = ChatMessage(
@@ -252,6 +266,97 @@ class AgxViewModel(
                 sessionId = session.sessionId,
                 cwd = session.cwd.takeIf { it.isNotBlank() },
             )
+        }
+    }
+
+    fun resumeSession(session: SessionSummary) {
+        _uiState.update {
+            it.copy(
+                activeSessionId = session.sessionId,
+                sessionTitle = session.title.ifBlank { "Session" },
+                workspaceCwd = session.cwd.ifBlank { it.workspaceCwd },
+                messages = persistentListOf(),
+                turnState = TurnState.Idle,
+                pendingPermission = null,
+            )
+        }
+        viewModelScope.launch {
+            val sent = bridgeClient.resumeSession(
+                sessionId = session.sessionId,
+                cwd = session.cwd.takeIf { it.isNotBlank() },
+            )
+            if (!sent) {
+                _uiState.update {
+                    it.copy(statusNotice = "Bridge WebSocket is not connected. Unable to resume session.")
+                }
+            }
+        }
+    }
+
+    fun renameSession(session: SessionSummary, newTitle: String) {
+        val cleanedTitle = newTitle.trim()
+        if (cleanedTitle.isEmpty()) return
+        _uiState.update { state ->
+            val updatedSessions = state.sessions.map { item ->
+                if (item.sessionId == session.sessionId) {
+                    item.copy(title = cleanedTitle)
+                } else {
+                    item
+                }
+            }.toImmutableList()
+            val nextActiveTitle = if (state.activeSessionId == session.sessionId) {
+                cleanedTitle
+            } else {
+                state.sessionTitle
+            }
+            state.copy(
+                sessions = updatedSessions,
+                sessionTitle = nextActiveTitle,
+                statusNotice = "Session renamed to \"$cleanedTitle\".",
+            )
+        }
+        viewModelScope.launch {
+            val sent = bridgeClient.renameSession(
+                sessionId = session.sessionId,
+                title = cleanedTitle,
+            )
+            if (!sent) {
+                _uiState.update {
+                    it.copy(statusNotice = "Bridge disconnected. Rename could not be synced.")
+                }
+            }
+        }
+    }
+
+    fun deleteSession(session: SessionSummary) {
+        val wasActive = _uiState.value.activeSessionId == session.sessionId
+        _uiState.update { state ->
+            val remaining = state.sessions.filterNot { it.sessionId == session.sessionId }.toImmutableList()
+            if (wasActive) {
+                state.copy(
+                    sessions = remaining,
+                    activeSessionId = null,
+                    sessionTitle = "AntiGravityX",
+                    messages = persistentListOf(),
+                    turnState = TurnState.Idle,
+                    pendingPermission = null,
+                    contextUsage = ContextUsage(),
+                    statusNotice = "Session deleted.",
+                )
+            } else {
+                state.copy(
+                    sessions = remaining,
+                    statusNotice = "Session deleted.",
+                )
+            }
+        }
+        viewModelScope.launch {
+            val sent = bridgeClient.deleteSession(sessionId = session.sessionId)
+            if (!sent) {
+                _uiState.update {
+                    it.copy(statusNotice = "Bridge disconnected. Delete could not be synced.")
+                }
+            }
         }
     }
 
@@ -507,9 +612,12 @@ class AgxViewModel(
         val result = bridgeClient.fetchModels()
         result.onSuccess { fetchedModels ->
             _uiState.update { state ->
-                val activeId = state.selectedModelId.takeIf { id ->
-                    id.isNotBlank() && fetchedModels.any { it.id == id }
-                } ?: fetchedModels.firstOrNull()?.id.orEmpty()
+                val matchedId = findMatchingModelId(
+                    candidateId = state.selectedModelId,
+                    effort = state.selectedEffort,
+                    models = fetchedModels,
+                )
+                val activeId = matchedId ?: fetchedModels.firstOrNull()?.id.orEmpty()
                 state.copy(
                     models = fetchedModels,
                     selectedModelId = activeId,
@@ -540,14 +648,26 @@ class AgxViewModel(
                     val nextSessions = if (event.sessions.isNotEmpty()) event.sessions else state.sessions
                     val nextSessionId = event.sessionId ?: state.activeSessionId
                     val matchedTitle = nextSessions.firstOrNull { it.sessionId == nextSessionId }?.title
+                    val resolvedModelId = resolveModelId(
+                        candidateId = event.modelId,
+                        effort = event.effort,
+                        models = state.models,
+                        fallback = state.selectedModelId,
+                    )
+                    val nextCommands = if (event.commands.isNotEmpty()) {
+                        mergeSlashCommands(event.commands)
+                    } else {
+                        state.availableCommands
+                    }
                     state.copy(
                         healthStatus = updatedHealth,
                         activeSessionId = nextSessionId,
                         workspaceCwd = event.cwd.ifBlank { state.workspaceCwd },
-                        selectedModelId = event.modelId.ifBlank { state.selectedModelId },
+                        selectedModelId = resolvedModelId,
                         selectedEffort = event.effort,
                         agentMode = event.mode,
                         sessions = nextSessions,
+                        availableCommands = nextCommands,
                         sessionTitle = matchedTitle?.ifBlank { state.sessionTitle } ?: state.sessionTitle,
                         connectionState = if (event.authenticated) ConnectionState.Ready else state.connectionState,
                     )
@@ -557,6 +677,103 @@ class AgxViewModel(
                         val url = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
                         _uiState.update { it.copy(connectionState = ConnectionState.AuthRequired(url)) }
                     }
+                }
+            }
+
+            is BridgeEvent.UserDelta -> {
+                if (event.delta.isEmpty()) return
+                _uiState.update { state ->
+                    val finished = finishStreamingMessage(state.messages)
+                    val mutable = finished.toMutableList()
+                    val last = mutable.lastOrNull()
+                    if (last != null && last.role == MessageRole.USER) {
+                        mutable[mutable.lastIndex] = last.copy(text = last.text + event.delta)
+                    } else {
+                        mutable.add(
+                            ChatMessage(
+                                id = event.messageId.ifBlank { "user-${UUID.randomUUID()}" },
+                                role = MessageRole.USER,
+                                text = event.delta,
+                                timestampMs = System.currentTimeMillis(),
+                                isStreaming = false,
+                            ),
+                        )
+                    }
+                    state.copy(
+                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                        messages = mutable.toImmutableList(),
+                    )
+                }
+            }
+
+            is BridgeEvent.CommandsUpdated -> {
+                _uiState.update { state ->
+                    state.copy(
+                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                        availableCommands = mergeSlashCommands(event.commands),
+                    )
+                }
+            }
+
+            is BridgeEvent.SessionInfoUpdated -> {
+                _uiState.update { state ->
+                    val targetId = event.sessionId.ifBlank { state.activeSessionId.orEmpty() }
+                    val updatedSessions = if (targetId.isNotEmpty()) {
+                        state.sessions.map { item ->
+                            if (item.sessionId == targetId) {
+                                item.copy(
+                                    title = event.title.ifBlank { item.title },
+                                    updatedAt = event.updatedAt.ifBlank { item.updatedAt },
+                                )
+                            } else {
+                                item
+                            }
+                        }.toImmutableList()
+                    } else {
+                        state.sessions
+                    }
+                    val nextTitle = if (
+                        event.title.isNotBlank() &&
+                        (event.sessionId.isBlank() || event.sessionId == state.activeSessionId)
+                    ) {
+                        event.title
+                    } else {
+                        state.sessionTitle
+                    }
+                    state.copy(
+                        sessions = updatedSessions,
+                        sessionTitle = nextTitle,
+                    )
+                }
+            }
+
+            is BridgeEvent.ConfigUpdated -> {
+                _uiState.update { state ->
+                    val nextEffort = event.effort ?: state.selectedEffort
+                    val nextMode = event.mode ?: state.agentMode
+                    val nextModelId = if (event.modelId.isNotBlank()) {
+                        resolveModelId(
+                            candidateId = event.modelId,
+                            effort = nextEffort,
+                            models = state.models,
+                            fallback = state.selectedModelId,
+                        )
+                    } else if (event.effort != null && state.selectedModelId.isNotBlank()) {
+                        val baseModelId = stripEffortSuffix(state.selectedModelId)
+                        findMatchingModelId(
+                            candidateId = baseModelId,
+                            effort = nextEffort,
+                            models = state.models,
+                        ) ?: state.selectedModelId
+                    } else {
+                        state.selectedModelId
+                    }
+                    state.copy(
+                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                        selectedModelId = nextModelId,
+                        selectedEffort = nextEffort,
+                        agentMode = nextMode,
+                    )
                 }
             }
 
@@ -662,8 +879,10 @@ class AgxViewModel(
                         messages = finishStreamingMessage(state.messages),
                     )
                 }
-                viewModelScope.launch {
-                    refreshStatsInternal(_uiState.value.selectedStatsRange)
+                if (!event.stopReason.equals("session_loaded", ignoreCase = true)) {
+                    viewModelScope.launch {
+                        refreshStatsInternal(_uiState.value.selectedStatsRange)
+                    }
                 }
             }
 
@@ -679,7 +898,9 @@ class AgxViewModel(
 
             is BridgeEvent.BridgeError -> {
                 val safeMsg = BridgeProtocol.redactSecrets(event.message).ifBlank { "Bridge error" }
-                if (event.code.equals("auth_required", ignoreCase = true) || event.code == "-32000") {
+                if (event.code.equals("config_warning", ignoreCase = true)) {
+                    _uiState.update { it.copy(statusNotice = safeMsg) }
+                } else if (event.code.equals("auth_required", ignoreCase = true) || event.code == "-32000") {
                     viewModelScope.launch {
                         val url = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
                         _uiState.update {
@@ -779,11 +1000,73 @@ class AgxViewModel(
         }
     }
 
+    private fun mergeSlashCommands(
+        incoming: ImmutableList<SlashCommand>,
+        defaults: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
+    ): ImmutableList<SlashCommand> {
+        if (incoming.isEmpty()) return defaults
+        val merged = LinkedHashMap<String, SlashCommand>()
+        for (cmd in incoming) {
+            val cleanName = cmd.name.trim().trimStart('/')
+            val key = cleanName.lowercase()
+            if (key.isNotEmpty() && !merged.containsKey(key)) {
+                merged[key] = cmd.copy(name = cleanName)
+            }
+        }
+        for (cmd in defaults) {
+            val cleanName = cmd.name.trim().trimStart('/')
+            val key = cleanName.lowercase()
+            if (key.isNotEmpty() && !merged.containsKey(key)) {
+                merged[key] = cmd
+            }
+        }
+        return merged.values.toImmutableList()
+    }
+
+    private fun resolveModelId(
+        candidateId: String,
+        effort: EffortLevel,
+        models: ImmutableList<ModelInfo>,
+        fallback: String,
+    ): String {
+        val trimmed = candidateId.trim()
+        if (trimmed.isEmpty()) return fallback
+        return findMatchingModelId(trimmed, effort, models) ?: trimmed
+    }
+
+    private fun findMatchingModelId(
+        candidateId: String,
+        effort: EffortLevel,
+        models: ImmutableList<ModelInfo>,
+    ): String? {
+        val trimmed = candidateId.trim()
+        if (trimmed.isEmpty() || models.isEmpty()) return null
+        models.firstOrNull { it.id.equals(trimmed, ignoreCase = true) }?.let { return it.id }
+
+        val withEffort = "$trimmed-${effort.wireValue}"
+        models.firstOrNull { it.id.equals(withEffort, ignoreCase = true) }?.let { return it.id }
+
+        models.firstOrNull {
+            it.id.startsWith("$trimmed-", ignoreCase = true) && it.defaultEffort == effort
+        }?.let { return it.id }
+
+        models.firstOrNull {
+            it.id.startsWith("$trimmed-", ignoreCase = true)
+        }?.let { return it.id }
+
+        return null
+    }
+
+    private fun stripEffortSuffix(modelId: String): String {
+        return EFFORT_SUFFIX_REGEX.replace(modelId.trim(), "")
+    }
+
     companion object {
         private const val PREFS_NAME = "agx_prefs"
         private const val KEY_THEME_PRESET = "theme_preset"
         private const val KEY_REDUCED_MOTION = "reduced_motion"
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
+        private val EFFORT_SUFFIX_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
     }
 }

@@ -38,7 +38,7 @@ Native Android 16 (API 36) Kotlin + Jetpack Compose optical client for the offic
 
 ### Step 2: Install APK from GitHub Actions
 1. Open the repository **Actions** tab and select the latest green **Android 16 APK CI** workflow run.
-2. Download the `antigravityx-debug-apk` artifact (`app-debug.apk`) and install it on Android 12-16 (API 31-36).
+2. Download the `antigravityx-apk` artifact (`app-debug.apk`) and install it on Android 12-16 (API 31-36).
 
 ### Step 3: Connect & Sign In with Google OAuth
 1. Open **AntiGravityX** on Android.

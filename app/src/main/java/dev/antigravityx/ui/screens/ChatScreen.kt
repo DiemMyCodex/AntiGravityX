@@ -1,5 +1,14 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Icon
@@ -45,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,13 +65,20 @@ import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
+import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.components.ComposerBar
+import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
+import dev.antigravityx.ui.components.MarkdownText
+import dev.antigravityx.ui.components.OndaMessageReveal
+import dev.antigravityx.ui.components.OndaOrbitalPulse
+import dev.antigravityx.ui.components.OndaWaveLoader
 import dev.antigravityx.ui.components.OpticalBackdrop
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
-import dev.antigravityx.ui.components.ToolCallCard
+import dev.antigravityx.ui.components.ToolGroupBar
 import dev.antigravityx.ui.components.UnknownEventCard
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -102,6 +117,7 @@ fun ChatScreen(
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
     modifier: Modifier = Modifier,
+    availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     isStatsLoading: Boolean = false,
     wallpaperOpacity: Float = 1f,
 ) {
@@ -120,6 +136,7 @@ fun ChatScreen(
                 title = sessionTitle.ifBlank { "AntiGravityX" },
                 workspaceCwd = workspaceCwd,
                 connectionState = connectionState,
+                turnState = turnState,
                 onOpenDrawer = onOpenDrawer,
             )
 
@@ -168,6 +185,7 @@ fun ChatScreen(
                 agentMode = agentMode,
                 onOpenModelPicker = onOpenModelPicker,
                 onCycleAgentMode = onCycleAgentMode,
+                availableCommands = availableCommands,
                 isSendEnabled = connectionState is ConnectionState.Ready,
             )
         }
@@ -179,11 +197,15 @@ private fun ChatTopBar(
     title: String,
     workspaceCwd: String,
     connectionState: ConnectionState,
+    turnState: TurnState,
     onOpenDrawer: () -> Unit,
 ) {
     val colors = AgxTheme.colors
     val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd) }
     val (dotColor, statusText) = connectionPillSpec(connectionState, colors)
+    val isPulseActive = connectionState is ConnectionState.Connecting ||
+        connectionState is ConnectionState.WakingTermux ||
+        turnState.isActive
 
     Row(
         modifier = Modifier
@@ -238,11 +260,10 @@ private fun ChatTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
+                OndaOrbitalPulse(
+                    isActive = isPulseActive,
+                    color = dotColor,
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = statusText,
@@ -444,7 +465,9 @@ private fun ChatTimeline(
             items = messages,
             key = { it.id },
         ) { message ->
-            ChatMessageRow(message = message)
+            OndaMessageReveal(key = message.id) {
+                ChatMessageRow(message = message)
+            }
         }
     }
 }
@@ -530,11 +553,7 @@ private fun AssistantMessageBlock(
         }
 
         if (message.toolCalls.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs)) {
-                message.toolCalls.forEach { tool ->
-                    ToolCallCard(item = tool)
-                }
-            }
+            ToolGroupBar(tools = message.toolCalls)
         }
 
         if (message.unknownEvents.isNotEmpty()) {
@@ -562,7 +581,35 @@ private fun CollapsibleThoughtBlock(
     isComplete: Boolean,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
     var expanded by remember(messageId) { mutableStateOf(!isComplete) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "agx_thought_chevron_rotation",
+    )
+    val enterTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+            ) + expandVertically(
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+            )
+        }
+    }
+    val exitTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+            ) + shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+            )
+        }
+    }
 
     OpticalSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -595,14 +642,22 @@ private fun CollapsibleThoughtBlock(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse thoughts" else "Expand thoughts",
                     tint = colors.textMuted,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer {
+                            rotationZ = chevronRotation
+                        },
                 )
             }
 
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = enterTransition,
+                exit = exitTransition,
+            ) {
                 Text(
                     text = thought,
                     style = MaterialTheme.typography.bodySmall,
@@ -620,7 +675,7 @@ private fun CollapsibleThoughtBlock(
 
 /**
  * Isolated leaf composable for streaming assistant output so delta updates do not
- * force recomposition of sibling tool cards or collapsible thought blocks.
+ * force recomposition of sibling tool groups or collapsible thought blocks.
  */
 @Composable
 private fun StreamingTextLeaf(
@@ -629,11 +684,6 @@ private fun StreamingTextLeaf(
     isError: Boolean,
 ) {
     val colors = AgxTheme.colors
-    val rendered = when {
-        text.isEmpty() && isStreaming -> "..."
-        isStreaming -> "$text _"
-        else -> text
-    }
 
     OpticalSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -642,11 +692,26 @@ private fun StreamingTextLeaf(
         elevation = 0.dp,
         contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
     ) {
-        Text(
-            text = rendered,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (isError) colors.error else colors.textPrimary,
-        )
+        if (text.isEmpty() && isStreaming) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+            ) {
+                OndaWaveLoader(isActive = true)
+                Text(
+                    text = "Thinking...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            MarkdownText(
+                text = text,
+                isError = isError,
+                isStreaming = isStreaming,
+            )
+        }
     }
 }
 

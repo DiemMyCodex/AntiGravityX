@@ -105,6 +105,12 @@ private fun AntiGravityXApp(
                             viewModel.selectSession(session)
                             scope.launch { drawerState.close() }
                         },
+                        onResumeSession = { session ->
+                            viewModel.resumeSession(session)
+                            scope.launch { drawerState.close() }
+                        },
+                        onRenameSession = viewModel::renameSession,
+                        onDeleteSession = viewModel::deleteSession,
                         onOpenSettings = {
                             scope.launch { drawerState.close() }
                             showSettingsSheet = true
@@ -142,6 +148,7 @@ private fun AntiGravityXApp(
                             viewModel.retryConnection()
                         }
                     },
+                    availableCommands = state.availableCommands,
                     isStatsLoading = state.isStatsLoading,
                     wallpaperOpacity = state.wallpaperOpacity,
                 )
