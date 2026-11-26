@@ -12,7 +12,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -49,7 +48,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -90,10 +88,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,11 +100,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
@@ -170,6 +164,7 @@ fun ComposerBar(
     quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
     isQuotaLoading: Boolean = false,
     onRefreshQuota: (() -> Unit)? = null,
+    onDockHeightChanged: ((Int) -> Unit)? = null,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -262,7 +257,9 @@ fun ComposerBar(
         if (reducedMotion) {
             EnterTransition.None
         } else {
-            fadeIn(
+            expandVertically(
+                animationSpec = AgxMotion.OndaBouncyIntSize,
+            ) + fadeIn(
                 animationSpec = AgxMotion.ondaSpring(),
             ) + slideInVertically(
                 animationSpec = AgxMotion.ondaSpring(),
@@ -277,7 +274,9 @@ fun ComposerBar(
         if (reducedMotion) {
             ExitTransition.None
         } else {
-            fadeOut(
+            shrinkVertically(
+                animationSpec = AgxMotion.SnappyIntSize,
+            ) + fadeOut(
                 animationSpec = AgxMotion.snappySpring(),
             ) + slideOutVertically(
                 animationSpec = AgxMotion.snappySpring(),
@@ -337,40 +336,68 @@ fun ComposerBar(
             )
         }
 
-        // Pixel mascots perched flush on the top edge without extra dead vertical height or clipping.
-        PixelMascotBar(
-            turnState = turnState,
-            isTyping = isTyping,
+        Column(
             modifier = Modifier
-                .padding(start = AgxSpacing.lg)
-                .graphicsLayer { clip = false },
-        )
-
-        OpticalSurface(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = cardCorner,
-            elevation = AgxElevation.floating,
-            borderWidth = if (composerBorderColor != Color.Unspecified) 1.25.dp else 1.dp,
-            borderColor = composerBorderColor,
-            elevated = true,
-            contentPadding = PaddingValues(
-                start = 4.dp,
-                end = 4.dp,
-                top = 6.dp,
-                bottom = 4.dp,
-            ),
+                .fillMaxWidth()
+                .graphicsLayer { clip = false }
+                .onSizeChanged { onDockHeightChanged?.invoke(it.height) },
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
-                    visible = pendingAttachments.isNotEmpty(),
-                    enter = stripEnter,
-                    exit = stripExit,
-                ) {
-                    PendingAttachmentStrip(
-                        attachments = pendingAttachments,
-                        onRemoveAttachment = { id -> onRemoveAttachment?.invoke(id) },
-                    )
-                }
+            // Pixel mascots perched flush on the top edge without extra dead vertical height or clipping.
+            PixelMascotBar(
+                turnState = turnState,
+                isTyping = isTyping,
+                modifier = Modifier
+                    .padding(start = AgxSpacing.lg)
+                    .graphicsLayer { clip = false },
+            )
+
+            OpticalSurface(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = cardCorner,
+                blurRadius = 22.dp,
+                elevation = AgxElevation.floating,
+                borderWidth = if (composerBorderColor != Color.Unspecified) 1.25.dp else 0.75.dp,
+                borderColor = composerBorderColor,
+                elevated = true,
+                frostedBackdrop = true,
+                contentPadding = PaddingValues(
+                    start = 4.dp,
+                    end = 4.dp,
+                    top = 6.dp,
+                    bottom = 4.dp,
+                ),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = attachMenuOpen,
+                        enter = stripEnter,
+                        exit = stripExit,
+                    ) {
+                        InlineAttachBar(
+                            attachmentCount = pendingAttachments.size,
+                            onPickPhotos = {
+                                attachMenuOpen = false
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            onPasteImage = {
+                                attachMenuOpen = false
+                                onPasteImage?.invoke()
+                            },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = pendingAttachments.isNotEmpty(),
+                        enter = stripEnter,
+                        exit = stripExit,
+                    ) {
+                        PendingAttachmentStrip(
+                            attachments = pendingAttachments,
+                            onRemoveAttachment = { id -> onRemoveAttachment?.invoke(id) },
+                        )
+                    }
 
                 // Sleek 1-line initial input growing smoothly on multiline text + IME image paste
                 Box(
@@ -427,7 +454,7 @@ fun ComposerBar(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     AttachTriggerPill(
                         isMenuOpen = attachMenuOpen,
@@ -435,17 +462,6 @@ fun ComposerBar(
                         onToggleMenu = {
                             manualSlashOpen = false
                             attachMenuOpen = !attachMenuOpen
-                        },
-                        onDismissMenu = { attachMenuOpen = false },
-                        onPickPhotos = {
-                            attachMenuOpen = false
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        onPasteImage = {
-                            attachMenuOpen = false
-                            onPasteImage?.invoke()
                         },
                     )
 
@@ -510,6 +526,7 @@ fun ComposerBar(
                 }
             }
         }
+    }
     }
 }
 
@@ -665,13 +682,9 @@ private fun AttachTriggerPill(
     isMenuOpen: Boolean,
     attachmentCount: Int,
     onToggleMenu: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onPickPhotos: () -> Unit,
-    onPasteImage: () -> Unit,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
-    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -685,11 +698,6 @@ private fun AttachTriggerPill(
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "agx_attach_plus_rotation",
     )
-    val menuTransitionState = remember { MutableTransitionState(false) }
-
-    LaunchedEffect(isMenuOpen) {
-        menuTransitionState.targetState = isMenuOpen
-    }
 
     val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
     val hasAttachments = attachmentCount > 0
@@ -722,7 +730,7 @@ private fun AttachTriggerPill(
 
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -743,7 +751,7 @@ private fun AttachTriggerPill(
     ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
+                .size(30.dp)
                 .clip(shape)
                 .background(bgColor)
                 .border(width = 1.dp, color = borderColor, shape = shape),
@@ -760,151 +768,87 @@ private fun AttachTriggerPill(
                     },
             )
         }
-
-        if (menuTransitionState.currentState || menuTransitionState.targetState) {
-            val yOffsetPx = with(density) { (-52).dp.roundToPx() }
-            val enterSpec = remember(reducedMotion) {
-                if (reducedMotion) {
-                    EnterTransition.None
-                } else {
-                    fadeIn(animationSpec = AgxMotion.ondaSpring()) +
-                        scaleIn(
-                            animationSpec = AgxMotion.ondaSpring(),
-                            initialScale = 0.92f,
-                        ) +
-                        slideInVertically(
-                            animationSpec = AgxMotion.ondaSpring(),
-                            initialOffsetY = { it / 5 },
-                        )
-                }
-            }
-            val exitSpec = remember(reducedMotion) {
-                if (reducedMotion) {
-                    ExitTransition.None
-                } else {
-                    fadeOut(animationSpec = AgxMotion.snappySpring()) +
-                        scaleOut(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetScale = 0.94f,
-                        ) +
-                        slideOutVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetOffsetY = { it / 5 },
-                        )
-                }
-            }
-
-            Popup(
-                alignment = Alignment.BottomStart,
-                offset = IntOffset(0, yOffsetPx),
-                onDismissRequest = onDismissMenu,
-                properties = PopupProperties(focusable = true),
-            ) {
-                AnimatedVisibility(
-                    visibleState = menuTransitionState,
-                    enter = enterSpec,
-                    exit = exitSpec,
-                ) {
-                    OpticalSurface(
-                        modifier = Modifier.widthIn(min = 188.dp, max = 232.dp),
-                        cornerRadius = AgxRadius.md,
-                        elevation = AgxElevation.floating,
-                        elevated = true,
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            AttachMenuRow(
-                                icon = Icons.Rounded.PhotoLibrary,
-                                title = "Pick Photos",
-                                subtitle = "$attachmentCount/$MAX_ATTACHMENTS attached",
-                                onClick = onPickPhotos,
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = AgxSpacing.sm),
-                                color = colors.borderSubtle,
-                                thickness = 1.dp,
-                            )
-                            AttachMenuRow(
-                                icon = Icons.Rounded.ContentPaste,
-                                title = "Paste Image",
-                                subtitle = "From clipboard",
-                                onClick = onPasteImage,
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
-private fun AttachMenuRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
+private fun InlineAttachBar(
+    attachmentCount: Int,
+    onPickPhotos: () -> Unit,
+    onPasteImage: () -> Unit,
 ) {
     val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.97f,
-    )
-    val rowBg by animateColorAsState(
-        targetValue = if (pressed) colors.surfaceHover else Color.Transparent,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_attach_menu_row_bg",
-    )
+    val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AgxSpacing.xs, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OpticalPill(
+                modifier = Modifier.weight(1f),
+                containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
+                borderColor = accent.copy(alpha = 0.42f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                onClick = onPickPhotos,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Photos ($attachmentCount/$MAX_ATTACHMENTS)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            .background(rowBg)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            )
-            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-            modifier = Modifier.size(18.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = AgxTextStyles.badge,
-                color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+
+            OpticalPill(
+                modifier = Modifier.weight(1f),
+                containerColor = colors.surfaceSubtle,
+                borderColor = colors.borderHairline,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                onClick = onPasteImage,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Paste Image",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = AgxSpacing.xs),
+            color = colors.borderSubtle,
+            thickness = 1.dp,
+        )
     }
 }
 
@@ -951,7 +895,7 @@ private fun SlashTriggerPill(
 
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -972,7 +916,7 @@ private fun SlashTriggerPill(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 32.dp, height = 32.dp)
+                .size(width = 30.dp, height = 30.dp)
                 .clip(shape)
                 .background(bgColor)
                 .border(width = 1.dp, color = borderColor, shape = shape),
@@ -1046,14 +990,14 @@ private fun ModelChip(
                 .clip(shape)
                 .background(colors.surfaceSubtle)
                 .border(width = 1.dp, color = colors.borderHairline, shape = shape)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ModelFamilyGlyph(
                 family = model?.family.orEmpty(),
                 modelId = model?.id.orEmpty(),
                 isSelected = true,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(13.dp),
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
@@ -1072,8 +1016,8 @@ private fun ModelChip(
             Text(
                 text = effort.label,
                 style = AgxTextStyles.badge.copy(
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                 ),
                 fontWeight = FontWeight.SemiBold,
                 color = effortColor,
@@ -1086,7 +1030,7 @@ private fun ModelChip(
                 contentDescription = "Choose model",
                 tint = colors.textMuted,
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(13.dp)
                     .graphicsLayer {
                         rotationZ = chevronRotation
                     },
@@ -1139,7 +1083,7 @@ private fun AgentModePill(
 
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -1253,7 +1197,7 @@ private fun SendStopButton(
 
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(width = 38.dp, height = 44.dp)
             .graphicsLayer {
                 val combined = scale.value * buttonScale
                 scaleX = combined
@@ -1278,7 +1222,7 @@ private fun SendStopButton(
             OndaOrbitalPulse(
                 isActive = true,
                 color = colors.error,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(38.dp),
             )
         }
 

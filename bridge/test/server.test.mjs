@@ -1272,8 +1272,8 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
     }
   });
 
-  test('validates multi-image session.prompt blocks, raises MAX_WS_PAYLOAD_BYTES to 16MB, and redacts base64 from events', async () => {
-    assert.equal(MAX_WS_PAYLOAD_BYTES, 16 * 1024 * 1024);
+  test('validates multi-image session.prompt blocks, raises MAX_WS_PAYLOAD_BYTES to 24MB, and redacts base64 from events', async () => {
+    assert.equal(MAX_WS_PAYLOAD_BYTES, 24 * 1024 * 1024);
 
     // Unit checks for normalizePromptBlocks and redactLargeBase64
     const validMulti = normalizePromptBlocks([

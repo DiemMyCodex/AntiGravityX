@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlin.math.max
@@ -186,7 +187,13 @@ class AgxViewModel(
                 val itemMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
                 val isImageMime = itemMime?.startsWith("image/", ignoreCase = true) == true
                 val isImageScheme = uri.scheme?.equals("image", ignoreCase = true) == true
-                val isClipImageUri = descriptionHasImage && (
+                val pathLower = uri.toString().lowercase()
+                val isImageExt = pathLower.contains(".png") ||
+                    pathLower.contains(".jpg") ||
+                    pathLower.contains(".jpeg") ||
+                    pathLower.contains(".webp") ||
+                    pathLower.contains(".gif")
+                val isClipImageUri = (descriptionHasImage || isImageExt) && (
                     uri.scheme.equals("content", ignoreCase = true) ||
                         uri.scheme.equals("file", ignoreCase = true)
                     )
@@ -1319,12 +1326,18 @@ class AgxViewModel(
                 return@runCatching null
             }
 
+            // Read URI stream once so single-use clipboard/IME content pipes never fail on re-open.
+            val rawBytes = resolver.openInputStream(uri)?.use { stream ->
+                readCappedBytes(stream, MAX_IMAGE_RAW_BYTES)
+            } ?: return@runCatching null
+            if (rawBytes.isEmpty()) {
+                return@runCatching null
+            }
+
             val boundsOptions = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
-            } ?: return@runCatching null
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOptions)
 
             if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
                 return@runCatching null
@@ -1339,12 +1352,11 @@ class AgxViewModel(
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
 
-            var bitmap = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: return@runCatching null
+            var bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOptions)
+                ?: return@runCatching null
 
             val orientation = runCatching {
-                resolver.openInputStream(uri)?.use { stream ->
+                ByteArrayInputStream(rawBytes).use { stream ->
                     ExifInterface(stream).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
                         ExifInterface.ORIENTATION_NORMAL,
@@ -1367,9 +1379,13 @@ class AgxViewModel(
 
             val finalWidth = bitmap.width
             val finalHeight = bitmap.height
-            val encodedBytes = ByteArrayOutputStream().use { baos ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, IMAGE_JPEG_QUALITY, baos)
-                baos.toByteArray()
+            var encodedBytes = ByteArray(0)
+            for (quality in intArrayOf(IMAGE_JPEG_QUALITY, 68, 52)) {
+                encodedBytes = ByteArrayOutputStream().use { baos ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    baos.toByteArray()
+                }
+                if (encodedBytes.size <= MAX_IMAGE_ENCODED_BYTES) break
             }
             bitmap.recycle()
 
@@ -1387,6 +1403,20 @@ class AgxViewModel(
                 sizeBytes = encodedBytes.size,
             )
         }.getOrNull()
+    }
+
+    private fun readCappedBytes(stream: java.io.InputStream, maxBytes: Long): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = stream.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
@@ -1431,10 +1461,10 @@ class AgxViewModel(
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
         private const val MAX_PENDING_ATTACHMENTS = 5
-        private const val MAX_IMAGE_DIMENSION_PX = 1600
-        private const val IMAGE_JPEG_QUALITY = 84
+        private const val MAX_IMAGE_DIMENSION_PX = 1280
+        private const val IMAGE_JPEG_QUALITY = 80
         private const val MAX_IMAGE_RAW_BYTES = 48L * 1024L * 1024L
-        private const val MAX_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024
+        private const val MAX_IMAGE_ENCODED_BYTES = 950 * 1024
         private val EFFORT_SUFFIX_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
     }
 }

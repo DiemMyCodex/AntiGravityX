@@ -146,11 +146,11 @@ export function extractConfigFromOptions(configOptions) {
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-export const MAX_WS_PAYLOAD_BYTES = 16 * 1024 * 1024;
+export const MAX_WS_PAYLOAD_BYTES = 24 * 1024 * 1024;
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024;
 export const MAX_PROMPT_BLOCKS = 16;
 export const MAX_PROMPT_IMAGES = 8;
-export const MAX_IMAGE_DATA_CHARS = 12 * 1024 * 1024;
+export const MAX_IMAGE_DATA_CHARS = 16 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME_REGEX = /^image\/[a-z0-9.+-]+$/i;
 const BASE64_PAYLOAD_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 const ANSI_ESCAPE_REGEX = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;

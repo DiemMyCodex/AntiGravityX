@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -74,6 +75,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -121,8 +123,11 @@ import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
+import dev.antigravityx.ui.components.AgxProgressiveGlassScrim
+import dev.antigravityx.ui.components.AgxSampledGlassBackdrop
 import dev.antigravityx.ui.components.ComposerBar
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
+import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaMessageReveal
 import dev.antigravityx.ui.components.OndaOrbitalPulse
@@ -132,6 +137,8 @@ import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.ToolGroupBar
 import dev.antigravityx.ui.components.UnknownEventCard
+import dev.antigravityx.ui.components.agxBlurSource
+import dev.antigravityx.ui.components.rememberAgxBackdropState
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
@@ -215,10 +222,31 @@ fun ChatScreen(
     onQuickCompact: (() -> Unit)? = null,
     isModelPickerOpen: Boolean = false,
 ) {
+    val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val backdropState = rememberAgxBackdropState()
     var lastNonReadyState by remember { mutableStateOf<ConnectionState>(ConnectionState.Disconnected) }
     if (connectionState !is ConnectionState.Ready) {
         lastNonReadyState = connectionState
+    }
+
+    var topOverlayHeightPx by remember { mutableIntStateOf(0) }
+    var composerDockHeightPx by remember { mutableIntStateOf(0) }
+    var showScrollToBottom by remember(activeSessionId) { mutableStateOf(false) }
+    var scrollToLatestSignal by remember { mutableIntStateOf(0) }
+
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val effectiveBottomInsetPx = maxOf(navBottomPx, imeBottomPx)
+
+    val topContentPadding = with(density) {
+        if (topOverlayHeightPx > 0) topOverlayHeightPx.toDp() + AgxSpacing.xs else 72.dp
+    }
+    val bottomContentPadding = with(density) {
+        val baseDock = if (composerDockHeightPx > 0) composerDockHeightPx else 120.dp.roundToPx()
+        (effectiveBottomInsetPx + baseDock).toDp() + AgxSpacing.sm
     }
 
     val bannerEnter = remember(reducedMotion) {
@@ -239,106 +267,183 @@ fun ChatScreen(
                 shrinkVertically(AgxMotion.snappySpec(false))
         }
     }
+    val pillEnter = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(AgxMotion.ondaSpec(false)) +
+                slideInVertically(AgxMotion.ondaSpec(false)) { it / 2 } +
+                scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.85f)
+        }
+    }
+    val pillExit = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(AgxMotion.snappySpec(false)) +
+                slideOutVertically(AgxMotion.snappySpec(false)) { it / 2 } +
+                scaleOut(AgxMotion.snappySpec(false), targetScale = 0.85f)
+        }
+    }
 
-    OpticalBackdrop(
-        modifier = modifier.fillMaxSize(),
-        wallpaperOpacity = wallpaperOpacity,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
-            ChatTopBar(
-                title = sessionTitle.ifBlank { "AntiGravityX" },
-                workspaceCwd = workspaceCwd,
-                connectionState = connectionState,
-                turnState = turnState,
-                onOpenDrawer = onOpenDrawer,
-            )
-
-            AnimatedVisibility(
-                visible = connectionState !is ConnectionState.Ready,
-                enter = bannerEnter,
-                exit = bannerExit,
+    CompositionLocalProvider(LocalAgxBackdropState provides backdropState) {
+        Box(modifier = modifier.fillMaxSize()) {
+            // LAYER 1: Full-screen scrollable canvas recorded into backdropState for Onda frosted mist sampling.
+            OpticalBackdrop(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .agxBlurSource(backdropState),
+                wallpaperOpacity = wallpaperOpacity,
             ) {
-                ConnectionBanner(
-                    state = lastNonReadyState,
-                    onWakeTermux = onWakeTermux,
-                    onSignInWithGoogle = onSignInWithGoogle,
-                    onRetryConnection = onRetryConnection,
-                    modifier = Modifier.padding(
-                        horizontal = AgxSpacing.md,
-                        vertical = AgxSpacing.xs,
-                    ),
-                )
+                AnimatedContent(
+                    targetState = messages.isEmpty(),
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(AgxMotion.standardSpec(false)) +
+                                scaleIn(AgxMotion.standardSpec(false), initialScale = 0.985f)) togetherWith
+                                (fadeOut(AgxMotion.snappySpec(false)) +
+                                    scaleOut(AgxMotion.snappySpec(false), targetScale = 0.985f))
+                        }
+                    },
+                    contentKey = { it },
+                    label = "chat_workspace_content_switch",
+                ) { isEmpty ->
+                    if (isEmpty) {
+                        EmptyWorkspaceBody(
+                            workspaceCwd = workspaceCwd,
+                            connectionState = connectionState,
+                            selectedModel = selectedModel,
+                            overviewStats = overviewStats,
+                            selectedRange = selectedStatsRange,
+                            onSelectRange = onSelectStatsRange,
+                            onSelectStarterPrompt = onComposerTextChange,
+                            isStatsLoading = isStatsLoading,
+                            topPadding = topContentPadding,
+                            bottomPadding = bottomContentPadding,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        ChatTimeline(
+                            messages = messages,
+                            activeSessionId = activeSessionId,
+                            topPadding = topContentPadding,
+                            bottomPadding = bottomContentPadding,
+                            imeBottomPx = imeBottomPx,
+                            scrollToLatestSignal = scrollToLatestSignal,
+                            onCanScrollForwardChange = { showScrollToBottom = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
 
-            AnimatedContent(
-                targetState = messages.isEmpty(),
+            // Soft Onda progressive mist scrims behind top header and bottom floating dock.
+            AgxProgressiveGlassScrim(
+                topToBottom = true,
+                scrimColor = colors.canvas,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                transitionSpec = {
-                    if (reducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(AgxMotion.standardSpec(false)) +
-                            scaleIn(AgxMotion.standardSpec(false), initialScale = 0.985f)) togetherWith
-                            (fadeOut(AgxMotion.snappySpec(false)) +
-                                scaleOut(AgxMotion.snappySpec(false), targetScale = 0.985f))
-                    }
-                },
-                contentKey = { it },
-                label = "chat_workspace_content_switch",
-            ) { isEmpty ->
-                if (isEmpty) {
-                    EmptyWorkspaceBody(
-                        workspaceCwd = workspaceCwd,
-                        connectionState = connectionState,
-                        selectedModel = selectedModel,
-                        overviewStats = overviewStats,
-                        selectedRange = selectedStatsRange,
-                        onSelectRange = onSelectStatsRange,
-                        onSelectStarterPrompt = onComposerTextChange,
-                        isStatsLoading = isStatsLoading,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    ChatTimeline(
-                        messages = messages,
-                        activeSessionId = activeSessionId,
-                        modifier = Modifier.fillMaxSize(),
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(topContentPadding + 14.dp),
+            )
+            AgxProgressiveGlassScrim(
+                topToBottom = false,
+                scrimColor = colors.canvas,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomContentPadding + 18.dp),
+            )
+
+            // LAYER 2: Floating frosted top header + connection banner.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { topOverlayHeightPx = it.height },
+            ) {
+                ChatTopBar(
+                    title = sessionTitle.ifBlank { "AntiGravityX" },
+                    workspaceCwd = workspaceCwd,
+                    connectionState = connectionState,
+                    turnState = turnState,
+                    onOpenDrawer = onOpenDrawer,
+                )
+
+                AnimatedVisibility(
+                    visible = connectionState !is ConnectionState.Ready,
+                    enter = bannerEnter,
+                    exit = bannerExit,
+                ) {
+                    ConnectionBanner(
+                        state = lastNonReadyState,
+                        onWakeTermux = onWakeTermux,
+                        onSignInWithGoogle = onSignInWithGoogle,
+                        onRetryConnection = onRetryConnection,
+                        modifier = Modifier.padding(
+                            horizontal = AgxSpacing.md,
+                            vertical = AgxSpacing.xs,
+                        ),
                     )
                 }
             }
 
-            ComposerBar(
-                text = composerText,
-                onTextChange = onComposerTextChange,
-                onSend = onSendPrompt,
-                onCancel = onCancelTurn,
-                turnState = turnState,
-                contextUsage = contextUsage,
-                selectedModel = selectedModel,
-                selectedEffort = selectedEffort,
-                agentMode = agentMode,
-                onOpenModelPicker = onOpenModelPicker,
-                onCycleAgentMode = onCycleAgentMode,
-                availableCommands = availableCommands,
-                isSendEnabled = connectionState is ConnectionState.Ready,
-                onQuickCompact = onQuickCompact,
-                isModelPickerOpen = isModelPickerOpen,
-                pendingAttachments = pendingAttachments,
-                onAttachImages = onAttachImages,
-                onPasteImage = onPasteImage,
-                onRemoveAttachment = onRemoveAttachment,
-                quotaBuckets = quotaBuckets,
-                isQuotaLoading = isQuotaLoading,
-                onRefreshQuota = onRefreshQuota,
-            )
+            // LAYER 3: Anchored Latest pill + floating Onda frosted ComposerBar.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .graphicsLayer { clip = false },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AnimatedVisibility(
+                    visible = showScrollToBottom && messages.isNotEmpty(),
+                    enter = pillEnter,
+                    exit = pillExit,
+                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                ) {
+                    ScrollToBottomPill(
+                        reducedMotion = reducedMotion,
+                        containerColor = colors.surfaceGlassElevated,
+                        contentColor = colors.textPrimary,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scrollToLatestSignal += 1
+                        },
+                    )
+                }
+
+                ComposerBar(
+                    text = composerText,
+                    onTextChange = onComposerTextChange,
+                    onSend = onSendPrompt,
+                    onCancel = onCancelTurn,
+                    turnState = turnState,
+                    contextUsage = contextUsage,
+                    selectedModel = selectedModel,
+                    selectedEffort = selectedEffort,
+                    agentMode = agentMode,
+                    onOpenModelPicker = onOpenModelPicker,
+                    onCycleAgentMode = onCycleAgentMode,
+                    availableCommands = availableCommands,
+                    isSendEnabled = connectionState is ConnectionState.Ready,
+                    onQuickCompact = onQuickCompact,
+                    isModelPickerOpen = isModelPickerOpen,
+                    pendingAttachments = pendingAttachments,
+                    onAttachImages = onAttachImages,
+                    onPasteImage = onPasteImage,
+                    onRemoveAttachment = onRemoveAttachment,
+                    quotaBuckets = quotaBuckets,
+                    isQuotaLoading = isQuotaLoading,
+                    onRefreshQuota = onRefreshQuota,
+                    onDockHeightChanged = { composerDockHeightPx = it },
+                )
+            }
         }
     }
 }
@@ -370,6 +475,7 @@ private fun ChatTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -509,8 +615,9 @@ private fun ConnectionBanner(
     OpticalSurface(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = AgxRadius.md,
-        blurRadius = 0.dp,
-        elevation = 0.dp,
+        blurRadius = 20.dp,
+        elevation = AgxElevation.card,
+        frostedBackdrop = true,
         contentPadding = PaddingValues(AgxSpacing.md),
     ) {
         Column(
@@ -589,6 +696,8 @@ private fun EmptyWorkspaceBody(
     onSelectRange: (StatsRange) -> Unit,
     onSelectStarterPrompt: (String) -> Unit,
     isStatsLoading: Boolean,
+    topPadding: androidx.compose.ui.unit.Dp = AgxSpacing.sm,
+    bottomPadding: androidx.compose.ui.unit.Dp = AgxSpacing.sm,
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
@@ -608,8 +717,8 @@ private fun EmptyWorkspaceBody(
                 .padding(
                     start = AgxSpacing.md,
                     end = AgxSpacing.md,
-                    top = AgxSpacing.sm,
-                    bottom = AgxSpacing.sm,
+                    top = topPadding,
+                    bottom = bottomPadding,
                 ),
             verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
         ) {
@@ -885,13 +994,14 @@ private fun StarterPromptChip(
 private fun ChatTimeline(
     messages: ImmutableList<ChatMessage>,
     activeSessionId: String?,
+    topPadding: androidx.compose.ui.unit.Dp = AgxSpacing.xs,
+    bottomPadding: androidx.compose.ui.unit.Dp = AgxSpacing.lg,
+    imeBottomPx: Int = 0,
+    scrollToLatestSignal: Int = 0,
+    onCanScrollForwardChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
 
@@ -900,10 +1010,24 @@ private fun ChatTimeline(
     var pendingSessionScroll by remember(activeSessionId) { mutableStateOf(true) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var lastViewportHeightPx by remember { mutableIntStateOf(0) }
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
 
     val showScrollToBottom by remember(listState) {
         derivedStateOf { listState.canScrollForward }
+    }
+
+    LaunchedEffect(showScrollToBottom, activeSessionId) {
+        onCanScrollForwardChange(showScrollToBottom)
+    }
+
+    LaunchedEffect(scrollToLatestSignal) {
+        if (scrollToLatestSignal > 0 && messages.isNotEmpty()) {
+            userPinnedToBottom = true
+            if (reducedMotion) {
+                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            } else {
+                listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            }
+        }
     }
 
     LaunchedEffect(listState, activeSessionId) {
@@ -950,100 +1074,35 @@ private fun ChatTimeline(
         }
     }
 
-    val pillEnter = remember(reducedMotion) {
-        if (reducedMotion) {
-            EnterTransition.None
-        } else {
-            fadeIn(AgxMotion.ondaSpec(false)) +
-                slideInVertically(AgxMotion.ondaSpec(false)) { it / 2 } +
-                scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.85f)
-        }
-    }
-    val pillExit = remember(reducedMotion) {
-        if (reducedMotion) {
-            ExitTransition.None
-        } else {
-            fadeOut(AgxMotion.snappySpec(false)) +
-                slideOutVertically(AgxMotion.snappySpec(false)) { it / 2 } +
-                scaleOut(AgxMotion.snappySpec(false), targetScale = 0.85f)
-        }
-    }
-
-    Box(
-        modifier = modifier.onSizeChanged { viewportHeightPx = it.height },
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportHeightPx = it.height },
+        contentPadding = PaddingValues(
+            start = AgxSpacing.md,
+            end = AgxSpacing.md,
+            top = topPadding,
+            bottom = bottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    val fadeHeight = 20.dp.toPx().coerceAtMost(size.height * 0.15f)
-                    if (fadeHeight > 1f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(Color.Black, Color.Transparent),
-                                startY = size.height - fadeHeight,
-                                endY = size.height,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                },
-            contentPadding = PaddingValues(
-                start = AgxSpacing.md,
-                end = AgxSpacing.md,
-                top = AgxSpacing.xs,
-                bottom = AgxSpacing.lg,
-            ),
-            verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
-        ) {
-            items(
-                items = messages,
-                key = { it.id },
-                contentType = { it.role },
-            ) { message ->
-                Box(
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = null,
-                        placementSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
-                        fadeOutSpec = null,
-                    ),
-                ) {
-                    OndaMessageReveal(key = message.id) {
-                        ChatMessageRow(message = message)
-                    }
+        items(
+            items = messages,
+            key = { it.id },
+            contentType = { it.role },
+        ) { message ->
+            Box(
+                modifier = Modifier.animateItem(
+                    fadeInSpec = null,
+                    placementSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                    fadeOutSpec = null,
+                ),
+            ) {
+                OndaMessageReveal(key = message.id) {
+                    ChatMessageRow(message = message)
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = showScrollToBottom && messages.isNotEmpty(),
-            enter = pillEnter,
-            exit = pillExit,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = AgxSpacing.sm),
-        ) {
-            ScrollToBottomPill(
-                reducedMotion = reducedMotion,
-                containerColor = colors.surfaceGlassElevated,
-                contentColor = colors.textPrimary,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    userPinnedToBottom = true
-                    scope.launch {
-                        if (messages.isNotEmpty()) {
-                            if (reducedMotion) {
-                                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                            } else {
-                                listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                            }
-                        }
-                    }
-                },
-            )
         }
     }
 }
@@ -1079,8 +1138,10 @@ private fun ScrollToBottomPill(
                 onClick = onClick,
             ),
         cornerRadius = AgxRadius.pill,
+        blurRadius = 20.dp,
         elevation = AgxElevation.floating,
         elevated = true,
+        frostedBackdrop = true,
         containerColor = containerColor,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {

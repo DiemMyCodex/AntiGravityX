@@ -220,7 +220,7 @@ fun ContextVial(
     Box(
         modifier = modifier
             .defaultMinSize(
-                minWidth = 44.dp,
+                minWidth = if (compactInline) 40.dp else AgxSpacing.minTapTarget,
                 minHeight = if (compactInline) 44.dp else AgxSpacing.minTapTarget,
             )
             .semantics { contentDescription = accessibilityLabel }
@@ -249,9 +249,9 @@ fun ContextVial(
                     .clip(pillShape)
                     .background(triggerBgColor)
                     .border(width = 1.dp, color = triggerBorderColor, shape = pillShape)
-                    .padding(horizontal = 7.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Canvas(modifier = Modifier.size(13.dp)) {
                     val strokePx = 2.dp.toPx()

@@ -165,8 +165,10 @@ fun SlashCommandPopup(
     OpticalSurface(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = AgxRadius.lg,
+        blurRadius = 22.dp,
         elevation = AgxElevation.floating,
         elevated = true,
+        frostedBackdrop = true,
     ) {
         Column(
             modifier = Modifier
