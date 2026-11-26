@@ -1,0 +1,381 @@
+package dev.antigravityx.model
+
+import androidx.compose.runtime.Immutable
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+const val DEFAULT_MAX_CONTEXT_TOKENS: Long = 512_000L
+
+@Immutable
+sealed interface ConnectionState {
+    data object Disconnected : ConnectionState
+    data object WakingTermux : ConnectionState
+    data object Connecting : ConnectionState
+
+    @Immutable
+    data class AuthRequired(val url: String) : ConnectionState
+
+    data object Ready : ConnectionState
+
+    @Immutable
+    data class Error(val code: String, val message: String) : ConnectionState
+}
+
+@Immutable
+sealed interface TurnState {
+    data object Idle : TurnState
+    data object Thinking : TurnState
+    data object Streaming : TurnState
+    data object WaitingApproval : TurnState
+
+    @Immutable
+    data class Error(val message: String = "") : TurnState
+
+    val isActive: Boolean
+        get() = this == Thinking || this == Streaming || this == WaitingApproval
+
+    val isStreaming: Boolean
+        get() = this == Streaming
+}
+
+@Immutable
+enum class ThemePreset(
+    val displayName: String,
+    val isDark: Boolean,
+) {
+    CrystalLight("Crystal Light", isDark = false),
+    AlbumWarm("Album Warm", isDark = false),
+    ObsidianDark("Obsidian Dark", isDark = true),
+    CharcoalWarm("Charcoal Warm", isDark = true),
+}
+
+@Immutable
+enum class EffortLevel(
+    val wireValue: String,
+    val label: String,
+    val stepIndex: Int,
+) {
+    LOW("low", "Low", 0),
+    MEDIUM("medium", "Medium", 1),
+    HIGH("high", "High", 2),
+    XHIGH("xhigh", "XHigh", 3),
+    MAX("max", "Max", 4);
+
+    companion object {
+        fun fromWireValue(value: String?): EffortLevel {
+            if (value.isNullOrBlank()) return MEDIUM
+            return entries.firstOrNull {
+                it.wireValue.equals(value.trim(), ignoreCase = true) ||
+                    it.name.equals(value.trim(), ignoreCase = true)
+            } ?: MEDIUM
+        }
+
+        fun fromStepIndex(index: Int): EffortLevel {
+            val clamped = index.coerceIn(0, entries.lastIndex)
+            return entries[clamped]
+        }
+    }
+}
+
+@Immutable
+enum class AgentMode(
+    val wireValue: String,
+    val label: String,
+) {
+    DEFAULT("default", "Default"),
+    ACCEPT_EDITS("accept_edits", "Accept Edits"),
+    AUTO("auto", "Auto"),
+    PLAN("plan", "Plan");
+
+    companion object {
+        fun fromWireValue(value: String?): AgentMode {
+            if (value.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull {
+                it.wireValue.equals(value.trim(), ignoreCase = true) ||
+                    it.name.equals(value.trim(), ignoreCase = true)
+            } ?: DEFAULT
+        }
+    }
+}
+
+@Immutable
+@Serializable
+data class HealthStatus(
+    val ok: Boolean = false,
+    val agyVersion: String = "",
+    val protocolVersion: Int = 1,
+    val authenticated: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class AuthLoginResponse(
+    val status: String = "pending",
+    val url: String = "",
+)
+
+@Immutable
+@Serializable
+data class ModelInfo(
+    val id: String,
+    val label: String,
+    val family: String = "",
+    val effort: String = EffortLevel.MEDIUM.wireValue,
+    val badge: String? = null,
+) {
+    val defaultEffort: EffortLevel
+        get() = EffortLevel.fromWireValue(effort)
+}
+
+@Serializable
+data class ModelsResponseDto(
+    val models: List<ModelInfo> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class HeatmapCell(
+    val date: String,
+    val tokens: Long = 0L,
+    val level: Int = 0,
+) {
+    val clampedLevel: Int
+        get() = level.coerceIn(0, 4)
+}
+
+@Immutable
+data class OverviewStats(
+    val conversations: Int = 0,
+    val messages: Int = 0,
+    val totalTokens: Long = 0L,
+    val activeDays: Int = 0,
+    val cacheHitRate: Double = 0.0,
+    val topModel: String = "",
+    val heatmap: ImmutableList<HeatmapCell> = persistentListOf(),
+    val bookEquivalent: Double = 0.0,
+)
+
+@Serializable
+data class OverviewStatsDto(
+    val conversations: Int = 0,
+    val messages: Int = 0,
+    val totalTokens: Long = 0L,
+    val activeDays: Int = 0,
+    val cacheHitRate: Double = 0.0,
+    val topModel: String = "",
+    val heatmap: List<HeatmapCell> = emptyList(),
+    val bookEquivalent: Double = 0.0,
+) {
+    fun toDomain(): OverviewStats = OverviewStats(
+        conversations = conversations,
+        messages = messages,
+        totalTokens = totalTokens,
+        activeDays = activeDays,
+        cacheHitRate = cacheHitRate,
+        topModel = topModel,
+        heatmap = heatmap.toImmutableList(),
+        bookEquivalent = bookEquivalent,
+    )
+}
+
+@Immutable
+@Serializable
+data class SessionSummary(
+    val sessionId: String,
+    val cwd: String = "",
+    val title: String = "",
+    val updatedAt: String = "",
+)
+
+@Immutable
+enum class ToolCallStatus(val wireValue: String) {
+    RUNNING("running"),
+    COMPLETED("completed"),
+    FAILED("failed"),
+    DENIED("denied"),
+    PENDING_APPROVAL("pending_approval");
+
+    companion object {
+        fun fromWireValue(value: String?): ToolCallStatus {
+            if (value.isNullOrBlank()) return RUNNING
+            return entries.firstOrNull {
+                it.wireValue.equals(value.trim(), ignoreCase = true) ||
+                    it.name.equals(value.trim(), ignoreCase = true)
+            } ?: RUNNING
+        }
+    }
+}
+
+@Immutable
+data class ToolCallItem(
+    val callId: String,
+    val name: String,
+    val title: String = "",
+    val argumentsSummary: String = "",
+    val output: String = "",
+    val diff: String? = null,
+    val status: ToolCallStatus = ToolCallStatus.RUNNING,
+    val isError: Boolean = false,
+)
+
+@Immutable
+enum class PermissionDecision(val wireValue: String) {
+    APPROVE_ONCE("approve_once"),
+    APPROVE_SESSION("approve_session"),
+    DENY("deny"),
+}
+
+@Immutable
+@Serializable
+data class PermissionOption(
+    val optionId: String,
+    val label: String,
+    val kind: String = "",
+)
+
+@Immutable
+data class PermissionRequest(
+    val requestId: String,
+    val sessionId: String = "",
+    val toolCallId: String = "",
+    val toolName: String,
+    val summary: String = "",
+    val commandOrPath: String = "",
+    val diff: String? = null,
+    val options: ImmutableList<PermissionOption> = persistentListOf(),
+)
+
+@Immutable
+enum class MessageRole {
+    USER,
+    ASSISTANT,
+    SYSTEM,
+}
+
+@Immutable
+data class UnknownEventRecord(
+    val rawType: String,
+    val payload: String,
+)
+
+@Immutable
+data class ChatMessage(
+    val id: String,
+    val role: MessageRole,
+    val text: String = "",
+    val thought: String = "",
+    val isThoughtComplete: Boolean = true,
+    val toolCalls: ImmutableList<ToolCallItem> = persistentListOf(),
+    val unknownEvents: ImmutableList<UnknownEventRecord> = persistentListOf(),
+    val timestampMs: Long = 0L,
+    val isStreaming: Boolean = false,
+    val isError: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class ContextUsage(
+    @SerialName("inputTokens")
+    val inputTokens: Long = 0L,
+    @SerialName("cacheReadTokens")
+    val cacheReadTokens: Long = 0L,
+    @SerialName("outputTokens")
+    val outputTokens: Long = 0L,
+    @SerialName("totalTokens")
+    val totalTokens: Long = 0L,
+    @SerialName("maxTokens")
+    val maxTokens: Long = DEFAULT_MAX_CONTEXT_TOKENS,
+) {
+    val usedTokens: Long
+        get() = if (totalTokens > 0L) totalTokens else (inputTokens + cacheReadTokens + outputTokens).coerceAtLeast(0L)
+
+    val fillFraction: Float
+        get() = if (maxTokens <= 0L) 0f else (usedTokens.toFloat() / maxTokens.toFloat()).coerceIn(0f, 1f)
+
+    val percent: Int
+        get() = (fillFraction * 100f).toInt().coerceIn(0, 100)
+}
+
+@Immutable
+sealed interface BridgeEvent {
+    @Immutable
+    data class StateSync(
+        val sessionId: String? = null,
+        val cwd: String = "",
+        val modelId: String = "",
+        val effort: EffortLevel = EffortLevel.MEDIUM,
+        val mode: AgentMode = AgentMode.DEFAULT,
+        val authenticated: Boolean = false,
+        val agyVersion: String = "",
+        val sessions: ImmutableList<SessionSummary> = persistentListOf(),
+    ) : BridgeEvent
+
+    @Immutable
+    data class ThoughtDelta(
+        val sessionId: String = "",
+        val messageId: String = "",
+        val delta: String,
+    ) : BridgeEvent
+
+    @Immutable
+    data class TextDelta(
+        val sessionId: String = "",
+        val messageId: String = "",
+        val delta: String,
+    ) : BridgeEvent
+
+    @Immutable
+    data class ToolCall(
+        val sessionId: String = "",
+        val item: ToolCallItem,
+    ) : BridgeEvent
+
+    @Immutable
+    data class ToolResult(
+        val sessionId: String = "",
+        val callId: String,
+        val output: String = "",
+        val diff: String? = null,
+        val isError: Boolean = false,
+        val status: ToolCallStatus = if (isError) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED,
+    ) : BridgeEvent
+
+    @Immutable
+    data class PermissionRequestEvent(
+        val request: PermissionRequest,
+    ) : BridgeEvent
+
+    @Immutable
+    data class ContextUsageEvent(
+        val sessionId: String = "",
+        val usage: ContextUsage,
+    ) : BridgeEvent
+
+    @Immutable
+    data class TurnDone(
+        val sessionId: String = "",
+        val stopReason: String = "end_turn",
+        val usage: ContextUsage? = null,
+    ) : BridgeEvent
+
+    @Immutable
+    data class SessionsUpdated(
+        val sessions: ImmutableList<SessionSummary>,
+    ) : BridgeEvent
+
+    @Immutable
+    data class BridgeError(
+        val code: String = "bridge_error",
+        val message: String,
+        val recoverable: Boolean = true,
+    ) : BridgeEvent
+
+    @Immutable
+    data class UnknownEvent(
+        val rawType: String,
+        val payload: String,
+    ) : BridgeEvent
+}

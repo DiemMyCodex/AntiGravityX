@@ -1,0 +1,680 @@
+package dev.antigravityx.data
+
+import dev.antigravityx.model.AgentMode
+import dev.antigravityx.model.AuthLoginResponse
+import dev.antigravityx.model.BridgeEvent
+import dev.antigravityx.model.ConnectionState
+import dev.antigravityx.model.ContextUsage
+import dev.antigravityx.model.DEFAULT_MAX_CONTEXT_TOKENS
+import dev.antigravityx.model.EffortLevel
+import dev.antigravityx.model.HealthStatus
+import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.ModelsResponseDto
+import dev.antigravityx.model.OverviewStats
+import dev.antigravityx.model.OverviewStatsDto
+import dev.antigravityx.model.PermissionDecision
+import dev.antigravityx.model.PermissionOption
+import dev.antigravityx.model.PermissionRequest
+import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.model.ToolCallItem
+import dev.antigravityx.model.ToolCallStatus
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.Closeable
+import java.io.IOException
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.min
+
+object BridgeProtocol {
+    const val LOOPBACK_HOST: String = "127.0.0.1"
+    const val DEFAULT_PORT: Int = 47291
+    const val TOKEN_HEADER: String = "X-AGX-Token"
+    const val TOKEN_QUERY_PARAM: String = "token"
+
+    val json: Json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val tokenRedactionRegex = Regex("(?i)(token|x-agx-token|authorization|bearer)([=:\\s]+)([^\\s&\"']+)")
+
+    fun redactSecrets(input: String?): String {
+        if (input.isNullOrEmpty()) return ""
+        return tokenRedactionRegex.replace(input) { match ->
+            "${match.groupValues[1]}${match.groupValues[2]}[REDACTED]"
+        }
+    }
+
+    fun parseHealth(rawJson: String): HealthStatus =
+        json.decodeFromString(HealthStatus.serializer(), rawJson)
+
+    fun parseModels(rawJson: String): ImmutableList<ModelInfo> {
+        val trimmed = rawJson.trim()
+        if (trimmed.startsWith("[")) {
+            val array = json.parseToJsonElement(trimmed) as? JsonArray ?: return persistentListOf()
+            return array.mapNotNull { elem ->
+                runCatching { json.decodeFromJsonElement(ModelInfo.serializer(), elem) }.getOrNull()
+            }.toImmutableList()
+        }
+        return json.decodeFromString(ModelsResponseDto.serializer(), trimmed).models.toImmutableList()
+    }
+
+    fun parseStats(rawJson: String): OverviewStats =
+        json.decodeFromString(OverviewStatsDto.serializer(), rawJson).toDomain()
+
+    fun parseAuthLogin(rawJson: String): AuthLoginResponse =
+        json.decodeFromString(AuthLoginResponse.serializer(), rawJson)
+
+    fun parseEvent(rawJson: String): BridgeEvent {
+        val rootElement = runCatching { json.parseToJsonElement(rawJson) }.getOrNull()
+            ?: return BridgeEvent.UnknownEvent(rawType = "malformed.json", payload = rawJson)
+
+        val root = rootElement as? JsonObject
+            ?: return BridgeEvent.UnknownEvent(rawType = "non.object", payload = rawJson)
+
+        val eventType = root.stringOf("type", "event", "method")
+            ?: return BridgeEvent.UnknownEvent(rawType = "missing.type", payload = rawJson)
+
+        val body = (root["payload"] as? JsonObject)
+            ?: (root["data"] as? JsonObject)
+            ?: root
+
+        return when (eventType) {
+            "state.sync" -> parseStateSync(root, body)
+            "thought.delta" -> BridgeEvent.ThoughtDelta(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                messageId = body.stringOf("messageId", "message_id") ?: root.stringOf("messageId", "message_id").orEmpty(),
+                delta = body.stringOf("delta", "text", "thought", "content").orEmpty(),
+            )
+            "text.delta" -> BridgeEvent.TextDelta(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                messageId = body.stringOf("messageId", "message_id") ?: root.stringOf("messageId", "message_id").orEmpty(),
+                delta = body.stringOf("delta", "text", "content").orEmpty(),
+            )
+            "tool.call" -> parseToolCall(root, body)
+            "tool.result" -> parseToolResult(root, body)
+            "permission.request" -> parsePermissionRequest(root, body)
+            "context.usage" -> BridgeEvent.ContextUsageEvent(
+                sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                usage = parseContextUsage(body),
+            )
+            "turn.done" -> {
+                val usageObj = (body["usage"] as? JsonObject) ?: (root["usage"] as? JsonObject)
+                BridgeEvent.TurnDone(
+                    sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+                    stopReason = body.stringOf("stopReason", "stop_reason", "reason") ?: "end_turn",
+                    usage = usageObj?.let(::parseContextUsage),
+                )
+            }
+            "session.list", "sessions.list" -> {
+                val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
+                BridgeEvent.SessionsUpdated(sessions = sessions)
+            }
+            "error" -> BridgeEvent.BridgeError(
+                code = body.stringOf("code") ?: root.stringOf("code") ?: "bridge_error",
+                message = redactSecrets(body.stringOf("message", "error") ?: root.stringOf("message") ?: "Unknown bridge error"),
+                recoverable = body.boolOf("recoverable") ?: true,
+            )
+            "unknown.event" -> BridgeEvent.UnknownEvent(
+                rawType = body.stringOf("rawType", "raw_type", "method", "originalType")
+                    ?: root.stringOf("rawType", "raw_type", "method", "originalType")
+                    ?: "unknown.event",
+                payload = body.stringOf("payload")
+                    ?: root.stringOf("payload")
+                    ?: root["payload"]?.toString()
+                    ?: body["raw"]?.toString()
+                    ?: rawJson,
+            )
+            else -> BridgeEvent.UnknownEvent(
+                rawType = eventType,
+                payload = rawJson,
+            )
+        }
+    }
+
+    fun encodeCommand(type: String, payload: JsonObject = buildJsonObject {}): String {
+        val envelope = buildJsonObject {
+            put("type", type)
+            for ((key, value) in payload) {
+                if (key != "type") {
+                    put(key, value)
+                }
+            }
+        }
+        return envelope.toString()
+    }
+
+    private fun parseStateSync(root: JsonObject, body: JsonObject): BridgeEvent.StateSync {
+        val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
+        return BridgeEvent.StateSync(
+            sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id"),
+            cwd = body.stringOf("cwd").orEmpty(),
+            modelId = body.stringOf("modelId", "model_id", "model").orEmpty(),
+            effort = EffortLevel.fromWireValue(body.stringOf("effort", "reasoningEffort", "reasoning_effort")),
+            mode = AgentMode.fromWireValue(body.stringOf("mode", "agentMode", "agent_mode")),
+            authenticated = body.boolOf("authenticated") ?: false,
+            agyVersion = body.stringOf("agyVersion", "agy_version").orEmpty(),
+            sessions = sessions,
+        )
+    }
+
+    private fun parseToolCall(root: JsonObject, body: JsonObject): BridgeEvent.ToolCall {
+        val callId = body.stringOf("callId", "call_id", "toolCallId", "id").orEmpty()
+        val name = body.stringOf("name", "toolName", "tool_name", "tool") ?: "tool"
+        val argsElem = body["arguments"] ?: body["args"] ?: body["input"]
+        val argsSummary = body.stringOf("argumentsSummary", "arguments_summary", "summary")
+            ?: argsElem?.let { if (it is JsonPrimitive) it.contentOrNull.orEmpty() else it.toString() }.orEmpty()
+        val status = ToolCallStatus.fromWireValue(body.stringOf("status"))
+        return BridgeEvent.ToolCall(
+            sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+            item = ToolCallItem(
+                callId = callId,
+                name = name,
+                title = body.stringOf("title").orEmpty(),
+                argumentsSummary = argsSummary,
+                output = body.stringOf("output").orEmpty(),
+                diff = body.stringOf("diff"),
+                status = status,
+                isError = body.boolOf("isError", "is_error") ?: (status == ToolCallStatus.FAILED),
+            ),
+        )
+    }
+
+    private fun parseToolResult(root: JsonObject, body: JsonObject): BridgeEvent.ToolResult {
+        val isError = body.boolOf("isError", "is_error") ?: false
+        val statusStr = body.stringOf("status")
+        val status = if (statusStr != null) {
+            ToolCallStatus.fromWireValue(statusStr)
+        } else if (isError) {
+            ToolCallStatus.FAILED
+        } else {
+            ToolCallStatus.COMPLETED
+        }
+        return BridgeEvent.ToolResult(
+            sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+            callId = body.stringOf("callId", "call_id", "toolCallId", "id").orEmpty(),
+            output = body.stringOf("output", "result", "content").orEmpty(),
+            diff = body.stringOf("diff"),
+            isError = isError,
+            status = status,
+        )
+    }
+
+    private fun parsePermissionRequest(root: JsonObject, body: JsonObject): BridgeEvent.PermissionRequestEvent {
+        val toolCallObj = body["toolCall"] as? JsonObject
+        val optionsArray = body["options"] as? JsonArray
+        val options = optionsArray?.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val optionId = obj.stringOf("optionId", "option_id", "id") ?: return@mapNotNull null
+            PermissionOption(
+                optionId = optionId,
+                label = obj.stringOf("label", "name") ?: optionId,
+                kind = obj.stringOf("kind").orEmpty(),
+            )
+        }?.toImmutableList() ?: persistentListOf()
+
+        val request = PermissionRequest(
+            requestId = body.stringOf("requestId", "request_id", "id").orEmpty(),
+            sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
+            toolCallId = body.stringOf("toolCallId", "tool_call_id")
+                ?: toolCallObj?.stringOf("toolCallId", "callId", "id").orEmpty(),
+            toolName = body.stringOf("toolName", "tool_name", "name", "tool")
+                ?: toolCallObj?.stringOf("title", "name", "kind")
+                ?: "tool",
+            summary = body.stringOf("summary", "description", "message")
+                ?: toolCallObj?.stringOf("title").orEmpty(),
+            commandOrPath = body.stringOf("commandOrPath", "command", "path").orEmpty(),
+            diff = body.stringOf("diff"),
+            options = options,
+        )
+        return BridgeEvent.PermissionRequestEvent(request = request)
+    }
+
+    private fun parseContextUsage(obj: JsonObject): ContextUsage {
+        val input = obj.longOf("inputTokens", "input_tokens") ?: 0L
+        val cacheRead = obj.longOf("cacheReadTokens", "cache_read_tokens") ?: 0L
+        val output = obj.longOf("outputTokens", "output_tokens") ?: 0L
+        val total = obj.longOf("totalTokens", "total_tokens") ?: (input + cacheRead + output)
+        val max = obj.longOf("maxTokens", "max_tokens") ?: DEFAULT_MAX_CONTEXT_TOKENS
+        return ContextUsage(
+            inputTokens = input,
+            cacheReadTokens = cacheRead,
+            outputTokens = output,
+            totalTokens = total,
+            maxTokens = max,
+        )
+    }
+
+    private fun parseSessionsArray(element: JsonElement?): ImmutableList<SessionSummary> {
+        val arr = element as? JsonArray ?: return persistentListOf()
+        return arr.mapNotNull { item ->
+            val obj = runCatching { item.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val sessionId = obj.stringOf("sessionId", "session_id", "id") ?: return@mapNotNull null
+            SessionSummary(
+                sessionId = sessionId,
+                cwd = obj.stringOf("cwd").orEmpty(),
+                title = obj.stringOf("title").orEmpty(),
+                updatedAt = obj.stringOf("updatedAt", "updated_at").orEmpty(),
+            )
+        }.toImmutableList()
+    }
+
+    private fun JsonObject.stringOf(vararg keys: String): String? {
+        for (key in keys) {
+            val primitive = this[key] as? JsonPrimitive ?: continue
+            val value = primitive.contentOrNull
+            if (value != null) return value
+        }
+        return null
+    }
+
+    private fun JsonObject.longOf(vararg keys: String): Long? {
+        for (key in keys) {
+            val primitive = this[key] as? JsonPrimitive ?: continue
+            val value = primitive.longOrNull ?: primitive.intOrNull?.toLong()
+            if (value != null) return value
+        }
+        return null
+    }
+
+    private fun JsonObject.boolOf(vararg keys: String): Boolean? {
+        for (key in keys) {
+            val primitive = this[key] as? JsonPrimitive ?: continue
+            val value = primitive.booleanOrNull
+            if (value != null) return value
+        }
+        return null
+    }
+}
+
+class BridgeClient(
+    token: String = "",
+    private val port: Int = BridgeProtocol.DEFAULT_PORT,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    httpClient: OkHttpClient? = null,
+) : Closeable {
+
+    init {
+        require(port in 1..65535) { "Bridge port must be between 1 and 65535" }
+    }
+
+    private val tokenRef = AtomicReference(token.trim())
+    private val shouldReconnect = AtomicBoolean(false)
+    private val isClosed = AtomicBoolean(false)
+    private val reconnectAttempt = AtomicInteger(0)
+    private val activeSocket = AtomicReference<WebSocket?>(null)
+    private val reconnectLock = Any()
+    private var reconnectJob: Job? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    private val baseHttpClient: OkHttpClient = httpClient ?: OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val wsHttpClient: OkHttpClient = baseHttpClient.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
+    private val _events = MutableSharedFlow<BridgeEvent>(
+        replay = 0,
+        extraBufferCapacity = 256,
+    )
+    val events: SharedFlow<BridgeEvent> = _events.asSharedFlow()
+
+    fun updateToken(newToken: String) {
+        tokenRef.set(newToken.trim())
+    }
+
+    fun buildHttpUrl(path: String, queryParams: Map<String, String> = emptyMap()): String {
+        val cleanPath = path.trimStart('/')
+        val builder = HttpUrl.Builder()
+            .scheme("http")
+            .host(BridgeProtocol.LOOPBACK_HOST)
+            .port(port)
+        if (cleanPath.isNotEmpty()) {
+            builder.addPathSegments(cleanPath)
+        }
+        for ((k, v) in queryParams) {
+            builder.addQueryParameter(k, v)
+        }
+        return builder.build().toString()
+    }
+
+    fun buildWebSocketUrl(): String {
+        val currentToken = tokenRef.get()
+        val base = "ws://${BridgeProtocol.LOOPBACK_HOST}:$port/ws"
+        return if (currentToken.isNotEmpty()) {
+            val encoded = URLEncoder.encode(currentToken, StandardCharsets.UTF_8.name())
+            "$base?${BridgeProtocol.TOKEN_QUERY_PARAM}=$encoded"
+        } else {
+            base
+        }
+    }
+
+    suspend fun fetchHealth(): Result<HealthStatus> = executeGet(
+        path = "health",
+        parser = BridgeProtocol::parseHealth,
+    )
+
+    suspend fun fetchModels(): Result<ImmutableList<ModelInfo>> = executeGet(
+        path = "models",
+        parser = BridgeProtocol::parseModels,
+    )
+
+    suspend fun fetchStats(days: Int = 30): Result<OverviewStats> {
+        val params = if (days > 0) mapOf("days" to days.toString()) else mapOf("days" to "0")
+        return executeGet(
+            path = "stats",
+            queryParams = params,
+            parser = BridgeProtocol::parseStats,
+        )
+    }
+
+    suspend fun startOAuthLogin(): Result<AuthLoginResponse> = withContext(ioDispatcher) {
+        runCatching {
+            val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/login"))
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            baseHttpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IOException("Bridge HTTP ${response.code} on /auth/login")
+                }
+                BridgeProtocol.parseAuthLogin(body)
+            }
+        }.recoverCatching { throw sanitizeThrowable(it) }
+    }
+
+    fun connectWebSocket() {
+        if (isClosed.get()) return
+        shouldReconnect.set(true)
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        if (activeSocket.get() != null) return
+        openWebSocketInternal()
+    }
+
+    fun disconnect() {
+        shouldReconnect.set(false)
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        reconnectAttempt.set(0)
+        activeSocket.getAndSet(null)?.close(1000, "Client disconnect")
+        _connectionState.value = ConnectionState.Disconnected
+    }
+
+    suspend fun sendPrompt(
+        sessionId: String?,
+        prompt: String,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
+    ): Boolean = sendWsCommand(
+        type = "session.prompt",
+        payload = buildJsonObject {
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+            put("prompt", prompt)
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
+        },
+    )
+
+    suspend fun cancelTurn(sessionId: String? = null): Boolean = sendWsCommand(
+        type = "session.cancel",
+        payload = buildJsonObject {
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+        },
+    )
+
+    suspend fun respondPermission(
+        requestId: String,
+        decision: PermissionDecision,
+        optionId: String? = null,
+        sessionId: String? = null,
+    ): Boolean = sendWsCommand(
+        type = "permission.respond",
+        payload = buildJsonObject {
+            put("requestId", requestId)
+            put("decision", decision.wireValue)
+            if (!optionId.isNullOrBlank()) put("optionId", optionId)
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+        },
+    )
+
+    suspend fun listSessions(cwd: String? = null): Boolean = sendWsCommand(
+        type = "session.list",
+        payload = buildJsonObject {
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        },
+    )
+
+    suspend fun newSession(
+        cwd: String? = null,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
+    ): Boolean = sendWsCommand(
+        type = "session.new",
+        payload = buildJsonObject {
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
+        },
+    )
+
+    suspend fun loadSession(
+        sessionId: String,
+        cwd: String? = null,
+    ): Boolean = sendWsCommand(
+        type = "session.load",
+        payload = buildJsonObject {
+            put("sessionId", sessionId)
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        },
+    )
+
+    suspend fun updateSessionConfig(
+        sessionId: String? = null,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
+    ): Boolean = sendWsCommand(
+        type = "session.config",
+        payload = buildJsonObject {
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
+        },
+    )
+
+    override fun close() {
+        if (!isClosed.compareAndSet(false, true)) return
+        disconnect()
+        scope.cancel()
+    }
+
+    private suspend fun <T> executeGet(
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        parser: (String) -> T,
+    ): Result<T> = withContext(ioDispatcher) {
+        runCatching {
+            val request = newAuthorizedRequestBuilder(buildHttpUrl(path, queryParams))
+                .get()
+                .build()
+            baseHttpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IOException("Bridge HTTP ${response.code} on /$path")
+                }
+                parser(body)
+            }
+        }.recoverCatching { throw sanitizeThrowable(it) }
+    }
+
+    private suspend fun sendWsCommand(type: String, payload: JsonObject): Boolean = withContext(ioDispatcher) {
+        val socket = activeSocket.get() ?: return@withContext false
+        val encoded = BridgeProtocol.encodeCommand(type, payload)
+        socket.send(encoded)
+    }
+
+    private fun openWebSocketInternal() {
+        if (isClosed.get() || !shouldReconnect.get()) return
+        _connectionState.value = ConnectionState.Connecting
+        val request = newAuthorizedRequestBuilder(buildWebSocketUrl()).build()
+        val socket = wsHttpClient.newWebSocket(request, socketListener)
+        val previous = activeSocket.getAndSet(socket)
+        previous?.cancel()
+    }
+
+    private val socketListener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (activeSocket.get() != webSocket) {
+                webSocket.close(1000, "Superseded")
+                return
+            }
+            reconnectAttempt.set(0)
+            _connectionState.value = ConnectionState.Ready
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (activeSocket.get() != webSocket) return
+            val event = BridgeProtocol.parseEvent(text)
+            if (event is BridgeEvent.StateSync && event.authenticated) {
+                _connectionState.value = ConnectionState.Ready
+            }
+            _events.tryEmit(event)
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, reason)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (!activeSocket.compareAndSet(webSocket, null)) return
+            if (shouldReconnect.get() && !isClosed.get()) {
+                scheduleReconnect(code = "ws_closed_$code", message = "Bridge connection closed")
+            } else {
+                _connectionState.value = ConnectionState.Disconnected
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (!activeSocket.compareAndSet(webSocket, null)) return
+            val httpCode = response?.code
+            if (httpCode == 401 || httpCode == 403) {
+                shouldReconnect.set(false)
+                _connectionState.value = ConnectionState.Error(
+                    code = "unauthorized",
+                    message = "Bridge rejected local session token",
+                )
+                return
+            }
+            val safeMessage = BridgeProtocol.redactSecrets(t.message).ifBlank { "Bridge unreachable on loopback" }
+            if (shouldReconnect.get() && !isClosed.get()) {
+                scheduleReconnect(code = "ws_failure", message = safeMessage)
+            } else {
+                _connectionState.value = ConnectionState.Error(code = "ws_failure", message = safeMessage)
+            }
+        }
+    }
+
+    private fun scheduleReconnect(code: String, message: String) {
+        val attempt = reconnectAttempt.getAndIncrement()
+        val delayMs = computeBackoffMs(attempt)
+        _connectionState.value = ConnectionState.Error(code = code, message = message)
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                delay(delayMs)
+                if (isActive && shouldReconnect.get() && !isClosed.get() && activeSocket.get() == null) {
+                    openWebSocketInternal()
+                }
+            }
+        }
+    }
+
+    private fun newAuthorizedRequestBuilder(url: String): Request.Builder {
+        val builder = Request.Builder().url(url)
+        val token = tokenRef.get()
+        if (token.isNotEmpty()) {
+            builder.header(BridgeProtocol.TOKEN_HEADER, token)
+        }
+        return builder
+    }
+
+    private fun sanitizeThrowable(throwable: Throwable): IOException {
+        val safeMessage = BridgeProtocol.redactSecrets(throwable.message).ifBlank { "Bridge request failed" }
+        return IOException(safeMessage)
+    }
+
+    companion object {
+        private const val INITIAL_BACKOFF_MS: Long = 1_000L
+        private const val MAX_BACKOFF_MS: Long = 30_000L
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun computeBackoffMs(attempt: Int): Long {
+            val safeAttempt = attempt.coerceIn(0, 10)
+            val multiplier = 1L shl safeAttempt
+            return min(INITIAL_BACKOFF_MS * multiplier, MAX_BACKOFF_MS)
+        }
+    }
+}

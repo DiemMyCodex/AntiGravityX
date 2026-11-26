@@ -1,0 +1,368 @@
+package dev.antigravityx.data
+
+import dev.antigravityx.model.AgentMode
+import dev.antigravityx.model.BridgeEvent
+import dev.antigravityx.model.EffortLevel
+import dev.antigravityx.model.PermissionDecision
+import dev.antigravityx.model.ToolCallStatus
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.URI
+
+class BridgeProtocolTest {
+
+    @Test
+    fun parseHealth_parsesValidPayloadAndIgnoresUnknownFields() {
+        val raw = """
+            {
+              "ok": true,
+              "agyVersion": "1.5.18",
+              "protocolVersion": 1,
+              "authenticated": true,
+              "futureFieldV159": "ignored"
+            }
+        """.trimIndent()
+
+        val health = BridgeProtocol.parseHealth(raw)
+
+        assertTrue(health.ok)
+        assertEquals("1.5.18", health.agyVersion)
+        assertEquals(1, health.protocolVersion)
+        assertTrue(health.authenticated)
+    }
+
+    @Test
+    fun parseModels_parsesLiveModelsWithBadgesAndUnknownKeys() {
+        val raw = """
+            {
+              "models": [
+                {
+                  "id": "gemini-2.5-pro",
+                  "label": "Gemini 2.5 Pro",
+                  "family": "gemini",
+                  "effort": "high",
+                  "badge": "New",
+                  "extraMeta": 42
+                },
+                {
+                  "id": "claude-sonnet-4",
+                  "label": "Claude Sonnet 4",
+                  "family": "claude",
+                  "effort": "xhigh",
+                  "badge": null
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val models = BridgeProtocol.parseModels(raw)
+
+        assertEquals(2, models.size)
+        assertEquals("gemini-2.5-pro", models[0].id)
+        assertEquals("New", models[0].badge)
+        assertEquals(EffortLevel.HIGH, models[0].defaultEffort)
+        assertEquals("claude-sonnet-4", models[1].id)
+        assertEquals(EffortLevel.XHIGH, models[1].defaultEffort)
+    }
+
+    @Test
+    fun parseStats_parsesOverviewMetricsAndHeatmap() {
+        val raw = """
+            {
+              "conversations": 14,
+              "messages": 218,
+              "totalTokens": 778000,
+              "activeDays": 9,
+              "cacheHitRate": 0.742,
+              "topModel": "gemini-2.5-pro",
+              "bookEquivalent": 20.0,
+              "heatmap": [
+                { "date": "2026-11-25", "tokens": 45000, "level": 2 },
+                { "date": "2026-11-26", "tokens": 120000, "level": 4 }
+              ],
+              "unrecognizedMetric": true
+            }
+        """.trimIndent()
+
+        val stats = BridgeProtocol.parseStats(raw)
+
+        assertEquals(14, stats.conversations)
+        assertEquals(218, stats.messages)
+        assertEquals(778_000L, stats.totalTokens)
+        assertEquals(9, stats.activeDays)
+        assertEquals(0.742, stats.cacheHitRate, 0.0001)
+        assertEquals("gemini-2.5-pro", stats.topModel)
+        assertEquals(20.0, stats.bookEquivalent, 0.0001)
+        assertEquals(2, stats.heatmap.size)
+        assertEquals("2026-11-26", stats.heatmap[1].date)
+        assertEquals(4, stats.heatmap[1].clampedLevel)
+    }
+
+    @Test
+    fun parseAuthLogin_parsesPendingOAuthUrl() {
+        val raw = """
+            {
+              "status": "pending",
+              "url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
+            }
+        """.trimIndent()
+
+        val response = BridgeProtocol.parseAuthLogin(raw)
+
+        assertEquals("pending", response.status)
+        assertTrue(OAuthTabHelper.isValidOAuthUrl(response.url))
+    }
+
+    @Test
+    fun parseEvent_stateSync() {
+        val raw = """
+            {
+              "type": "state.sync",
+              "sessionId": "sess-01",
+              "cwd": "/root/workspaces/AntiGravityX",
+              "modelId": "gemini-2.5-pro",
+              "effort": "max",
+              "mode": "plan",
+              "authenticated": true,
+              "agyVersion": "1.5.18",
+              "sessions": [
+                {
+                  "sessionId": "sess-01",
+                  "cwd": "/root/workspaces/AntiGravityX",
+                  "title": "Build Optical UI",
+                  "updatedAt": "2026-11-26T15:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val event = BridgeProtocol.parseEvent(raw) as BridgeEvent.StateSync
+
+        assertEquals("sess-01", event.sessionId)
+        assertEquals(EffortLevel.MAX, event.effort)
+        assertEquals(AgentMode.PLAN, event.mode)
+        assertTrue(event.authenticated)
+        assertEquals(1, event.sessions.size)
+        assertEquals("Build Optical UI", event.sessions[0].title)
+    }
+
+    @Test
+    fun parseEvent_thoughtAndTextDeltas() {
+        val thought = BridgeProtocol.parseEvent(
+            """{"type":"thought.delta","sessionId":"s1","messageId":"m1","delta":"Checking imports"}""",
+        ) as BridgeEvent.ThoughtDelta
+        assertEquals("s1", thought.sessionId)
+        assertEquals("m1", thought.messageId)
+        assertEquals("Checking imports", thought.delta)
+
+        val text = BridgeProtocol.parseEvent(
+            """{"type":"text.delta","payload":{"sessionId":"s1","messageId":"m1","delta":"Hello world"}}""",
+        ) as BridgeEvent.TextDelta
+        assertEquals("s1", text.sessionId)
+        assertEquals("Hello world", text.delta)
+    }
+
+    @Test
+    fun parseEvent_toolCallAndToolResult() {
+        val call = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "tool.call",
+              "sessionId": "s1",
+              "callId": "call-7",
+              "name": "edit_file",
+              "title": "Update AgxModels.kt",
+              "argumentsSummary": "AgxModels.kt",
+              "status": "running"
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ToolCall
+
+        assertEquals("call-7", call.item.callId)
+        assertEquals("edit_file", call.item.name)
+        assertEquals(ToolCallStatus.RUNNING, call.item.status)
+
+        val result = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "tool.result",
+              "sessionId": "s1",
+              "callId": "call-7",
+              "output": "File updated",
+              "diff": "+val ok = true",
+              "isError": false
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ToolResult
+
+        assertEquals("call-7", result.callId)
+        assertEquals("+val ok = true", result.diff)
+        assertEquals(ToolCallStatus.COMPLETED, result.status)
+        assertFalse(result.isError)
+    }
+
+    @Test
+    fun parseEvent_permissionRequest() {
+        val raw = """
+            {
+              "type": "permission.request",
+              "requestId": "perm-99",
+              "sessionId": "s1",
+              "toolCallId": "call-9",
+              "toolName": "run_command",
+              "summary": "Run Gradle tests",
+              "commandOrPath": "./gradlew test",
+              "options": [
+                { "optionId": "allow-once", "label": "Approve Once", "kind": "allow_once" },
+                { "optionId": "reject", "label": "Deny", "kind": "reject_once" }
+              ]
+            }
+        """.trimIndent()
+
+        val event = BridgeProtocol.parseEvent(raw) as BridgeEvent.PermissionRequestEvent
+
+        assertEquals("perm-99", event.request.requestId)
+        assertEquals("run_command", event.request.toolName)
+        assertEquals("./gradlew test", event.request.commandOrPath)
+        assertEquals(2, event.request.options.size)
+        assertEquals("allow-once", event.request.options[0].optionId)
+    }
+
+    @Test
+    fun parseEvent_contextUsageAndTurnDone() {
+        val usageEvent = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "context.usage",
+              "sessionId": "s1",
+              "inputTokens": 100000,
+              "cacheReadTokens": 128000,
+              "outputTokens": 28000,
+              "maxTokens": 512000
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ContextUsageEvent
+
+        assertEquals(256_000L, usageEvent.usage.usedTokens)
+        assertEquals(0.5f, usageEvent.usage.fillFraction, 0.001f)
+        assertEquals(50, usageEvent.usage.percent)
+
+        val done = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "turn.done",
+              "sessionId": "s1",
+              "stopReason": "end_turn",
+              "usage": {
+                "input_tokens": 1200,
+                "cache_read_tokens": 800,
+                "output_tokens": 500
+              }
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.TurnDone
+
+        assertEquals("end_turn", done.stopReason)
+        assertNotNull(done.usage)
+        assertEquals(2_500L, done.usage!!.usedTokens)
+    }
+
+    @Test
+    fun parseEvent_sessionsUpdatedAndBridgeError() {
+        val sessions = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "session.list",
+              "sessions": [
+                { "sessionId": "s1", "cwd": "/root", "title": "First", "updatedAt": "2026-11-26T10:00:00Z" }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.SessionsUpdated
+        assertEquals(1, sessions.sessions.size)
+        assertEquals("s1", sessions.sessions[0].sessionId)
+
+        val err = BridgeProtocol.parseEvent(
+            """{"type":"error","code":"rate_limit","message":"Slow down token=abcdef123456","recoverable":true}""",
+        ) as BridgeEvent.BridgeError
+        assertEquals("rate_limit", err.code)
+        assertFalse(err.message.contains("abcdef123456"))
+        assertTrue(err.message.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun parseEvent_unknownAndFutureEventsFallbackSafely() {
+        val explicitUnknown = BridgeProtocol.parseEvent(
+            """{"type":"unknown.event","rawType":"session/voice_frame","payload":{"hz":48000}}""",
+        ) as BridgeEvent.UnknownEvent
+        assertEquals("session/voice_frame", explicitUnknown.rawType)
+        assertTrue(explicitUnknown.payload.contains("48000"))
+
+        val unrecognizedFuture = BridgeProtocol.parseEvent(
+            """{"type":"agy.v159.canvas_patch","ops":[1,2,3]}""",
+        ) as BridgeEvent.UnknownEvent
+        assertEquals("agy.v159.canvas_patch", unrecognizedFuture.rawType)
+        assertTrue(unrecognizedFuture.payload.contains("canvas_patch"))
+
+        val malformed = BridgeProtocol.parseEvent("not valid json {{{") as BridgeEvent.UnknownEvent
+        assertEquals("malformed.json", malformed.rawType)
+    }
+
+    @Test
+    fun encodeCommand_includesTypeAndPayloadFields() {
+        val encoded = BridgeProtocol.encodeCommand(
+            type = "session.prompt",
+            payload = buildJsonObject {
+                put("sessionId", "s1")
+                put("prompt", "hello")
+                put("effort", EffortLevel.HIGH.wireValue)
+            },
+        )
+
+        assertTrue(encoded.contains("\"type\":\"session.prompt\""))
+        assertTrue(encoded.contains("\"sessionId\":\"s1\""))
+        assertTrue(encoded.contains("\"effort\":\"high\""))
+    }
+
+    @Test
+    fun securityChecks_loopbackOnlyAndHttpsValidationAndBackoff() {
+        val client = BridgeClient(token = "deadbeef01234567")
+        try {
+            val healthUrl = client.buildHttpUrl("health")
+            val healthUri = URI(healthUrl)
+            assertEquals("http", healthUri.scheme)
+            assertEquals(BridgeProtocol.LOOPBACK_HOST, healthUri.host)
+            assertEquals(BridgeProtocol.DEFAULT_PORT, healthUri.port)
+
+            val wsUrl = client.buildWebSocketUrl()
+            val wsUri = URI(wsUrl)
+            assertEquals("ws", wsUri.scheme)
+            assertEquals(BridgeProtocol.LOOPBACK_HOST, wsUri.host)
+            assertEquals(BridgeProtocol.DEFAULT_PORT, wsUri.port)
+            assertEquals("/ws", wsUri.path)
+            assertTrue(wsUri.query.startsWith("token="))
+        } finally {
+            client.close()
+        }
+
+        assertEquals(1_000L, BridgeClient.computeBackoffMs(0))
+        assertEquals(2_000L, BridgeClient.computeBackoffMs(1))
+        assertEquals(4_000L, BridgeClient.computeBackoffMs(2))
+        assertEquals(30_000L, BridgeClient.computeBackoffMs(10))
+
+        assertTrue(OAuthTabHelper.isValidOAuthUrl("https://accounts.google.com/o/oauth2/auth"))
+        assertFalse(OAuthTabHelper.isValidOAuthUrl("http://accounts.google.com/o/oauth2/auth"))
+        assertFalse(OAuthTabHelper.isValidOAuthUrl("javascript:alert(1)"))
+        assertFalse(OAuthTabHelper.isValidOAuthUrl("https://"))
+        assertFalse(OAuthTabHelper.isValidOAuthUrl("   "))
+
+        assertEquals("approve_once", PermissionDecision.APPROVE_ONCE.wireValue)
+        assertEquals("approve_session", PermissionDecision.APPROVE_SESSION.wireValue)
+        assertEquals("deny", PermissionDecision.DENY.wireValue)
+    }
+}

@@ -1,0 +1,25 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Keystores & local secrets
+*.jks
+*.keystore
+bridge.token
+.env
+.env.*
+
+# Node
+node_modules/
+npm-debug.log*
