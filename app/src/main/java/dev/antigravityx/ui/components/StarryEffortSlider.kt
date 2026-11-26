@@ -375,7 +375,6 @@ fun StarryEffortSlider(
                 OpticalPill(
                     containerColor = badgeBg,
                     borderColor = levelToneColor.copy(alpha = 0.45f),
-                    animateColors = false,
                 ) {
                     AnimatedContent(
                         targetState = effort,
