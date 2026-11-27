@@ -574,11 +574,22 @@ private fun GroupedModelCard(
                     modifier = Modifier.weight(1f, fill = false),
                 )
 
+                val activeOrchestratorVariant = if (group.isOrchestrator) {
+                    val activePreset = group.models.firstOrNull { it.id.equals(selectedModelId, ignoreCase = true) }
+                        ?: group.defaultModel
+                    extractOrchestratorVariantName(activePreset.label)
+                } else {
+                    ""
+                }
+
                 val badgeText = group.badge?.trim().orEmpty()
                 if (badgeText.isNotEmpty()) {
                     ModelBadgePill(badge = badgeText, colors = colors)
                 } else if (group.isOrchestrator) {
-                    ModelBadgePill(badge = "Dual-Role", colors = colors)
+                    ModelBadgePill(
+                        badge = activeOrchestratorVariant.ifBlank { "Plan + Exec" },
+                        colors = colors,
+                    )
                 }
             }
 
@@ -649,25 +660,54 @@ private fun GroupedModelCard(
                     HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                     Spacer(modifier = Modifier.height(AgxSpacing.sm))
 
-                    StarryEffortSlider(
-                        effort = previewEffort,
-                        onEffortChange = { tier ->
-                            previewEffort = tier
-                        },
-                        onEffortCommit = { tier ->
-                            pendingCommittedTier = tier
-                            previewEffort = tier
-                            onSelectTier(tier)
-                        },
-                        onDragStateChange = { dragging ->
-                            isSliderDragging = dragging
-                        },
-                        supportedEfforts = group.availableEfforts,
-                        compact = true,
-                        headerTitle = "Reasoning",
-                        showHeader = true,
-                        animateOnMount = animateSliderOnMount,
-                    )
+                    if (group.availableEfforts.size > 1) {
+                        StarryEffortSlider(
+                            effort = previewEffort,
+                            onEffortChange = { tier ->
+                                previewEffort = tier
+                            },
+                            onEffortCommit = { tier ->
+                                pendingCommittedTier = tier
+                                previewEffort = tier
+                                onSelectTier(tier)
+                            },
+                            onDragStateChange = { dragging ->
+                                isSliderDragging = dragging
+                            },
+                            supportedEfforts = group.availableEfforts,
+                            compact = true,
+                            headerTitle = "Reasoning",
+                            showHeader = true,
+                            animateOnMount = animateSliderOnMount,
+                        )
+                    } else {
+                        val fixedEffort = group.availableEfforts.firstOrNull()
+                        if (fixedEffort != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Reasoning",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.textMuted,
+                                )
+                                OpticalPill(
+                                    containerColor = colors.surfaceGlass,
+                                    borderColor = colors.borderHairline,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "${fixedEffort.label} (Fixed)",
+                                        style = AgxTextStyles.badge,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

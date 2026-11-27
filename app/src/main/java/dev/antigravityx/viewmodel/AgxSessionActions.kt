@@ -252,11 +252,17 @@ internal fun AgxViewModel.performDispatchPromptInternal(
 
     viewModelScope.launch {
         val activeModelId = current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+        val outgoingEffort = resolveOutgoingEffort(
+            model = current.selectedModel,
+            modelId = activeModelId,
+            requestedEffort = current.selectedEffort,
+            models = current.models,
+        )
         val sent = bridgeClient.sendPrompt(
             sessionId = current.activeSessionId,
             prompt = prompt,
             modelId = activeModelId,
-            effort = current.selectedEffort,
+            effort = outgoingEffort,
             mode = current.agentMode,
             attachments = attachments,
         )
@@ -290,10 +296,17 @@ internal fun AgxViewModel.performNewConversation() {
         next.copy(runningSessionIds = computeRunningSessionIds(next))
     }
     viewModelScope.launch {
+        val activeModelId = current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+        val outgoingEffort = resolveOutgoingEffort(
+            model = current.selectedModel,
+            modelId = activeModelId,
+            requestedEffort = current.selectedEffort,
+            models = current.models,
+        )
         bridgeClient.newSession(
             cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
-            modelId = current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() },
-            effort = current.selectedEffort,
+            modelId = activeModelId,
+            effort = outgoingEffort,
             mode = current.agentMode,
         )
         refreshStatsInternal(current.selectedStatsRange)
@@ -351,7 +364,16 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
         } else {
             null
         }
-        val lockedEffort = if (userLockedModel) current.selectedEffort else null
+        val lockedEffort = if (userLockedModel) {
+            resolveOutgoingEffort(
+                model = current.selectedModel,
+                modelId = lockedModel,
+                requestedEffort = current.selectedEffort,
+                models = current.models,
+            )
+        } else {
+            null
+        }
         viewModelScope.launch {
             bridgeClient.loadSession(
                 sessionId = session.sessionId,
@@ -395,7 +417,16 @@ internal fun AgxViewModel.performResumeSession(session: SessionSummary) {
         } else {
             null
         }
-        val lockedEffort = if (userLockedModel) current.selectedEffort else null
+        val lockedEffort = if (userLockedModel) {
+            resolveOutgoingEffort(
+                model = current.selectedModel,
+                modelId = lockedModel,
+                requestedEffort = current.selectedEffort,
+                models = current.models,
+            )
+        } else {
+            null
+        }
         val sent = bridgeClient.resumeSession(
             sessionId = session.sessionId,
             cwd = session.cwd.takeIf { it.isNotBlank() },

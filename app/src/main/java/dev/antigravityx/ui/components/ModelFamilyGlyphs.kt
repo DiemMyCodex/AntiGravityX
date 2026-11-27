@@ -228,22 +228,30 @@ internal fun groupModelsByFamily(models: List<ModelInfo>): List<GroupedModel> {
         val glyphFamily = if (isOrch) "orchestrator" else (entries.firstOrNull { it.family.isNotBlank() }?.family ?: title)
 
         val variantByEffort = LinkedHashMap<EffortLevel, ModelInfo>()
-        for (entry in entries) {
-            val tier = extractEffortFromModel(entry)
-            if (!variantByEffort.containsKey(tier)) {
-                variantByEffort[tier] = entry
+        if (!isOrch) {
+            for (entry in entries) {
+                val tier = extractExplicitEffortOrNull(entry) ?: continue
+                if (!variantByEffort.containsKey(tier)) {
+                    variantByEffort[tier] = entry
+                }
             }
         }
 
-        val availableEfforts = if (variantByEffort.size > 1) {
-            variantByEffort.keys.sortedBy { it.stepIndex }
+        val availableEfforts = if (isOrch) {
+            emptyList()
         } else {
-            EffortLevel.entries.toList()
+            variantByEffort.keys.sortedBy { it.stepIndex }
         }
 
-        val defaultModel = variantByEffort[EffortLevel.MEDIUM]
-            ?: variantByEffort[EffortLevel.HIGH]
-            ?: first
+        val defaultModel = if (isOrch) {
+            entries.firstOrNull { it.id.equals("gemini-pro-orchestrator-neon", ignoreCase = true) }
+                ?: entries.firstOrNull { it.id.equals("gemini-pro-orchestrator", ignoreCase = true) }
+                ?: first
+        } else {
+            variantByEffort[EffortLevel.MEDIUM]
+                ?: variantByEffort[EffortLevel.HIGH]
+                ?: first
+        }
 
         GroupedModel(
             key = key,
@@ -260,30 +268,75 @@ internal fun groupModelsByFamily(models: List<ModelInfo>): List<GroupedModel> {
     }
 }
 
+internal fun preferredEffortForGroup(group: GroupedModel?): EffortLevel {
+    val efforts = group?.availableEfforts.orEmpty()
+    if (efforts.isEmpty()) return EffortLevel.HIGH
+    if (EffortLevel.HIGH in efforts) return EffortLevel.HIGH
+    return efforts.last()
+}
+
+internal fun resolveOrchestratorRoleDefaults(
+    presetId: String?,
+    candidates: List<GroupedModel>,
+): Pair<String, String> {
+    if (candidates.isEmpty()) return "" to ""
+    val presetLower = presetId.orEmpty().lowercase()
+    val plannerKeyword = when {
+        presetLower.contains("argon") -> "argon"
+        presetLower == "gemini-pro-orchestrator" || presetLower.contains("carbon") -> "carbon"
+        else -> "neon"
+    }
+    val plannerGroup = candidates.firstOrNull {
+        it.title.contains(plannerKeyword, ignoreCase = true) ||
+            it.baseId.contains(plannerKeyword, ignoreCase = true)
+    } ?: candidates.firstOrNull {
+        it.title.contains("neon", ignoreCase = true) || it.baseId.contains("neon", ignoreCase = true)
+    } ?: candidates.first()
+
+    val executorGroup = candidates.firstOrNull {
+        it.title.contains("hydrogen", ignoreCase = true) ||
+            it.baseId.contains("hydrogen", ignoreCase = true)
+    } ?: candidates.firstOrNull {
+        !it.key.equals(plannerGroup.key, ignoreCase = true)
+    } ?: plannerGroup
+
+    val plannerSpec = formatRoleSpec(plannerGroup.title, preferredEffortForGroup(plannerGroup))
+    val executorSpec = formatRoleSpec(executorGroup.title, preferredEffortForGroup(executorGroup))
+    return plannerSpec to executorSpec
+}
+
 internal fun parseRoleSpec(
     rawSpec: String,
     candidates: List<GroupedModel>,
     fallbackIndex: Int,
 ): Pair<String, EffortLevel> {
-    val fallbackGroup = candidates.getOrNull(fallbackIndex) ?: candidates.firstOrNull()
-    val fallbackTitle = fallbackGroup?.title ?: ""
+    val defaultPair = resolveOrchestratorRoleDefaults(null, candidates)
+    val defaultSpec = if (fallbackIndex == 0) defaultPair.first else defaultPair.second
     val trimmed = rawSpec.trim()
     if (trimmed.isEmpty()) {
-        return fallbackTitle to EffortLevel.HIGH
+        if (defaultSpec.isNotEmpty() && rawSpec != defaultSpec) {
+            return parseRoleSpec(defaultSpec, candidates, fallbackIndex)
+        }
+        val fallbackGroup = candidates.getOrNull(fallbackIndex) ?: candidates.firstOrNull()
+        return (fallbackGroup?.title ?: "") to preferredEffortForGroup(fallbackGroup)
     }
 
     val parenMatch = LABEL_EFFORT_PAREN_REGEX.find(trimmed)
-    val effort = parenMatch?.let { parseEffortToken(it.groupValues[1]) } ?: EffortLevel.HIGH
     val rawTitle = LABEL_EFFORT_PAREN_REGEX.replace(trimmed, " ")
         .replace(MULTI_SPACE_REGEX, " ")
         .trim()
 
-    val matchedTitle = candidates.firstOrNull {
+    val matchedGroup = candidates.firstOrNull {
         it.title.equals(rawTitle, ignoreCase = true) ||
             it.baseId.equals(rawTitle, ignoreCase = true)
-    }?.title ?: rawTitle.ifBlank { fallbackTitle }
+    }
+    val matchedTitle = matchedGroup?.title ?: rawTitle.ifBlank { candidates.firstOrNull()?.title.orEmpty() }
+    val effort = parenMatch?.let { parseEffortToken(it.groupValues[1]) } ?: preferredEffortForGroup(matchedGroup)
+    val clampedEffort = matchedGroup?.availableEfforts?.takeIf { it.isNotEmpty() }?.let { allowed ->
+        if (effort in allowed) effort else allowed.minByOrNull { abs(it.stepIndex - effort.stepIndex) } ?: effort
+    } ?: effort
 
-    return matchedTitle to effort
+    return matchedTitle to clampedEffort
 }
 
 internal fun formatRoleSpec(modelTitle: String, effort: EffortLevel): String {
@@ -332,7 +385,8 @@ internal fun cleanModelTitle(model: ModelInfo): String {
     return model.family.trim().ifBlank { stripEffortIdSuffix(model.id) }
 }
 
-internal fun extractEffortFromModel(model: ModelInfo): EffortLevel {
+internal fun extractExplicitEffortOrNull(model: ModelInfo): EffortLevel? {
+    if (isOrchestratorModel(model)) return null
     val idMatch = ID_EFFORT_SUFFIX_REGEX.find(model.id.trim())
     if (idMatch != null) {
         return parseEffortToken(idMatch.groupValues[1])
@@ -345,7 +399,34 @@ internal fun extractEffortFromModel(model: ModelInfo): EffortLevel {
     if (dashMatch != null) {
         return parseEffortToken(dashMatch.groupValues[1])
     }
-    return parseEffortToken(model.effort)
+    val explicitEffort = model.effort.trim()
+    if (explicitEffort.isEmpty()) return null
+    return parseEffortToken(explicitEffort)
+}
+
+internal fun extractEffortFromModel(model: ModelInfo): EffortLevel {
+    return extractExplicitEffortOrNull(model) ?: EffortLevel.MEDIUM
+}
+
+internal fun modelSupportsEffortControl(model: ModelInfo?, models: List<ModelInfo>): Boolean {
+    if (model == null || isOrchestratorModel(model)) return false
+    if (models.isEmpty()) return true
+    val targetBase = stripEffortIdSuffix(model.id.trim()).lowercase()
+    val familyEfforts = models
+        .filter { !isOrchestratorModel(it) && stripEffortIdSuffix(it.id.trim()).lowercase() == targetBase }
+        .mapNotNull(::extractExplicitEffortOrNull)
+        .distinct()
+    return familyEfforts.size > 1
+}
+
+internal fun familyEffortsForModel(model: ModelInfo?, models: List<ModelInfo>): List<EffortLevel> {
+    if (model == null || isOrchestratorModel(model) || models.isEmpty()) return emptyList()
+    val targetBase = stripEffortIdSuffix(model.id.trim()).lowercase()
+    return models
+        .filter { !isOrchestratorModel(it) && stripEffortIdSuffix(it.id.trim()).lowercase() == targetBase }
+        .mapNotNull(::extractExplicitEffortOrNull)
+        .distinct()
+        .sortedBy { it.stepIndex }
 }
 
 internal fun parseEffortToken(token: String?): EffortLevel {

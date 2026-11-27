@@ -36,31 +36,47 @@ import readline from 'node:readline';
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 let pendingPrompt = null;
+let currentAcpModel = 'gemini-4-neon';
 const configLog = [];
 const promptLog = [];
 
-const defaultConfigOptions = () => ([
-  {
-    id: 'model',
-    category: 'model',
-    currentValue: 'gemini-4-neon',
-    options: [
-      { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-      { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-    ],
-  },
-  {
-    id: 'thought_level',
-    category: 'thought_level',
-    currentValue: 'medium',
-    options: [
-      { value: 'low', name: 'Low' },
-      { value: 'medium', name: 'Medium' },
-      { value: 'high', name: 'High' },
-      { value: 'xhigh', name: 'XHigh' },
-    ],
-  },
-  {
+const defaultConfigOptions = (modelValue = currentAcpModel) => {
+  const isOrch = String(modelValue || '').startsWith('gemini-pro-orchestrator');
+  const isCarbon = modelValue === 'gemini-4-carbon';
+  const opts = [
+    {
+      id: 'model',
+      category: 'model',
+      currentValue: modelValue,
+      options: [
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+        { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+        { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+      ],
+    },
+  ];
+  if (!isOrch) {
+    opts.push({
+      id: 'thought_level',
+      category: 'thought_level',
+      currentValue: 'medium',
+      options: isCarbon
+        ? [
+            { value: 'low', name: 'Low' },
+            { value: 'medium', name: 'Medium' },
+            { value: 'high', name: 'High' },
+          ]
+        : [
+            { value: 'low', name: 'Low' },
+            { value: 'medium', name: 'Medium' },
+            { value: 'high', name: 'High' },
+            { value: 'xhigh', name: 'XHigh' },
+          ],
+    });
+  }
+  opts.push({
     id: 'mode',
     category: 'mode',
     currentValue: 'default',
@@ -69,8 +85,9 @@ const defaultConfigOptions = () => ([
       { value: 'accept-edits', name: 'Accept Edits' },
       { value: 'plan', name: 'Plan' },
     ],
-  },
-]);
+  });
+  return opts;
+};
 
 rl.on('line', (line) => {
   if (!line.trim()) return;
@@ -270,6 +287,17 @@ rl.on('line', (line) => {
         });
         break;
       }
+      if (msg.params?.configId === 'model' && msg.params?.value) {
+        currentAcpModel = String(msg.params.value);
+      }
+      if (msg.params?.configId === 'thought_level' && currentAcpModel.startsWith('gemini-pro-orchestrator')) {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32602, message: 'Thinking level "' + msg.params?.value + '" is not offered for model "Orchestrator (Neon)"' },
+        });
+        break;
+      }
       if (msg.params?.configId === 'model' && msg.params?.value === 'emit-midbatch-bounce') {
         send({
           jsonrpc: '2.0',
@@ -291,7 +319,7 @@ rl.on('line', (line) => {
         jsonrpc: '2.0',
         id: msg.id,
         result: {
-          configOptions: defaultConfigOptions().map((opt) =>
+          configOptions: defaultConfigOptions(currentAcpModel).map((opt) =>
             opt.id === msg.params?.configId ? { ...opt, currentValue: msg.params?.value } : opt,
           ),
         },
@@ -851,7 +879,7 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(modelsRes.statusCode, 200);
       assert.equal(modelsRes.json.models.length, 2);
       assert.equal(modelsRes.json.models[0].badge, 'New');
-      assert.equal(modelsRes.json.models[1].effort, 'medium');
+      assert.equal(modelsRes.json.models[1].effort, '');
 
       // GET /stats?days=7
       const statsRes = await httpRequest({ port, urlPath: '/stats?days=7', headers: authHeaders });
@@ -2398,6 +2426,89 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(firstAfterBatch.effort, 'high');
       assert.equal(firstAfterBatch.mode, 'accept-edits');
       assert.equal(bridge.getBridgeState().effort, 'high');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('skips thought_level when switching to Orchestrator models and clamps unsupported efforts cleanly', async () => {
+    const noThoughtOpts = [
+      {
+        id: 'model',
+        category: 'model',
+        currentValue: 'gemini-pro-orchestrator-neon',
+        options: [
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+          { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+        ],
+      },
+      {
+        id: 'mode',
+        category: 'mode',
+        currentValue: 'default',
+        options: [{ value: 'default', name: 'Default' }],
+      },
+    ];
+    assert.equal(resolveAcpEffortValue('medium', noThoughtOpts), '');
+
+    const carbonOpts = [
+      {
+        id: 'thought_level',
+        category: 'thought_level',
+        currentValue: 'high',
+        options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+      },
+    ];
+    assert.equal(resolveAcpEffortValue('xhigh', carbonOpts), 'high');
+    assert.equal(resolveAcpEffortValue('max', carbonOpts), 'high');
+
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.type, 'state.sync');
+
+      const warnings = [];
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'gemini-pro-orchestrator-neon',
+        effort: 'medium',
+        mode: 'default',
+      });
+
+      let syncAfterOrch = null;
+      while (!syncAfterOrch) {
+        const msg = await ws.nextMessage();
+        if (msg.type === 'error') {
+          warnings.push(msg);
+        } else if (msg.type === 'state.sync' && msg.modelId === 'gemini-pro-orchestrator-neon') {
+          syncAfterOrch = msg;
+        }
+      }
+      assert.equal(warnings.length, 0);
+      assert.equal(syncAfterOrch.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(bridge.getBridgeState().effort, '');
 
       ws.close();
     } finally {

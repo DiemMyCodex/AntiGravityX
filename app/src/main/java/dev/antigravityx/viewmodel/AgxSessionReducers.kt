@@ -9,10 +9,14 @@ import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
+import dev.antigravityx.ui.components.familyEffortsForModel
+import dev.antigravityx.ui.components.isOrchestratorModel
+import dev.antigravityx.ui.components.modelSupportsEffortControl
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.max
 
 internal fun computeRunningSessionIds(
@@ -101,6 +105,27 @@ internal fun mergeSlashCommands(
         }
     }
     return merged.values.toImmutableList()
+}
+
+internal fun resolveOutgoingEffort(
+    model: ModelInfo?,
+    modelId: String?,
+    requestedEffort: EffortLevel,
+    models: List<ModelInfo>,
+): EffortLevel? {
+    val resolvedModel = model ?: modelId?.takeIf { it.isNotBlank() }?.let { id ->
+        models.firstOrNull { it.id.equals(id, ignoreCase = true) }
+    }
+    if (resolvedModel != null && isOrchestratorModel(resolvedModel)) return null
+    if (modelId != null && modelId.contains("orchestrator", ignoreCase = true)) return null
+    if (resolvedModel != null && models.isNotEmpty()) {
+        if (!modelSupportsEffortControl(resolvedModel, models)) return null
+        val supported = familyEffortsForModel(resolvedModel, models)
+        if (supported.isNotEmpty() && requestedEffort !in supported) {
+            return supported.minByOrNull { abs(it.stepIndex - requestedEffort.stepIndex) } ?: requestedEffort
+        }
+    }
+    return requestedEffort
 }
 
 internal fun resolveModelId(

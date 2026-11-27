@@ -151,7 +151,16 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                 } else {
                     null
                 }
-                val lockedEffort = if (userLockedModel) current.selectedEffort else null
+                val lockedEffort = if (userLockedModel) {
+                    resolveOutgoingEffort(
+                        model = current.selectedModel,
+                        modelId = lockedModel,
+                        requestedEffort = current.selectedEffort,
+                        models = current.models,
+                    )
+                } else {
+                    null
+                }
                 viewModelScope.launch {
                     if (shouldReplay) {
                         bridgeClient.loadSession(

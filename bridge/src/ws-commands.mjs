@@ -464,7 +464,12 @@ export function createWsCommandHandler({
             }
           }
 
-          if (nextModelId) state.modelId = nextModelId;
+          if (nextModelId) {
+            state.modelId = nextModelId;
+            if (!nextEffort && /orchestrator/i.test(nextModelId)) {
+              state.effort = '';
+            }
+          }
           if (nextEffort) state.effort = nextEffort;
           if (nextMode) state.mode = nextMode;
 

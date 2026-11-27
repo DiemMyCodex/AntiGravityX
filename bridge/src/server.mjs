@@ -427,7 +427,11 @@ export function createBridgeServer(options = {}) {
       state.configOptions = res.configOptions;
       const extracted = extractConfigFromOptions(res.configOptions);
       if (extracted.modelId) state.modelId = extracted.modelId;
-      if (extracted.effort) state.effort = extracted.effort;
+      if (extracted.effort) {
+        state.effort = extracted.effort;
+      } else if (res.configOptions.length > 0 && !res.configOptions.some((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'))) {
+        state.effort = '';
+      }
       if (extracted.mode) state.mode = extracted.mode;
     }
     const currentModelId = res.models?.currentModelId ?? res.models?.current_model_id;
@@ -483,32 +487,56 @@ export function createBridgeServer(options = {}) {
     }
   }
 
+  function hasThoughtLevelOption() {
+    return Array.isArray(state.configOptions) &&
+      state.configOptions.some((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'));
+  }
+
+  function resolveConfigStep(stepName, desired, onlyIfChanged, sameSession) {
+    if (stepName === 'model' && desired.modelId) {
+      const value = resolveAcpModelValue(desired.modelId, state.configOptions);
+      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modelValue !== value)) {
+        return { configId: 'model', value, field: 'modelValue' };
+      }
+      return null;
+    }
+    if (stepName === 'thought_level') {
+      if (!desired.effort) {
+        if (Array.isArray(state.configOptions) && state.configOptions.length > 0 && !hasThoughtLevelOption()) {
+          appliedConfig.effortValue = '';
+          state.effort = '';
+        }
+        return null;
+      }
+      const value = resolveAcpEffortValue(desired.effort, state.configOptions);
+      if (!value) {
+        appliedConfig.effortValue = '';
+        if (Array.isArray(state.configOptions) && state.configOptions.length > 0 && !hasThoughtLevelOption()) {
+          state.effort = '';
+        }
+        return null;
+      }
+      if (!onlyIfChanged || !sameSession || appliedConfig.effortValue !== value) {
+        return { configId: 'thought_level', value, field: 'effortValue' };
+      }
+      return null;
+    }
+    if (stepName === 'mode' && desired.mode) {
+      const value = normalizeAcpMode(desired.mode);
+      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modeValue !== value)) {
+        return { configId: 'mode', value, field: 'modeValue' };
+      }
+      return null;
+    }
+    return null;
+  }
+
   async function applyAcpConfigOptions(ws, sessionId, desired, opts = {}) {
     if (!sessionId || !acpClient.getStatus().initialized) return;
     const onlyIfChanged = Boolean(opts.onlyIfChanged);
     const sameSession = appliedConfig.sessionId === sessionId;
-
-    const ops = [];
-    if (desired.modelId) {
-      const value = resolveAcpModelValue(desired.modelId, state.configOptions);
-      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modelValue !== value)) {
-        ops.push({ configId: 'model', value, field: 'modelValue' });
-      }
-    }
-    if (desired.effort) {
-      const value = resolveAcpEffortValue(desired.effort, state.configOptions);
-      if (value && (!onlyIfChanged || !sameSession || appliedConfig.effortValue !== value)) {
-        ops.push({ configId: 'thought_level', value, field: 'effortValue' });
-      }
-    }
-    if (desired.mode) {
-      const value = normalizeAcpMode(desired.mode);
-      if (value && (!onlyIfChanged || !sameSession || appliedConfig.modeValue !== value)) {
-        ops.push({ configId: 'mode', value, field: 'modeValue' });
-      }
-    }
-
-    if (ops.length === 0) return;
+    const stepOrder = ['model', 'thought_level', 'mode'];
+    if (!desired.modelId && !desired.effort && !desired.mode) return;
 
     let attemptedReattach = false;
     appliedConfig.sessionId = sessionId;
@@ -519,8 +547,9 @@ export function createBridgeServer(options = {}) {
       mode: desired.mode || '',
     };
     try {
-      for (let i = 0; i < ops.length; i += 1) {
-        const op = ops[i];
+      for (let i = 0; i < stepOrder.length; i += 1) {
+        const op = resolveConfigStep(stepOrder[i], desired, onlyIfChanged, sameSession);
+        if (!op) continue;
         try {
           const res = await acpClient.sessionSetConfig({
             sessionId,
@@ -585,7 +614,7 @@ export function createBridgeServer(options = {}) {
         id: m.id,
         label: m.label,
         family: m.family ?? '',
-        effort: m.effort ?? 'medium',
+        effort: m.effort ?? '',
         badge: m.badge ?? null,
       }));
       if (mapped.length > 0) {

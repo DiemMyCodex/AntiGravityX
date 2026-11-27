@@ -107,11 +107,13 @@ class AgxViewModel(
     @Volatile
     internal var pendingRestoreSessionId: String? = initialActiveSessionId.ifBlank { null }
 
-    private fun persistSelectedModel(modelId: String, effort: EffortLevel) {
-        prefs.edit()
-            .putString(KEY_SELECTED_MODEL_ID, modelId.trim())
-            .putString(KEY_SELECTED_EFFORT, effort.wireValue)
-            .apply()
+    private fun persistSelectedModel(modelId: String, effort: EffortLevel?) {
+        prefs.edit().apply {
+            putString(KEY_SELECTED_MODEL_ID, modelId.trim())
+            if (effort != null) {
+                putString(KEY_SELECTED_EFFORT, effort.wireValue)
+            }
+        }.apply()
     }
 
     internal fun persistActiveSessionId(sessionId: String?) {
@@ -299,25 +301,37 @@ class AgxViewModel(
 
 
     fun selectModel(model: ModelInfo) {
-        selectModelWithEffort(model = model, effort = model.defaultEffort)
+        val initialEffort = model.defaultEffortOrNull ?: _uiState.value.selectedEffort
+        selectModelInternal(model = model, effort = initialEffort)
     }
 
     fun selectModelWithEffort(model: ModelInfo, effort: EffortLevel) {
+        selectModelInternal(model = model, effort = effort)
+    }
+
+    private fun selectModelInternal(model: ModelInfo, effort: EffortLevel?) {
+        val currentModels = _uiState.value.models
+        val outgoingEffort = resolveOutgoingEffort(
+            model = model,
+            modelId = model.id,
+            requestedEffort = effort ?: _uiState.value.selectedEffort,
+            models = currentModels,
+        )
         userLockedModel = true
-        lockedTargetEffort = effort
+        lockedTargetEffort = outgoingEffort
         configLockExpiresAtMs = System.currentTimeMillis() + CONFIG_SYNC_LOCK_MS
-        persistSelectedModel(modelId = model.id, effort = effort)
+        persistSelectedModel(modelId = model.id, effort = outgoingEffort)
         _uiState.update {
             it.copy(
                 selectedModelId = model.id,
-                selectedEffort = effort,
+                selectedEffort = outgoingEffort ?: it.selectedEffort,
             )
         }
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = _uiState.value.activeSessionId,
                 modelId = model.id,
-                effort = effort,
+                effort = outgoingEffort,
             )
         }
     }
@@ -388,12 +402,20 @@ class AgxViewModel(
             executor = cleanExecutor.ifEmpty { _uiState.value.orchestratorConfig.executor },
         )
         _uiState.update { it.copy(orchestratorConfig = nextConfig) }
+        val currentState = _uiState.value
+        val activeModel = currentState.selectedModel
+        val outgoingEffort = resolveOutgoingEffort(
+            model = activeModel,
+            modelId = activeModel?.id ?: currentState.selectedModelId,
+            requestedEffort = currentState.selectedEffort,
+            models = currentState.models,
+        )
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
-                sessionId = _uiState.value.activeSessionId,
-                modelId = _uiState.value.selectedModel?.id,
-                effort = _uiState.value.selectedEffort,
-                mode = _uiState.value.agentMode,
+                sessionId = currentState.activeSessionId,
+                modelId = activeModel?.id,
+                effort = outgoingEffort,
+                mode = currentState.agentMode,
                 orchestrator = nextConfig,
             )
         }
@@ -728,7 +750,16 @@ class AgxViewModel(
                         } else {
                             null
                         }
-                        val lockedEffort = if (userLockedModel) currentState.selectedEffort else null
+                        val lockedEffort = if (userLockedModel) {
+                            resolveOutgoingEffort(
+                                model = currentState.selectedModel,
+                                modelId = lockedModel,
+                                requestedEffort = currentState.selectedEffort,
+                                models = currentState.models,
+                            )
+                        } else {
+                            null
+                        }
                         launch {
                             bridgeClient.loadSession(
                                 sessionId = restoreSid,
@@ -747,13 +778,19 @@ class AgxViewModel(
                         launch { refreshQuotaInternal() }
                     }
                     if (userLockedModel && currentState.selectedModelId.isNotBlank() && !currentState.turnState.isActive) {
-                        lockedTargetEffort = currentState.selectedEffort
+                        val outgoingEffort = resolveOutgoingEffort(
+                            model = currentState.selectedModel,
+                            modelId = currentState.selectedModelId,
+                            requestedEffort = currentState.selectedEffort,
+                            models = currentState.models,
+                        )
+                        lockedTargetEffort = outgoingEffort
                         configLockExpiresAtMs = System.currentTimeMillis() + CONFIG_SYNC_LOCK_MS
                         launch {
                             bridgeClient.updateSessionConfig(
                                 sessionId = currentState.activeSessionId,
                                 modelId = currentState.selectedModelId,
-                                effort = currentState.selectedEffort,
+                                effort = outgoingEffort,
                             )
                         }
                     }

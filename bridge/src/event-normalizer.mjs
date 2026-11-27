@@ -52,19 +52,36 @@ export function resolveAcpModelValue(modelId, configOptions = []) {
   return stripped || raw;
 }
 
+const KNOWN_EFFORT_VALUES = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+
+const EFFORT_FALLBACK_ORDER = Object.freeze({
+  max: ['xhigh', 'high', 'medium'],
+  xhigh: ['high', 'medium'],
+  high: ['medium'],
+  low: ['medium'],
+});
+
 export function resolveAcpEffortValue(effort, configOptions = []) {
   const raw = String(effort ?? '').trim().toLowerCase();
   if (!raw) return '';
-  const opt = Array.isArray(configOptions)
+  const hasConfigOptions = Array.isArray(configOptions) && configOptions.length > 0;
+  const opt = hasConfigOptions
     ? configOptions.find((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'))
     : null;
+  if (hasConfigOptions && !opt) return '';
   const optionValues = Array.isArray(opt?.options)
     ? opt.options.map((o) => String(o.value ?? '').toLowerCase()).filter(Boolean)
     : [];
+  if (optionValues.length === 0) {
+    return hasConfigOptions && opt && !String(opt.currentValue ?? '').trim() ? '' : raw;
+  }
   if (optionValues.includes(raw)) return raw;
-  if (raw === 'max' && optionValues.includes('xhigh')) return 'xhigh';
-  if (raw === 'max' && optionValues.includes('high')) return 'high';
-  return raw;
+  if (!KNOWN_EFFORT_VALUES.has(raw)) return raw;
+  const fallbacks = EFFORT_FALLBACK_ORDER[raw] ?? [];
+  for (const candidate of fallbacks) {
+    if (optionValues.includes(candidate)) return candidate;
+  }
+  return '';
 }
 
 export function extractConfigFromOptions(configOptions) {

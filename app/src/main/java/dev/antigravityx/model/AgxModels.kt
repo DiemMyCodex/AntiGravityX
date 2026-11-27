@@ -145,9 +145,15 @@ data class ModelInfo(
     val id: String,
     val label: String,
     val family: String = "",
-    val effort: String = EffortLevel.MEDIUM.wireValue,
+    val effort: String = "",
     val badge: String? = null,
 ) {
+    val hasEffort: Boolean
+        get() = effort.isNotBlank()
+
+    val defaultEffortOrNull: EffortLevel?
+        get() = if (effort.isBlank()) null else EffortLevel.fromWireValue(effort)
+
     val defaultEffort: EffortLevel
         get() = EffortLevel.fromWireValue(effort)
 }
