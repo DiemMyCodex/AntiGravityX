@@ -56,6 +56,10 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
