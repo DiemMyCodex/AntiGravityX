@@ -1226,12 +1226,20 @@ export function createBridgeServer(options = {}) {
   const agyCommand = options.agyCommand ?? acpClient?.command ?? process.env.AGY_BIN ?? 'agy';
   const fetchQuotaFn = options.fetchQuotaFn ?? null;
   const watchExternal = Boolean(options.watchExternal);
+  const warmOnStart = Boolean(options.warmOnStart);
   const externalWatchIntervalMs = Math.max(100, Number(options.externalWatchIntervalMs ?? 2000));
   const backgroundExternalWatchIntervalMs = Math.max(
     externalWatchIntervalMs,
     Number(options.backgroundExternalWatchIntervalMs ?? 30000),
   );
   const externalWatchCooldownMs = Math.max(0, Number(options.externalWatchCooldownMs ?? 2500));
+  const backgroundAcpIdleSleepMs = Math.max(0, Number(options.backgroundAcpIdleSleepMs ?? 0));
+
+  const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+  let modelsCache = null;
+  let modelsCacheExpiresAt = 0;
+  let modelsInFlight = null;
+  let healthInFlight = null;
 
   /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
   let quotaCache = null;
@@ -1361,8 +1369,10 @@ export function createBridgeServer(options = {}) {
   const EMPTY_SWARM_SIG = '0:0|0:0|0:0|0:0';
   let lastLocalTurnAt = 0;
   let lastExternalPollAt = 0;
+  let backgroundEnteredAt = 0;
   let isPollingExternal = false;
   let pollTimer = null;
+  let stopped = false;
   let lastSummariesSig = '';
   let lastSwarmSig = '';
   let lastOAuthSig = '';
@@ -1685,7 +1695,18 @@ export function createBridgeServer(options = {}) {
   async function pollExternalUpdates({ force = false } = {}) {
     if (clients.size === 0 || isPollingExternal) return;
     const now = Date.now();
-    if (!force && activeTurns.size === 0 && areAllClientsBackground()) {
+    const allBackground = activeTurns.size === 0 && areAllClientsBackground();
+    if (allBackground && backgroundAcpIdleSleepMs > 0 && acpClient.getStatus().running) {
+      const idleAnchor = Math.max(backgroundEnteredAt, lastLocalTurnAt);
+      if (idleAnchor > 0 && now - idleAnchor >= backgroundAcpIdleSleepMs) {
+        try {
+          await acpClient.sleep('background_idle');
+        } catch {
+          // Non-fatal idle sleep failure
+        }
+      }
+    }
+    if (!force && allBackground) {
       if (now - lastExternalPollAt < backgroundExternalWatchIntervalMs) {
         return;
       }
@@ -1853,6 +1874,11 @@ export function createBridgeServer(options = {}) {
    */
   async function ensureSessionAttachedSilently(sessionId) {
     if (!sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return false;
+    const preserved = {
+      modelId: state.modelId,
+      effort: state.effort,
+      mode: state.mode,
+    };
     suppressedReplaySessions.add(sessionId);
     try {
       const res = await acpClient.sessionResume({ sessionId, cwd: state.cwd });
@@ -1863,6 +1889,9 @@ export function createBridgeServer(options = {}) {
       return false;
     } finally {
       suppressedReplaySessions.delete(sessionId);
+      if (preserved.modelId) state.modelId = preserved.modelId;
+      if (preserved.effort) state.effort = preserved.effort;
+      if (preserved.mode) state.mode = preserved.mode;
     }
   }
 
@@ -1916,6 +1945,13 @@ export function createBridgeServer(options = {}) {
           state.configOptions = res.configOptions;
         }
         appliedConfig[op.field] = op.value;
+        if (op.configId === 'model' && desired.modelId) {
+          state.modelId = desired.modelId;
+        } else if (op.configId === 'thought_level') {
+          state.effort = op.value;
+        } else if (op.configId === 'mode') {
+          state.mode = op.value;
+        }
       } catch (err) {
         if (isSessionNotFoundError(err)) {
           if (!attemptedReattach) {
@@ -1994,48 +2030,89 @@ export function createBridgeServer(options = {}) {
     };
   }
 
+  async function getCachedModels() {
+    if (Array.isArray(modelsCache) && modelsCache.length > 0 && Date.now() < modelsCacheExpiresAt) {
+      return modelsCache;
+    }
+    if (modelsInFlight) {
+      return modelsInFlight;
+    }
+    const currentFetch = (async () => {
+      const rawModels = await fetchModelsFn();
+      const mapped = (Array.isArray(rawModels) ? rawModels : []).map((m) => ({
+        id: m.id,
+        label: m.label,
+        family: m.family ?? '',
+        effort: m.effort ?? 'medium',
+        badge: m.badge ?? null,
+      }));
+      if (mapped.length > 0) {
+        modelsCache = mapped;
+        modelsCacheExpiresAt = Date.now() + MODELS_CACHE_TTL_MS;
+      }
+      return mapped;
+    })().finally(() => {
+      if (modelsInFlight === currentFetch) {
+        modelsInFlight = null;
+      }
+    });
+    modelsInFlight = currentFetch;
+    return currentFetch;
+  }
+
   /**
    * Probe ACP initialize + session/list to determine live agy version and auth state.
    */
   async function probeHealth() {
-    await syncOAuthChangeIfNeeded();
-    let ok = true;
-    let agyVersion = state.agyVersion;
-    let protocolVersion = state.protocolVersion;
-    let authenticated = state.authenticated;
-
-    try {
-      const initRes = await acpClient.ensureStarted();
-      agyVersion = initRes?.agentInfo?.version ?? acpClient.getStatus().agentInfo?.version ?? '';
-      protocolVersion = Number(initRes?.protocolVersion ?? 1);
-      state.agyVersion = agyVersion;
-      state.protocolVersion = protocolVersion;
+    if (healthInFlight) {
+      return healthInFlight;
+    }
+    const currentProbe = (async () => {
+      await syncOAuthChangeIfNeeded();
+      let ok = true;
+      let agyVersion = state.agyVersion;
+      let protocolVersion = state.protocolVersion;
+      let authenticated = state.authenticated;
 
       try {
-        const listRes = await acpClient.sessionList({});
-        authenticated = true;
-        if (Array.isArray(listRes?.sessions)) {
-          state.sessions = applySessionMetaToList(listRes.sessions);
-        }
-      } catch (err) {
-        if (err instanceof AcpRpcError && err.isAuthRequired) {
-          authenticated = false;
-        } else {
-          // Non-auth error on session/list does not mean server itself is down
-          authenticated = state.authenticated;
-        }
-      }
-      state.authenticated = authenticated;
-    } catch {
-      ok = false;
-    }
+        const initRes = await acpClient.ensureStarted();
+        agyVersion = initRes?.agentInfo?.version ?? acpClient.getStatus().agentInfo?.version ?? '';
+        protocolVersion = Number(initRes?.protocolVersion ?? 1);
+        state.agyVersion = agyVersion;
+        state.protocolVersion = protocolVersion;
 
-    return {
-      ok,
-      agyVersion,
-      protocolVersion,
-      authenticated,
-    };
+        try {
+          const listRes = await acpClient.sessionList({});
+          authenticated = true;
+          if (Array.isArray(listRes?.sessions)) {
+            state.sessions = applySessionMetaToList(listRes.sessions);
+          }
+        } catch (err) {
+          if (err instanceof AcpRpcError && err.isAuthRequired) {
+            authenticated = false;
+          } else {
+            // Non-auth error on session/list does not mean server itself is down
+            authenticated = state.authenticated;
+          }
+        }
+        state.authenticated = authenticated;
+      } catch {
+        ok = false;
+      }
+
+      return {
+        ok,
+        agyVersion,
+        protocolVersion,
+        authenticated,
+      };
+    })().finally(() => {
+      if (healthInFlight === currentProbe) {
+        healthInFlight = null;
+      }
+    });
+    healthInFlight = currentProbe;
+    return currentProbe;
   }
 
   // Forward all AcpClient structured events to every connected WebSocket client
@@ -2055,7 +2132,9 @@ export function createBridgeServer(options = {}) {
         normalized.type === 'thought.delta' ||
         normalized.type === 'tool.call' ||
         normalized.type === 'tool.result' ||
-        normalized.type === 'turn.done')
+        normalized.type === 'turn.done' ||
+        normalized.type === 'config.updated' ||
+        normalized.type === 'mode.updated')
     ) {
       return;
     }
@@ -2239,6 +2318,29 @@ export function createBridgeServer(options = {}) {
           state.authenticated = true;
           captureSessionResultState(res);
           syncAppliedConfigFromResult(state.sessionId, res);
+
+          const requestedModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
+          const requestedEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
+          const requestedMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+          if (requestedModelId) state.modelId = requestedModelId;
+          if (requestedEffort) state.effort = requestedEffort;
+          if (requestedMode) state.mode = requestedMode;
+          if (state.sessionId && (requestedModelId || requestedEffort || requestedMode)) {
+            await applyAcpConfigOptions(
+              ws,
+              state.sessionId,
+              {
+                ...(requestedModelId ? { modelId: requestedModelId } : {}),
+                ...(requestedEffort ? { effort: requestedEffort } : {}),
+                ...(requestedMode ? { mode: requestedMode } : {}),
+              },
+              { onlyIfChanged: true },
+            );
+            if (requestedModelId) pendingConfig.modelId = '';
+            if (requestedEffort) pendingConfig.effort = '';
+            if (requestedMode) pendingConfig.mode = '';
+          }
+
           seedTranscriptCursor(state.sessionId);
           lastSummariesSig = readSummariesSignature();
           lastSwarmSig = readSwarmSignature(state.sessionId);
@@ -2383,6 +2485,10 @@ export function createBridgeServer(options = {}) {
           }
 
           let sessionId = msg.sessionId || state.sessionId;
+          const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
+          const desiredEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
+          const desiredMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+
           const createdFreshSession = !sessionId;
           if (!sessionId) {
             const created = await acpClient.sessionNew({ cwd: state.cwd });
@@ -2390,9 +2496,9 @@ export function createBridgeServer(options = {}) {
             state.sessionId = sessionId;
             captureSessionResultState(created);
             syncAppliedConfigFromResult(sessionId, created);
-            if (pendingConfig.modelId) state.modelId = pendingConfig.modelId;
-            if (pendingConfig.effort) state.effort = pendingConfig.effort;
-            if (pendingConfig.mode) state.mode = pendingConfig.mode;
+            if (desiredModelId) state.modelId = desiredModelId;
+            if (desiredEffort) state.effort = desiredEffort;
+            if (desiredMode) state.mode = desiredMode;
           }
           if (!sessionId) {
             sendWsError(ws, 'no_session', 'Unable to establish active session for prompt', true);
@@ -2408,10 +2514,6 @@ export function createBridgeServer(options = {}) {
             lastSwarmSig = '';
             broadcast(buildStateSync());
           }
-
-          const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
-          const desiredEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
-          const desiredMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
 
           if (desiredModelId) state.modelId = desiredModelId;
           if (desiredEffort) state.effort = desiredEffort;
@@ -2575,8 +2677,21 @@ export function createBridgeServer(options = {}) {
           const nextBackground = Boolean(msg.background);
           const wasBackground = Boolean(ws.isBackground);
           ws.isBackground = nextBackground;
-          if (wasBackground && !nextBackground && watchExternal) {
-            void pollExternalUpdates({ force: true });
+          if (nextBackground) {
+            if (!backgroundEnteredAt && areAllClientsBackground()) {
+              backgroundEnteredAt = Date.now();
+            }
+          } else {
+            backgroundEnteredAt = 0;
+            if (wasBackground) {
+              if (warmOnStart && state.authenticated && !acpClient.getStatus().running) {
+                void acpClient.ensureStarted().catch(() => {});
+              }
+              if (watchExternal) {
+                void pollExternalUpdates({ force: true });
+                reschedulePollTimer();
+              }
+            }
           }
           break;
         }
@@ -2610,14 +2725,7 @@ export function createBridgeServer(options = {}) {
       }
 
       if (req.method === 'GET' && parsedUrl.pathname === '/models') {
-        const rawModels = await fetchModelsFn();
-        const models = rawModels.map((m) => ({
-          id: m.id,
-          label: m.label,
-          family: m.family ?? '',
-          effort: m.effort ?? 'medium',
-          badge: m.badge ?? null,
-        }));
+        const models = await getCachedModels();
         sendJsonResponse(res, 200, { models });
         return;
       }
@@ -2808,6 +2916,26 @@ export function createBridgeServer(options = {}) {
     }
   });
 
+  function reschedulePollTimer() {
+    if (!watchExternal || stopped) return;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    const intervalMs = activeTurns.size === 0 && areAllClientsBackground()
+      ? Math.min(backgroundExternalWatchIntervalMs, Math.max(externalWatchIntervalMs, 10_000))
+      : externalWatchIntervalMs;
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      void pollExternalUpdates().finally(() => {
+        reschedulePollTimer();
+      });
+    }, intervalMs);
+    if (typeof pollTimer.unref === 'function') {
+      pollTimer.unref();
+    }
+  }
+
   return {
     server,
     token,
@@ -2818,17 +2946,13 @@ export function createBridgeServer(options = {}) {
     getBridgeState: () => ({ ...state }),
 
     async start() {
+      stopped = false;
       if (tokenPath) {
         writeTokenFile(tokenPath, token);
       }
       lastSummariesSig = readSummariesSignature();
       if (watchExternal && !pollTimer) {
-        pollTimer = setInterval(() => {
-          void pollExternalUpdates();
-        }, externalWatchIntervalMs);
-        if (typeof pollTimer.unref === 'function') {
-          pollTimer.unref();
-        }
+        reschedulePollTimer();
       }
       await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -2837,6 +2961,16 @@ export function createBridgeServer(options = {}) {
           resolve();
         });
       });
+      if (warmOnStart) {
+        void probeHealth()
+          .then(() => {
+            if (clients.size > 0) {
+              broadcast(buildStateSync());
+            }
+          })
+          .catch(() => {});
+        void getCachedModels().catch(() => {});
+      }
       return server.address();
     },
 
@@ -2845,8 +2979,9 @@ export function createBridgeServer(options = {}) {
     },
 
     async stop() {
+      stopped = true;
       if (pollTimer) {
-        clearInterval(pollTimer);
+        clearTimeout(pollTimer);
         pollTimer = null;
       }
       acpClient.off('event', onAcpEvent);

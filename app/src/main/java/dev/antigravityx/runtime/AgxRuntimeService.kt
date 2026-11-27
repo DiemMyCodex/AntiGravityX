@@ -98,14 +98,19 @@ class AgxRuntimeService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!wantsToStop.get() && (supervisorJob?.isActive == true || activeProcess.get()?.isAlive == true)) {
+            appendLog("Task removed from Recents; keeping foreground bridge alive")
             updateForegroundNotification(_activePort.value)
+            runCatching { startBridge(applicationContext) }
         }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW && !manualWakeLockHeld && !turnActive) {
-            releaseLocks()
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            appendLog("System memory trim (level=$level, manualWake=$manualWakeLockHeld, turnActive=$turnActive)")
+            if (!manualWakeLockHeld && !turnActive) {
+                releaseLocks()
+            }
         }
     }
 
@@ -264,18 +269,20 @@ class AgxRuntimeService : Service() {
 
     private suspend fun awaitBridgeReadiness(process: Process, port: Int): Long? {
         val deadline = System.currentTimeMillis() + STARTUP_POLL_TIMEOUT_MS
+        var attempt = 0
         while (System.currentTimeMillis() < deadline && process.isAlive && !wantsToStop.get()) {
             if (isLoopbackPortOpen(port)) {
                 return resolveBridgePid(process)
             }
-            delay(150L)
+            attempt++
+            delay(if (attempt < 10) 50L else 120L)
         }
         return resolveBridgePid(process)
     }
 
     private fun isLoopbackPortOpen(port: Int): Boolean = runCatching {
         Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), 200)
+            socket.connect(InetSocketAddress("127.0.0.1", port), 100)
             true
         }
     }.getOrDefault(false)
@@ -479,6 +486,8 @@ class AgxRuntimeService : Service() {
             .setContentText(statusText)
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
             .setContentIntent(contentPendingIntent)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setShowWhen(false)
             .addAction(

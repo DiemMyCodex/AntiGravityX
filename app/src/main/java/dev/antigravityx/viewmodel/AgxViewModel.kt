@@ -2,6 +2,7 @@ package dev.antigravityx.viewmodel
 
 import android.app.Application
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -115,7 +116,19 @@ data class AgxUiState(
     val openSwarmBoardNonce: Int = 0,
 ) {
     val selectedModel: ModelInfo?
-        get() = models.firstOrNull { it.id == selectedModelId } ?: models.firstOrNull()
+        get() {
+            if (selectedModelId.isBlank()) return models.firstOrNull()
+            models.firstOrNull { it.id.equals(selectedModelId, ignoreCase = true) }?.let { return it }
+            val base = EFFORT_SUFFIX_REGEX.replace(selectedModelId.trim(), "")
+            if (base.isNotEmpty()) {
+                models.firstOrNull { it.id.startsWith("$base-", ignoreCase = true) }?.let { return it }
+            }
+            return models.firstOrNull()
+        }
+
+    private companion object {
+        private val EFFORT_SUFFIX_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
+    }
 }
 
 class AgxViewModel(
@@ -129,6 +142,8 @@ class AgxViewModel(
     }.getOrDefault(ThemePreset.CrystalLight)
     private val initialReducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
+    private val initialSelectedModelId = prefs.getString(KEY_SELECTED_MODEL_ID, "").orEmpty().trim()
+    private val initialSelectedEffort = EffortLevel.fromWireValue(prefs.getString(KEY_SELECTED_EFFORT, null))
 
     private val bridgeClient = BridgeClient(
         token = initialToken,
@@ -138,6 +153,8 @@ class AgxViewModel(
     private val _uiState = MutableStateFlow(
         AgxUiState(
             activeBridgePort = AgxRuntimeService.activePort.value,
+            selectedModelId = initialSelectedModelId,
+            selectedEffort = initialSelectedEffort,
             themePreset = initialPreset,
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
@@ -145,6 +162,19 @@ class AgxViewModel(
         ),
     )
     val uiState: StateFlow<AgxUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var userLockedModel: Boolean = initialSelectedModelId.isNotBlank()
+
+    @Volatile
+    private var isRefreshingModels: Boolean = false
+
+    private fun persistSelectedModel(modelId: String, effort: EffortLevel) {
+        prefs.edit()
+            .putString(KEY_SELECTED_MODEL_ID, modelId.trim())
+            .putString(KEY_SELECTED_EFFORT, effort.wireValue)
+            .apply()
+    }
 
     private data class SessionSnapshot(
         val messages: ImmutableList<ChatMessage> = persistentListOf(),
@@ -530,10 +560,11 @@ class AgxViewModel(
         }
 
         viewModelScope.launch {
+            val activeModelId = current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
             val sent = bridgeClient.sendPrompt(
                 sessionId = current.activeSessionId,
                 prompt = prompt,
-                modelId = current.selectedModel?.id,
+                modelId = activeModelId,
                 effort = current.selectedEffort,
                 mode = current.agentMode,
                 attachments = attachments,
@@ -568,6 +599,8 @@ class AgxViewModel(
     }
 
     fun selectModelWithEffort(model: ModelInfo, effort: EffortLevel) {
+        userLockedModel = true
+        persistSelectedModel(modelId = model.id, effort = effort)
         _uiState.update {
             it.copy(
                 selectedModelId = model.id,
@@ -584,11 +617,19 @@ class AgxViewModel(
     }
 
     fun selectEffort(effort: EffortLevel) {
+        val targetModelId = _uiState.value.selectedModel?.id
+            ?: _uiState.value.selectedModelId.takeIf { it.isNotBlank() }
+        if (!targetModelId.isNullOrBlank()) {
+            userLockedModel = true
+            persistSelectedModel(modelId = targetModelId, effort = effort)
+        } else {
+            prefs.edit().putString(KEY_SELECTED_EFFORT, effort.wireValue).apply()
+        }
         _uiState.update { it.copy(selectedEffort = effort) }
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = _uiState.value.activeSessionId,
-                modelId = _uiState.value.selectedModel?.id,
+                modelId = targetModelId,
                 effort = effort,
             )
         }
@@ -655,7 +696,7 @@ class AgxViewModel(
         viewModelScope.launch {
             bridgeClient.newSession(
                 cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
-                modelId = current.selectedModel?.id,
+                modelId = current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() },
                 effort = current.selectedEffort,
                 mode = current.agentMode,
             )
@@ -707,10 +748,18 @@ class AgxViewModel(
             refreshSwarmInternal(session.sessionId)
         }
         if (!reuseLiveOrCompleted) {
+            val lockedModel = if (userLockedModel) {
+                current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val lockedEffort = if (userLockedModel) current.selectedEffort else null
             viewModelScope.launch {
                 bridgeClient.loadSession(
                     sessionId = session.sessionId,
                     cwd = session.cwd.takeIf { it.isNotBlank() },
+                    modelId = lockedModel,
+                    effort = lockedEffort,
                 )
             }
         }
@@ -741,9 +790,17 @@ class AgxViewModel(
         }
         viewModelScope.launch {
             refreshSwarmInternal(session.sessionId)
+            val lockedModel = if (userLockedModel) {
+                current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val lockedEffort = if (userLockedModel) current.selectedEffort else null
             val sent = bridgeClient.resumeSession(
                 sessionId = session.sessionId,
                 cwd = session.cwd.takeIf { it.isNotBlank() },
+                modelId = lockedModel,
+                effort = lockedEffort,
             )
             if (!sent) {
                 _uiState.update {
@@ -1000,6 +1057,26 @@ class AgxViewModel(
     fun onAppBackgrounded() {
         isAppInBackground = true
         bridgeClient.setAppBackgrounded(true)
+        trimInactiveSnapshots(keepMaxInactive = 1)
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            trimInactiveSnapshots(keepMaxInactive = if (isAppInBackground) 0 else 2)
+        }
+    }
+
+    private fun trimInactiveSnapshots(keepMaxInactive: Int) {
+        val activeSid = _uiState.value.activeSessionId
+        val removableKeys = sessionSnapshots.entries
+            .filter { (sid, snap) ->
+                sid != activeSid && !snap.turnState.isActive && !snap.completedInBackground
+            }
+            .map { it.key }
+        val excess = removableKeys.size - keepMaxInactive.coerceAtLeast(0)
+        if (excess > 0) {
+            removableKeys.take(excess).forEach { sessionSnapshots.remove(it) }
+        }
     }
 
     fun openSessionById(sessionId: String) {
@@ -1219,20 +1296,30 @@ class AgxViewModel(
             bridgeClient.disconnect()
         }
         val initialPort = AgxRuntimeService.activePort.value
+        val alreadyRunning = !restart && AgxRuntimeService.daemonState.value is DaemonState.Running
         bridgeClient.updatePort(initialPort)
         _uiState.update {
             it.copy(
                 activeBridgePort = initialPort,
-                connectionState = ConnectionState.StartingRuntime,
+                connectionState = if (alreadyRunning) ConnectionState.Connecting else ConnectionState.StartingRuntime,
             )
         }
         if (restart) {
             AgxRuntimeService.restartBridge(appContext)
-        } else {
+        } else if (!alreadyRunning) {
             AgxRuntimeService.startBridge(appContext)
         }
         bridgeClient.updatePort(AgxRuntimeService.activePort.value)
-        repeat(20) {
+
+        if (alreadyRunning) {
+            val quickHealth = bridgeClient.fetchHealth().getOrNull()
+            if (quickHealth != null) {
+                bootstrapBridge(prefetchedHealth = quickHealth)
+                return
+            }
+        }
+
+        repeat(45) { attempt ->
             val daemon = AgxRuntimeService.daemonState.value
             if (daemon is DaemonState.Error) {
                 _uiState.update {
@@ -1250,12 +1337,14 @@ class AgxViewModel(
             if (_uiState.value.activeBridgePort != livePort) {
                 _uiState.update { it.copy(activeBridgePort = livePort) }
             }
-            val health = bridgeClient.fetchHealth().getOrNull()
-            if (health != null) {
-                bootstrapBridge()
-                return
+            if (daemon is DaemonState.Running || attempt >= 5) {
+                val health = bridgeClient.fetchHealth().getOrNull()
+                if (health != null) {
+                    bootstrapBridge(prefetchedHealth = health)
+                    return
+                }
             }
-            delay(350L)
+            delay(if (attempt < 15) 100L else 180L)
         }
         val finalDaemon = AgxRuntimeService.daemonState.value
         if (finalDaemon is DaemonState.Error) {
@@ -1606,11 +1695,10 @@ class AgxViewModel(
         super.onCleared()
     }
 
-    private fun bootstrapBridge() {
+    private fun bootstrapBridge(prefetchedHealth: HealthStatus? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(connectionState = ConnectionState.Connecting) }
-            val healthResult = bridgeClient.fetchHealth()
-            val health = healthResult.getOrNull()
+            val health = prefetchedHealth ?: bridgeClient.fetchHealth().getOrNull()
             if (health != null) {
                 _uiState.update { it.copy(healthStatus = health) }
                 if (!health.authenticated) {
@@ -1618,11 +1706,7 @@ class AgxViewModel(
                     _uiState.update {
                         it.copy(connectionState = ConnectionState.AuthRequired(authUrl))
                     }
-                } else if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
-                    launch { refreshQuotaInternal() }
                 }
-                refreshModelsInternal()
-                refreshStatsInternal(_uiState.value.selectedStatsRange)
             }
             bridgeClient.connectWebSocket()
         }
@@ -1645,13 +1729,23 @@ class AgxViewModel(
                     current.copy(connectionState = effectiveState)
                 }
                 if (nextState is ConnectionState.Ready) {
+                    val currentState = _uiState.value
                     launch {
-                        bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
+                        bridgeClient.listSessions(cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() })
                     }
                     launch { refreshModelsInternal() }
-                    launch { refreshStatsInternal(_uiState.value.selectedStatsRange) }
-                    if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                    launch { refreshStatsInternal(currentState.selectedStatsRange) }
+                    if (currentState.quotaBuckets.isEmpty() && !currentState.isQuotaLoading) {
                         launch { refreshQuotaInternal() }
+                    }
+                    if (userLockedModel && currentState.selectedModelId.isNotBlank() && !currentState.turnState.isActive) {
+                        launch {
+                            bridgeClient.updateSessionConfig(
+                                sessionId = currentState.activeSessionId,
+                                modelId = currentState.selectedModelId,
+                                effort = currentState.selectedEffort,
+                            )
+                        }
                     }
                 }
             }
@@ -1667,20 +1761,26 @@ class AgxViewModel(
     }
 
     private suspend fun refreshModelsInternal() {
-        val result = bridgeClient.fetchModels()
-        result.onSuccess { fetchedModels ->
-            _uiState.update { state ->
-                val matchedId = findMatchingModelId(
-                    candidateId = state.selectedModelId,
-                    effort = state.selectedEffort,
-                    models = fetchedModels,
-                )
-                val activeId = matchedId ?: fetchedModels.firstOrNull()?.id.orEmpty()
-                state.copy(
-                    models = fetchedModels,
-                    selectedModelId = activeId,
-                )
+        if (isRefreshingModels) return
+        isRefreshingModels = true
+        try {
+            val result = bridgeClient.fetchModels()
+            result.onSuccess { fetchedModels ->
+                _uiState.update { state ->
+                    val matchedId = findMatchingModelId(
+                        candidateId = state.selectedModelId,
+                        effort = state.selectedEffort,
+                        models = fetchedModels,
+                    )
+                    val activeId = matchedId ?: fetchedModels.firstOrNull()?.id.orEmpty()
+                    state.copy(
+                        models = fetchedModels,
+                        selectedModelId = activeId,
+                    )
+                }
             }
+        } finally {
+            isRefreshingModels = false
         }
     }
 
@@ -1834,12 +1934,22 @@ class AgxViewModel(
                         state.activeSessionId
                     }
                     val matchedTitle = nextSessions.firstOrNull { it.sessionId == nextSessionId }?.title
-                    val resolvedModelId = resolveModelId(
-                        candidateId = event.modelId,
-                        effort = event.effort,
-                        models = state.models,
-                        fallback = state.selectedModelId,
-                    )
+                    val lockedId = state.selectedModelId
+                    val preserveLockedModel = userLockedModel && lockedId.isNotBlank() && (
+                        event.modelId.isBlank() ||
+                            !stripEffortSuffix(event.modelId).equals(stripEffortSuffix(lockedId), ignoreCase = true)
+                        )
+                    val nextEffort = if (preserveLockedModel) state.selectedEffort else event.effort
+                    val resolvedModelId = if (preserveLockedModel) {
+                        lockedId
+                    } else {
+                        resolveModelId(
+                            candidateId = event.modelId,
+                            effort = event.effort,
+                            models = state.models,
+                            fallback = state.selectedModelId,
+                        )
+                    }
                     val nextCommands = if (event.commands.isNotEmpty()) {
                         mergeSlashCommands(event.commands)
                     } else {
@@ -1855,7 +1965,7 @@ class AgxViewModel(
                         activeSessionId = nextSessionId,
                         workspaceCwd = event.cwd.ifBlank { state.workspaceCwd },
                         selectedModelId = resolvedModelId,
-                        selectedEffort = event.effort,
+                        selectedEffort = nextEffort,
                         agentMode = event.mode,
                         orchestratorConfig = nextOrch,
                         sessions = nextSessions,
@@ -2574,6 +2684,8 @@ class AgxViewModel(
         private const val KEY_REDUCED_MOTION = "reduced_motion"
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
+        private const val KEY_SELECTED_MODEL_ID = "selected_model_id"
+        private const val KEY_SELECTED_EFFORT = "selected_effort"
         private const val MAX_PENDING_ATTACHMENTS = 5
         private const val MAX_IMAGE_DIMENSION_PX = 1280
         private const val IMAGE_JPEG_QUALITY = 80

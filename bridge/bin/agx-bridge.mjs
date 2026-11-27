@@ -71,6 +71,8 @@ const bridge = createBridgeServer({
   brainDir,
   cwd,
   watchExternal: true,
+  warmOnStart: true,
+  backgroundAcpIdleSleepMs: 60_000,
 });
 
 function writePidFile(targetPath) {

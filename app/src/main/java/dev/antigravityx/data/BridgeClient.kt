@@ -333,11 +333,20 @@ object BridgeProtocol {
         return envelope.toString()
     }
 
-    fun encodeResumeSession(sessionId: String, cwd: String? = null): String = encodeCommand(
+    fun encodeResumeSession(
+        sessionId: String,
+        cwd: String? = null,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
+    ): String = encodeCommand(
         type = "session.resume",
         payload = buildJsonObject {
             put("sessionId", sessionId)
             if (!cwd.isNullOrBlank()) put("cwd", cwd)
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
         },
     )
 
@@ -909,19 +918,34 @@ class BridgeClient(
     suspend fun loadSession(
         sessionId: String,
         cwd: String? = null,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
     ): Boolean = sendWsCommand(
         type = "session.load",
         payload = buildJsonObject {
             put("sessionId", sessionId)
             if (!cwd.isNullOrBlank()) put("cwd", cwd)
+            if (!modelId.isNullOrBlank()) put("modelId", modelId)
+            if (effort != null) put("effort", effort.wireValue)
+            if (mode != null) put("mode", mode.wireValue)
         },
     )
 
     suspend fun resumeSession(
         sessionId: String,
         cwd: String? = null,
+        modelId: String? = null,
+        effort: EffortLevel? = null,
+        mode: AgentMode? = null,
     ): Boolean = sendEncodedWsCommand(
-        BridgeProtocol.encodeResumeSession(sessionId = sessionId, cwd = cwd),
+        BridgeProtocol.encodeResumeSession(
+            sessionId = sessionId,
+            cwd = cwd,
+            modelId = modelId,
+            effort = effort,
+            mode = mode,
+        ),
     )
 
     suspend fun renameSession(

@@ -77,6 +77,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.runtime.AgxPaths
+import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.ResponseNotificationHelper
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
@@ -114,6 +115,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingPairingIntent(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        sharedViewModel.onTrimMemory(level)
     }
 
     private fun handleIncomingPairingIntent(intent: Intent?) {
@@ -155,8 +161,8 @@ private fun AntiGravityXApp(
 
     LaunchedEffect(Unit) {
         viewModel.bootstrapRuntime(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val prefs = context.getSharedPreferences("agx_prefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("agx_prefs", Context.MODE_PRIVATE)
+        val needNotifPrompt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val alreadyPrompted = prefs.getBoolean("asked_post_notifications", false)
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -165,7 +171,19 @@ private fun AntiGravityXApp(
             if (!alreadyPrompted && !granted) {
                 prefs.edit().putBoolean("asked_post_notifications", true).apply()
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        }
+        if (!needNotifPrompt &&
+            !BackgroundProtectionHelper.isIgnoringBatteryOptimizations(context) &&
+            !prefs.getBoolean("asked_ignore_battery_opt", false)
+        ) {
+            prefs.edit().putBoolean("asked_ignore_battery_opt", true).apply()
+            BackgroundProtectionHelper.requestIgnoreBatteryOptimizations(context)
         }
     }
 

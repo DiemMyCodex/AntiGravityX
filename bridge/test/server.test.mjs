@@ -2176,4 +2176,85 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('caches and coalesces /models requests and preserves requested modelId across session.load and fresh session.prompt', async () => {
+    const token = generateSessionToken();
+    let modelFetchCount = 0;
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+      fetchModelsFn: async () => {
+        modelFetchCount += 1;
+        await new Promise((r) => setTimeout(r, 40));
+        return [
+          { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', family: 'Gemini 4 Neon', effort: 'high', badge: 'New' },
+          { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', family: 'Gemini 4 Hydrogen', effort: 'medium', badge: null },
+        ];
+      },
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const authHeaders = { 'X-AGX-Token': token };
+
+      // Concurrent + sequential /models requests invoke fetchModelsFn only once
+      const [m1, m2] = await Promise.all([
+        httpRequest({ port, urlPath: '/models', headers: authHeaders }),
+        httpRequest({ port, urlPath: '/models', headers: authHeaders }),
+      ]);
+      const m3 = await httpRequest({ port, urlPath: '/models', headers: authHeaders });
+      assert.equal(m1.statusCode, 200);
+      assert.equal(m2.statusCode, 200);
+      assert.equal(m3.statusCode, 200);
+      assert.equal(modelFetchCount, 1);
+
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Fresh session.prompt with explicit modelId should emit state.sync with that modelId (never flash default neon)
+      ws.sendJson({
+        type: 'session.prompt',
+        prompt: 'hello',
+        modelId: 'gemini-4-hydrogen-medium',
+        effort: 'medium',
+      });
+      const promptSync = await ws.nextMessage();
+      assert.equal(promptSync.type, 'state.sync');
+      assert.equal(promptSync.modelId, 'gemini-4-hydrogen-medium');
+      assert.equal(promptSync.effort, 'medium');
+
+      let promptDone = await ws.nextMessage();
+      while (promptDone.type !== 'turn.done') {
+        promptDone = await ws.nextMessage();
+      }
+      assert.equal(promptDone.type, 'turn.done');
+
+      // session.load with explicit modelId/effort overrides loaded session default (claude-opus-5-5-high)
+      ws.sendJson({
+        type: 'session.load',
+        sessionId: 'sess-alpha',
+        modelId: 'gemini-4-hydrogen-medium',
+        effort: 'medium',
+      });
+      let loadSync = await ws.nextMessage();
+      while (loadSync.type !== 'state.sync') {
+        loadSync = await ws.nextMessage();
+      }
+      assert.equal(loadSync.type, 'state.sync');
+      assert.equal(loadSync.modelId, 'gemini-4-hydrogen-medium');
+      assert.equal(loadSync.effort, 'medium');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });
