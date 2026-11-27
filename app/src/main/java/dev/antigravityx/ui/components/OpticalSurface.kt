@@ -651,9 +651,9 @@ fun AgxProgressiveBlurBackground(
     val scrimBrush = remember(isTopChrome, tintColor) {
         if (isTopChrome) {
             Brush.verticalGradient(
-                0.00f to tintColor.copy(alpha = 0.86f),
-                0.48f to tintColor.copy(alpha = 0.56f),
-                0.82f to tintColor.copy(alpha = 0.22f),
+                0.00f to tintColor.copy(alpha = 0.96f),
+                0.54f to tintColor.copy(alpha = 0.84f),
+                0.82f to tintColor.copy(alpha = 0.44f),
                 1.00f to Color.Transparent,
             )
         } else {
@@ -769,6 +769,7 @@ fun AgxProgressiveGlassScrim(
         modifier = modifier,
         backdropState = LocalAgxBackdropState.current,
         direction = if (topToBottom) AgxBlurDirection.TOP_TO_BOTTOM else AgxBlurDirection.BOTTOM_TO_TOP,
+        maxBlurRadius = if (topToBottom) 36f else 28f,
         foundationColor = scrimColor,
         tintColor = scrimColor,
         blurEnabled = !LocalReducedMotion.current,

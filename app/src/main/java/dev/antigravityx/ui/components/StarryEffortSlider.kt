@@ -53,7 +53,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,12 +79,14 @@ import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
-private const val PREVIEW_DURATION_NANOS = 1_100_000_000L
+private const val PREVIEW_DURATION_NANOS = 1_450_000_000L
 
 private data class StarSeed(
     val xFraction: Float,
@@ -91,23 +95,24 @@ private data class StarSeed(
     val phase: Float,
     val speed: Float,
     val minIntensity: Float,
+    val isFlare: Boolean = false,
 )
 
 private val NebulaStarSeeds: List<StarSeed> = listOf(
-    StarSeed(0.05f, 0.30f, 1.1f, 0.2f, 2.3f, 0.0f),
-    StarSeed(0.11f, 0.72f, 1.3f, 1.4f, 3.1f, 0.2f),
-    StarSeed(0.18f, 0.34f, 1.4f, 2.5f, 2.7f, 0.0f),
-    StarSeed(0.25f, 0.66f, 1.0f, 3.6f, 3.4f, 0.35f),
-    StarSeed(0.32f, 0.26f, 1.5f, 0.8f, 2.5f, 0.0f),
-    StarSeed(0.39f, 0.62f, 1.1f, 4.1f, 3.0f, 0.25f),
-    StarSeed(0.46f, 0.34f, 1.6f, 1.9f, 2.6f, 0.0f),
-    StarSeed(0.53f, 0.74f, 1.2f, 5.0f, 3.5f, 0.40f),
-    StarSeed(0.60f, 0.28f, 1.5f, 2.8f, 2.9f, 0.15f),
-    StarSeed(0.67f, 0.65f, 1.3f, 0.5f, 3.7f, 0.50f),
-    StarSeed(0.74f, 0.36f, 1.7f, 3.9f, 2.4f, 0.25f),
-    StarSeed(0.81f, 0.70f, 1.4f, 1.1f, 3.8f, 0.55f),
-    StarSeed(0.88f, 0.30f, 1.8f, 4.5f, 3.2f, 0.65f),
-    StarSeed(0.95f, 0.62f, 1.6f, 2.1f, 4.0f, 0.75f),
+    StarSeed(0.06f, 0.34f, 1.1f, 0.2f, 2.3f, 0.0f),
+    StarSeed(0.13f, 0.70f, 1.3f, 1.4f, 3.1f, 0.15f),
+    StarSeed(0.20f, 0.30f, 1.5f, 2.5f, 2.9f, 0.10f),
+    StarSeed(0.27f, 0.68f, 1.2f, 3.6f, 3.6f, 0.25f),
+    StarSeed(0.35f, 0.26f, 1.6f, 0.8f, 3.0f, 0.20f, isFlare = true),
+    StarSeed(0.42f, 0.66f, 1.3f, 4.1f, 3.4f, 0.30f),
+    StarSeed(0.49f, 0.32f, 1.8f, 1.9f, 3.8f, 0.35f, isFlare = true),
+    StarSeed(0.56f, 0.72f, 1.4f, 5.0f, 4.1f, 0.42f),
+    StarSeed(0.63f, 0.28f, 1.8f, 2.8f, 4.4f, 0.48f, isFlare = true),
+    StarSeed(0.70f, 0.65f, 1.6f, 0.5f, 4.6f, 0.52f),
+    StarSeed(0.77f, 0.34f, 2.0f, 3.9f, 5.0f, 0.58f, isFlare = true),
+    StarSeed(0.84f, 0.68f, 1.8f, 1.1f, 5.4f, 0.66f, isFlare = true),
+    StarSeed(0.90f, 0.30f, 2.2f, 4.5f, 5.8f, 0.72f, isFlare = true),
+    StarSeed(0.96f, 0.58f, 2.3f, 2.1f, 6.2f, 0.80f, isFlare = true),
 )
 
 private const val NEBULA_TRACK_AGSL = """
@@ -120,6 +125,7 @@ uniform float4 iStart;
 uniform float4 iMid;
 uniform float4 iEnd;
 uniform float4 iPlasma;
+uniform float4 iNova;
 uniform float4 iStar;
 
 float hash21(float2 p) {
@@ -133,48 +139,62 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / res;
     float t = clamp(uv.x, 0.0, 1.0);
 
-    float3 gradA = mix(iStart.rgb, iMid.rgb, smoothstep(0.0, 0.50, t));
-    float3 baseCol = mix(gradA, iEnd.rgb, smoothstep(0.42, 0.90, t));
-    float highPower = smoothstep(0.48, 1.0, iIntensity);
-    baseCol = mix(baseCol, iPlasma.rgb, highPower * smoothstep(0.55, 1.0, t) * 0.85);
+    float3 gradA = mix(iStart.rgb, iMid.rgb, smoothstep(0.0, 0.46, t));
+    float3 baseCol = mix(gradA, iEnd.rgb, smoothstep(0.40, 0.86, t));
+    float highPower = smoothstep(0.42, 0.88, iIntensity);
+    float maxPower = smoothstep(0.74, 1.0, iIntensity);
 
-    float waveSpeed = 2.0 + iIntensity * 2.8;
-    float wave = 0.5 + 0.5 * sin(uv.x * (9.0 + iIntensity * 6.0) - iTime * waveSpeed + uv.y * 3.0);
-    baseCol += float3(0.06, 0.04, 0.12) * wave * (0.55 + 0.85 * iGlow) * (0.5 + 0.8 * iIntensity);
+    baseCol = mix(baseCol, iPlasma.rgb, highPower * smoothstep(0.36, 1.0, t) * 0.90);
+    baseCol = mix(baseCol, iNova.rgb, maxPower * smoothstep(0.68, 1.0, t) * 0.75);
 
-    float edgeGlow = smoothstep(max(iFill - 0.18, 0.0), max(iFill, 0.001), uv.x) * (0.20 + 0.45 * iIntensity) * (0.5 + iGlow);
-    baseCol += mix(iEnd.rgb, iPlasma.rgb, highPower) * edgeGlow;
+    // Dual counter-flowing cosmic energy waves accelerating strongly on High/XHigh/Max
+    float waveSpeedA = 2.6 + iIntensity * 4.4;
+    float waveSpeedB = 1.9 + iIntensity * 3.5;
+    float waveA = 0.5 + 0.5 * sin(uv.x * (10.0 + iIntensity * 9.0) - iTime * waveSpeedA + uv.y * 3.5);
+    float waveB = 0.5 + 0.5 * sin(uv.x * (15.0 + iIntensity * 10.0) + iTime * waveSpeedB - uv.y * 2.5);
+    float ribbon = smoothstep(0.35, 0.95, waveA * 0.65 + waveB * 0.35);
+    baseCol += mix(iEnd.rgb, iNova.rgb, maxPower) * ribbon * (0.14 + 0.42 * highPower + 0.25 * maxPower) * (0.55 + 0.65 * iGlow);
 
-    float2 grid = float2(12.0 + floor(iIntensity * 8.0), 3.0);
+    // Travelling bright surge pulse near the thumb tip
+    float surgePos = fract(iTime * (0.55 + 0.95 * iIntensity)) * max(iFill, 0.1);
+    float surge = exp(-pow((uv.x - surgePos) / max(0.07 + 0.08 * iIntensity, 0.05), 2.0));
+    baseCol += mix(iPlasma.rgb, iNova.rgb, maxPower) * surge * (0.20 + 0.65 * highPower) * clamp(iGlow, 0.2, 1.3);
+
+    // Tip plasma hotspot
+    float tipGlow = smoothstep(max(iFill - 0.22, 0.0), max(iFill, 0.001), uv.x) * (0.28 + 0.72 * iIntensity) * (0.5 + 0.8 * iGlow);
+    baseCol += mix(iPlasma.rgb, iNova.rgb, maxPower) * tipGlow;
+
+    // Dense 4-point starfield & supernova cross glints
+    float2 grid = float2(14.0 + floor(iIntensity * 12.0), 3.0);
     float2 cell = floor(uv * grid);
     float2 local = fract(uv * grid) - 0.5;
     float rnd = hash21(cell);
 
     float starMask = 0.0;
-    float threshold = mix(0.56, 0.16, iIntensity);
+    float threshold = mix(0.68, 0.10, iIntensity);
     if (rnd > threshold) {
-        float2 jitter = (float2(hash21(cell + 7.1), hash21(cell + 19.3)) - 0.5) * 0.45;
+        float2 jitter = (float2(hash21(cell + 7.1), hash21(cell + 19.3)) - 0.5) * 0.42;
         float2 d = local - jitter;
         float dist = length(d);
-        float core = smoothstep(0.22, 0.02, dist);
-        float glint = smoothstep(0.16, 0.0, abs(d.x)) * smoothstep(0.34, 0.0, abs(d.y))
-                    + smoothstep(0.16, 0.0, abs(d.y)) * smoothstep(0.34, 0.0, abs(d.x));
-        float twinkle = 0.52 + 0.48 * sin(iTime * (2.2 + rnd * (2.4 + 2.5 * iIntensity)) + rnd * 6.28318);
-        float boost = (0.62 + 0.58 * iIntensity) * (0.78 + 0.35 * iGlow);
-        starMask = clamp((core + glint * (0.28 + 0.42 * iIntensity)) * twinkle * boost, 0.0, 1.0);
+        float core = smoothstep(0.24, 0.02, dist);
+        float glint = smoothstep(0.14, 0.0, abs(d.x)) * smoothstep(0.42, 0.0, abs(d.y))
+                    + smoothstep(0.14, 0.0, abs(d.y)) * smoothstep(0.42, 0.0, abs(d.x));
+        float twinkle = 0.45 + 0.55 * sin(iTime * (2.6 + rnd * (3.2 + 4.0 * iIntensity)) + rnd * 6.28318);
+        float boost = (0.55 + 0.85 * iIntensity + 0.45 * maxPower) * (0.78 + 0.42 * iGlow);
+        starMask = clamp((core + glint * (0.35 + 0.65 * iIntensity)) * twinkle * boost, 0.0, 1.0);
     }
 
     float activeEdge = 1.0 - smoothstep(max(iFill - 0.015, 0.0), min(iFill + 0.015, 1.0), uv.x);
-    float3 finalCol = mix(baseCol, iStar.rgb, starMask * 0.94);
+    float3 finalCol = mix(baseCol, iStar.rgb, starMask * 0.96);
     return half4(half3(finalCol * activeEdge), half(activeEdge));
 }
 """
 
 /**
  * Obsidian-Prism nebula reasoning effort slider (Low..Max) with escalating ChatGPT-inspired
- * visual energy as effort increases, 1 dynamic level word above the track (no clickable Low..Max
- * pills), AGSL RuntimeShader on API 33+ with Canvas fallback on API 31-32, shockwave commit pulse,
- * and strict 0fps freeze when idle or under reduced motion.
+ * cosmic energy waves, orbiting thumb sparkles, tier-crossing supernova shockwaves + radial sparks,
+ * 1 dynamic level badge above the track, single-spring tap/drag motion (zero stutter), and strict
+ * 0fps freeze when idle or under reduced motion.
  */
 @Composable
 fun StarryEffortSlider(
@@ -207,6 +227,9 @@ fun StarryEffortSlider(
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
 
     var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember {
+        mutableFloatStateOf(effortToFraction(effort, effectiveEfforts))
+    }
     var shimmerPulseCount by remember(animateOnMount) {
         mutableIntStateOf(if (animateOnMount) 1 else 0)
     }
@@ -216,9 +239,13 @@ fun StarryEffortSlider(
 
     val thumbFraction = remember { Animatable(effortToFraction(effort, effectiveEfforts)) }
     val commitPulse = remember { Animatable(0f) }
+    var lastBurstIntensity by remember { mutableFloatStateOf(0.5f) }
 
-    val activeFraction = thumbFraction.value.coerceIn(0f, 1f)
-    val dragScaleBonus = 1.12f + (0.14f * activeFraction)
+    // Single non-racing visual fraction: direct synchronous tracking while dragging,
+    // single smooth ondaSpring animation when idle or tapped.
+    val activeFraction = (if (isDragging) dragFraction else thumbFraction.value).coerceIn(0f, 1f)
+    val energySquared = activeFraction * activeFraction
+    val dragScaleBonus = 1.12f + (0.18f * activeFraction)
     val thumbScale = rememberPressScaleState(
         pressed = isDragging,
         reducedMotion = reducedMotion,
@@ -226,9 +253,9 @@ fun StarryEffortSlider(
     )
     val glowIntensity by animateFloatAsState(
         targetValue = when {
-            isDragging -> 0.85f + 0.35f * activeFraction
-            isPreviewActive -> 0.65f + 0.25f * activeFraction
-            else -> 0.22f + 0.32f * activeFraction
+            isDragging -> 0.90f + 0.50f * activeFraction
+            isPreviewActive -> 0.72f + 0.42f * activeFraction
+            else -> 0.25f + 0.55f * energySquared
         },
         animationSpec = AgxMotion.gentleSpec(reducedMotion),
         label = "starry_track_glow",
@@ -236,6 +263,9 @@ fun StarryEffortSlider(
 
     val plasmaColor = remember(colors) {
         if (colors.isDark) Color(0xFFF472B6) else Color(0xFFDB2777)
+    }
+    val novaGoldColor = remember(colors) {
+        if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFF59E0B)
     }
 
     val trackRenderer = remember {
@@ -247,15 +277,16 @@ fun StarryEffortSlider(
         agsl ?: CanvasNebulaTrackRenderer
     }
 
+    // Sole owner of Animatable transitions so tap/commit never launches competing springs.
     LaunchedEffect(effort, isDragging, reducedMotion, effectiveEfforts) {
         if (!isDragging) {
             val target = effortToFraction(effort, effectiveEfforts)
             if (reducedMotion) {
                 thumbFraction.snapTo(target)
-            } else {
+            } else if (abs(thumbFraction.value - target) > 0.001f) {
                 thumbFraction.animateTo(
                     targetValue = target,
-                    animationSpec = AgxMotion.standardSpring(),
+                    animationSpec = AgxMotion.ondaSpring(),
                 )
             }
         }
@@ -269,7 +300,7 @@ fun StarryEffortSlider(
         }
     }
 
-    // Strict 0fps idle freeze: frame loop runs ONLY while dragging or brief preview pulse.
+    // Strict 0fps idle freeze: frame loop runs ONLY while dragging or brief preview/burst pulse.
     LaunchedEffect(isDragging, isPreviewActive, shimmerPulseCount, reducedMotion) {
         if (reducedMotion) {
             isPreviewActive = false
@@ -296,13 +327,15 @@ fun StarryEffortSlider(
         }
     }
 
-    val thumbSizeDp = if (compact) 20.dp else 24.dp
+    val thumbSizeDp = if (compact) 21.dp else 25.dp
     val thumbSizePx = with(density) { thumbSizeDp.toPx() }
-    val trackHeightDp = if (compact) 11.dp else 13.dp
+    val trackHeightDp = if (compact) 12.dp else 14.dp
     val trackCornerRadiusDp = (trackHeightDp * 0.5f).coerceAtLeast(0.dp)
 
-    fun triggerCommitPulse() {
+    fun triggerCommitPulse(intensity: Float) {
         if (latestReducedMotion) return
+        lastBurstIntensity = intensity.coerceIn(0.15f, 1f)
+        shimmerPulseCount += 1
         scope.launch {
             commitPulse.snapTo(0f)
             commitPulse.animateTo(1f, AgxMotion.gentleSpring())
@@ -311,7 +344,9 @@ fun StarryEffortSlider(
     }
 
     fun selectEffort(newEffort: EffortLevel, triggerHaptic: Boolean) {
-        if (newEffort != latestEffort) {
+        val prevEffort = latestEffort
+        if (newEffort != prevEffort) {
+            val intensity = effortToFraction(newEffort, latestEfforts)
             if (triggerHaptic) {
                 val hapticType = if (newEffort.stepIndex >= EffortLevel.XHIGH.stepIndex) {
                     HapticFeedbackType.LongPress
@@ -319,6 +354,11 @@ fun StarryEffortSlider(
                     HapticFeedbackType.TextHandleMove
                 }
                 haptic.performHapticFeedback(hapticType)
+            }
+            if (newEffort.stepIndex > prevEffort.stepIndex && intensity >= 0.45f) {
+                triggerCommitPulse(intensity)
+            } else if (!latestReducedMotion) {
+                shimmerPulseCount += 1
             }
             latestOnEffortChange(newEffort)
         }
@@ -338,7 +378,8 @@ fun StarryEffortSlider(
                     EffortLevel.LOW -> colors.textSecondary
                     EffortLevel.MEDIUM -> colors.accentPrismBlue
                     EffortLevel.HIGH -> if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-                    EffortLevel.XHIGH, EffortLevel.MAX -> plasmaColor
+                    EffortLevel.XHIGH -> plasmaColor
+                    EffortLevel.MAX -> if (colors.isDark) novaGoldColor else plasmaColor
                 },
                 animationSpec = AgxMotion.snappySpec(reducedMotion),
                 label = "effort_level_tone",
@@ -346,12 +387,26 @@ fun StarryEffortSlider(
             val badgeBg by animateColorAsState(
                 targetValue = when (effort) {
                     EffortLevel.LOW -> colors.surfaceSubtle
-                    EffortLevel.MEDIUM -> colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.20f else 0.12f)
-                    EffortLevel.HIGH -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.26f else 0.14f)
-                    EffortLevel.XHIGH, EffortLevel.MAX -> plasmaColor.copy(alpha = if (colors.isDark) 0.28f else 0.15f)
+                    EffortLevel.MEDIUM -> colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.22f else 0.13f)
+                    EffortLevel.HIGH -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.30f else 0.16f)
+                    EffortLevel.XHIGH -> plasmaColor.copy(alpha = if (colors.isDark) 0.32f else 0.18f)
+                    EffortLevel.MAX -> lerp(plasmaColor, novaGoldColor, 0.35f).copy(
+                        alpha = if (colors.isDark) 0.38f else 0.22f,
+                    )
                 },
                 animationSpec = AgxMotion.snappySpec(reducedMotion),
                 label = "effort_level_badge_bg",
+            )
+            val badgePopScale by animateFloatAsState(
+                targetValue = when {
+                    reducedMotion -> 1f
+                    effort == EffortLevel.MAX -> 1.09f
+                    effort == EffortLevel.XHIGH -> 1.05f
+                    effort == EffortLevel.HIGH -> 1.02f
+                    else -> 1f
+                },
+                animationSpec = AgxMotion.ondaSpring(),
+                label = "effort_badge_pop_scale",
             )
 
             Row(
@@ -373,8 +428,14 @@ fun StarryEffortSlider(
                 }
 
                 OpticalPill(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = badgePopScale
+                        scaleY = badgePopScale
+                    },
                     containerColor = badgeBg,
-                    borderColor = levelToneColor.copy(alpha = 0.45f),
+                    borderColor = levelToneColor.copy(
+                        alpha = if (effort.stepIndex >= EffortLevel.XHIGH.stepIndex) 0.72f else 0.45f,
+                    ),
                 ) {
                     AnimatedContent(
                         targetState = effort,
@@ -384,10 +445,10 @@ fun StarryEffortSlider(
                             } else {
                                 (fadeIn(AgxMotion.snappySpring()) +
                                     slideInVertically(AgxMotion.snappySpring()) { it / 2 } +
-                                    scaleIn(AgxMotion.ondaSpring(), initialScale = 0.88f)) togetherWith
+                                    scaleIn(AgxMotion.ondaSpring(), initialScale = 0.84f)) togetherWith
                                     (fadeOut(AgxMotion.snappySpring()) +
                                         slideOutVertically(AgxMotion.snappySpring()) { -it / 2 } +
-                                        scaleOut(AgxMotion.snappySpring(), targetScale = 0.88f))
+                                        scaleOut(AgxMotion.snappySpring(), targetScale = 0.84f))
                             }
                         },
                         label = "effort_dynamic_word",
@@ -395,7 +456,11 @@ fun StarryEffortSlider(
                         Text(
                             text = current.label,
                             style = AgxTextStyles.badge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (current.stepIndex >= EffortLevel.HIGH.stepIndex) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.SemiBold
+                            },
                             color = levelToneColor,
                             maxLines = 1,
                             softWrap = false,
@@ -418,19 +483,11 @@ fun StarryEffortSlider(
                         val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                         val fraction = ((offset.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
                         val targetEffort = fractionToEffort(fraction, latestEfforts)
+                        val snapped = effortToFraction(targetEffort, latestEfforts)
                         selectEffort(targetEffort, triggerHaptic = true)
                         latestOnEffortCommit?.invoke(targetEffort)
                         if (!latestReducedMotion) {
-                            shimmerPulseCount += 1
-                            triggerCommitPulse()
-                        }
-                        scope.launch {
-                            val snapped = effortToFraction(targetEffort, latestEfforts)
-                            if (latestReducedMotion) {
-                                thumbFraction.snapTo(snapped)
-                            } else {
-                                thumbFraction.animateTo(snapped, AgxMotion.ondaSpring())
-                            }
+                            triggerCommitPulse(snapped)
                         }
                     }
                 }
@@ -438,62 +495,47 @@ fun StarryEffortSlider(
                     if (!enabled || trackWidthPx <= 0) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
-                            isDragging = true
                             val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                             val fraction = ((startOffset.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
+                            dragFraction = fraction
+                            isDragging = true
                             val targetEffort = fractionToEffort(fraction, latestEfforts)
-                            scope.launch {
-                                if (!latestReducedMotion && abs(fraction - thumbFraction.value) > 0.08f) {
-                                    thumbFraction.animateTo(fraction, AgxMotion.snappySpring())
-                                } else {
-                                    thumbFraction.snapTo(fraction)
-                                }
-                            }
                             selectEffort(targetEffort, triggerHaptic = true)
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                             val fraction = ((change.position.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
-                            scope.launch { thumbFraction.snapTo(fraction) }
+                            dragFraction = fraction
                             selectEffort(fractionToEffort(fraction, latestEfforts), triggerHaptic = true)
                         },
                         onDragEnd = {
-                            isDragging = false
                             val settledEffort = latestEffort
-                            val settled = effortToFraction(settledEffort, latestEfforts)
+                            val releaseFraction = dragFraction
                             latestOnEffortCommit?.invoke(settledEffort)
-                            shimmerPulseCount += 1
-                            triggerCommitPulse()
+                            triggerCommitPulse(effortToFraction(settledEffort, latestEfforts))
                             scope.launch {
-                                if (latestReducedMotion) {
-                                    thumbFraction.snapTo(settled)
-                                } else {
-                                    thumbFraction.animateTo(settled, AgxMotion.ondaSpring())
-                                }
+                                thumbFraction.snapTo(releaseFraction)
+                                isDragging = false
                             }
                         },
                         onDragCancel = {
-                            isDragging = false
-                            val settled = effortToFraction(latestEffort, latestEfforts)
+                            val releaseFraction = dragFraction
                             scope.launch {
-                                if (latestReducedMotion) {
-                                    thumbFraction.snapTo(settled)
-                                } else {
-                                    thumbFraction.animateTo(settled, AgxMotion.standardSpring())
-                                }
+                                thumbFraction.snapTo(releaseFraction)
+                                isDragging = false
                             }
                         },
                     )
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            // Escalating Starry Nebula track
+            // Escalating Starry Nebula + Supernova Track
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = thumbSizeDp * 0.5f)
-                    .height(trackHeightDp + 10.dp),
+                    .height(trackHeightDp + 18.dp),
             ) {
                 val trackH = trackHeightDp.toPx()
                 val trackTop = (size.height - trackH) * 0.5f
@@ -501,19 +543,33 @@ fun StarryEffortSlider(
                 val cornerRadius = CornerRadius(radiusPx, radiusPx)
                 val visualFill = activeFraction.coerceAtLeast(0.06f)
                 val currentGlow = glowIntensity
-                val energyColor = lerp(colors.accentPrismBlue, plasmaColor, activeFraction)
+                val highEnergy = ((activeFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                val maxEnergy = ((activeFraction - 0.70f) / 0.30f).coerceIn(0f, 1f)
+                val baseEnergyColor = lerp(colors.accentPrismBlue, plasmaColor, activeFraction)
+                val energyColor = lerp(baseEnergyColor, novaGoldColor, maxEnergy * 0.38f)
 
-                // Escalating outer track aura (Low subtle -> XHigh/Max radiant plasma)
+                // Dual-layer escalating outer bloom aura (Low subtle -> XHigh/Max radiant cosmic halo)
                 if (currentGlow > 0.05f) {
                     val glowWidth = (size.width * visualFill).coerceAtLeast(trackH)
-                    val glowPad = (1.5f + 4.5f * activeFraction).dp.toPx()
+                    val innerPad = (1.5f + 5.5f * activeFraction + 2.5f * maxEnergy).dp.toPx()
+                    val outerPad = (3.0f + 9.0f * highEnergy + 4.0f * maxEnergy).dp.toPx()
+                    if (highEnergy > 0.02f) {
+                        drawRoundRect(
+                            color = plasmaColor.copy(
+                                alpha = ((0.06f + 0.16f * highEnergy) * currentGlow).coerceIn(0f, 0.28f),
+                            ),
+                            topLeft = Offset(-outerPad * 0.25f, trackTop - outerPad),
+                            size = Size(width = (glowWidth + outerPad * 0.5f).coerceAtMost(size.width + outerPad), height = trackH + outerPad * 2f),
+                            cornerRadius = CornerRadius(radiusPx + outerPad, radiusPx + outerPad),
+                        )
+                    }
                     drawRoundRect(
                         color = energyColor.copy(
-                            alpha = ((0.10f + 0.18f * activeFraction) * currentGlow).coerceIn(0f, 0.34f),
+                            alpha = ((0.10f + 0.26f * activeFraction + 0.10f * maxEnergy) * currentGlow).coerceIn(0f, 0.48f),
                         ),
-                        topLeft = Offset(0f, trackTop - glowPad),
-                        size = Size(width = glowWidth, height = trackH + glowPad * 2f),
-                        cornerRadius = CornerRadius(radiusPx + glowPad, radiusPx + glowPad),
+                        topLeft = Offset(0f, trackTop - innerPad),
+                        size = Size(width = glowWidth, height = trackH + innerPad * 2f),
+                        cornerRadius = CornerRadius(radiusPx + innerPad, radiusPx + innerPad),
                     )
                 }
 
@@ -525,7 +581,7 @@ fun StarryEffortSlider(
                     cornerRadius = cornerRadius,
                 )
 
-                // Active nebula fill
+                // Active nebula/plasma fill
                 with(trackRenderer) {
                     drawTrack(
                         timeSec = twinkleTimeSec,
@@ -536,11 +592,26 @@ fun StarryEffortSlider(
                         trackHeight = trackH,
                         colors = colors,
                         plasmaColor = plasmaColor,
+                        novaColor = novaGoldColor,
                         cornerRadius = cornerRadius,
                     )
                 }
 
-                // Subtle discrete notch crystals along supported effort stops
+                // Subtle crisp specular top highlight along filled region for High/XHigh/Max
+                if (activeFraction > 0.20f) {
+                    val highlightW = (size.width * visualFill - radiusPx).coerceAtLeast(0f)
+                    if (highlightW > 4f) {
+                        drawLine(
+                            color = Color.White.copy(alpha = (0.22f + 0.36f * activeFraction).coerceIn(0f, 0.65f)),
+                            start = Offset(radiusPx * 0.6f, trackTop + 1.5.dp.toPx()),
+                            end = Offset(highlightW, trackTop + 1.5.dp.toPx()),
+                            strokeWidth = (1f + 0.6f * highEnergy).dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+
+                // Escalating discrete crystal stops
                 val stepCount = effectiveEfforts.size
                 val maxStopIndex = (stepCount - 1).coerceAtLeast(1)
                 for (index in 0 until stepCount) {
@@ -548,40 +619,102 @@ fun StarryEffortSlider(
                     val stepX = (size.width * stopFrac)
                         .coerceIn(radiusPx, (size.width - radiusPx).coerceAtLeast(radiusPx))
                     val isFilled = stopFrac <= activeFraction + 0.01f
+                    val dotRadius = (1.6f + 1.2f * stopFrac).dp.toPx()
                     drawCircle(
                         color = if (isFilled) {
-                            colors.nebulaStar.copy(alpha = 0.55f + 0.40f * stopFrac)
+                            colors.nebulaStar.copy(alpha = 0.65f + 0.35f * stopFrac)
                         } else {
                             colors.borderHairline
                         },
-                        radius = (1.5f + 0.8f * stopFrac).dp.toPx(),
+                        radius = dotRadius,
                         center = Offset(stepX, size.height * 0.5f),
                     )
                 }
 
-                // Brief shockwave halo ring on tap/release commit
+                // Orbiting sparkle constellations around thumb tip when High / XHigh / Max is active/animating
+                if (!reducedMotion && (isDragging || isPreviewActive) && activeFraction >= 0.42f) {
+                    val thumbCenterX = size.width * activeFraction
+                    val centerY = size.height * 0.5f
+                    val sparkCount = when {
+                        activeFraction >= 0.88f -> 9
+                        activeFraction >= 0.65f -> 6
+                        else -> 3
+                    }
+                    val orbitBase = (thumbSizePx * 0.62f) + (6.dp.toPx() * highEnergy)
+                    for (idx in 0 until sparkCount) {
+                        val angle = twinkleTimeSec * (2.6f + 1.4f * highEnergy) + idx * ((2f * PI.toFloat()) / sparkCount)
+                        val wobble = 0.72f + 0.35f * sin(twinkleTimeSec * 4.2f + idx * 1.3f)
+                        val sx = thumbCenterX + cos(angle) * orbitBase * wobble
+                        val sy = centerY + sin(angle) * (trackH * 0.72f) * wobble
+                        val sparkColor = when {
+                            idx % 3 == 0 && maxEnergy > 0.1f -> novaGoldColor
+                            idx % 2 == 0 -> plasmaColor
+                            else -> if (colors.isDark) Color.White else colors.accentPrimary
+                        }
+                        val sparkRadius = (2.0f + 2.2f * highEnergy + if (idx % 2 == 0) 0.9f else 0f).dp.toPx()
+                        drawFourPointStar(
+                            center = Offset(sx, sy),
+                            radius = sparkRadius,
+                            color = sparkColor.copy(alpha = (0.55f + 0.40f * highEnergy).coerceIn(0f, 0.95f)),
+                        )
+                    }
+                }
+
+                // Escalating dual-ring supernova shockwave + radial sparks on tap/step-up/commit
                 val pulse = commitPulse.value
                 if (pulse in 0.01f..0.99f) {
+                    val intensity = lastBurstIntensity
                     val thumbCenterX = size.width * activeFraction
-                    val ringRadius = (thumbSizePx * 0.5f) * (1f + pulse * (0.9f + 0.6f * activeFraction))
+                    val centerY = size.height * 0.5f
+                    val burstScale = 0.85f + 0.95f * intensity
+                    val ringRadius = (thumbSizePx * 0.5f) * (1f + pulse * burstScale)
+                    val pulseColor = lerp(colors.accentPrismBlue, plasmaColor, intensity)
                     drawCircle(
-                        color = energyColor.copy(alpha = (1f - pulse) * (0.38f + 0.32f * activeFraction)),
+                        color = pulseColor.copy(alpha = (1f - pulse) * (0.42f + 0.40f * intensity)),
                         radius = ringRadius,
-                        center = Offset(thumbCenterX, size.height * 0.5f),
-                        style = Stroke(width = (2.dp.toPx() * (1f - pulse * 0.5f)).coerceAtLeast(0.8f)),
+                        center = Offset(thumbCenterX, centerY),
+                        style = Stroke(width = (2.4.dp.toPx() * (1f - pulse * 0.55f)).coerceAtLeast(0.8f)),
                     )
+                    if (intensity >= 0.48f) {
+                        val rayCount = if (intensity >= 0.80f) 10 else 6
+                        val innerRayR = ringRadius * 0.72f
+                        val outerRayR = ringRadius * (1.15f + 0.25f * intensity)
+                        for (r in 0 until rayCount) {
+                            val theta = r * ((2f * PI.toFloat()) / rayCount) + pulse * 0.45f
+                            val rayColor = if (r % 2 == 0 && intensity >= 0.78f) novaGoldColor else pulseColor
+                            drawLine(
+                                color = rayColor.copy(alpha = (1f - pulse) * 0.78f),
+                                start = Offset(
+                                    x = thumbCenterX + cos(theta) * innerRayR,
+                                    y = centerY + sin(theta) * innerRayR,
+                                ),
+                                end = Offset(
+                                    x = thumbCenterX + cos(theta) * outerRayR,
+                                    y = centerY + sin(theta) * outerRayR,
+                                ),
+                                strokeWidth = (1.8.dp.toPx() * (1f - pulse * 0.5f)).coerceAtLeast(0.7f),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
                 }
             }
 
-            // Escalating damped-spring GPU thumb
-            val thumbGlowColor = lerp(colors.accentPrismBlue, plasmaColor, activeFraction)
-            val thumbBorderColor = lerp(colors.accentPrimary, plasmaColor, (activeFraction - 0.35f).coerceIn(0f, 1f))
+            // Escalating damped-spring GPU thumb with glowing corona on High -> Max
+            val highEnergy = ((activeFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val maxEnergy = ((activeFraction - 0.70f) / 0.30f).coerceIn(0f, 1f)
+            val thumbGlowColor = lerp(
+                lerp(colors.accentPrismBlue, plasmaColor, activeFraction),
+                novaGoldColor,
+                maxEnergy * 0.35f,
+            )
+            val thumbBorderColor = lerp(colors.accentPrimary, plasmaColor, (activeFraction - 0.25f).coerceIn(0f, 1f))
             Box(
                 modifier = Modifier
                     .offset {
                         val travelPx = (trackWidthPx - thumbSizePx).coerceAtLeast(0f)
                         IntOffset(
-                            x = (travelPx * thumbFraction.value.coerceIn(0f, 1f)).roundToInt(),
+                            x = (travelPx * activeFraction).roundToInt(),
                             y = 0,
                         )
                     }
@@ -589,7 +722,7 @@ fun StarryEffortSlider(
                         val scale = thumbScale.value
                         scaleX = scale
                         scaleY = scale
-                        shadowElevation = ((if (isDragging) 10f else 5f) + 8f * activeFraction).dp.toPx()
+                        shadowElevation = ((if (isDragging) 12f else 5f) + 12f * highEnergy + 4f * maxEnergy).dp.toPx()
                         shape = CircleShape
                         clip = false
                         ambientShadowColor = thumbGlowColor
@@ -598,7 +731,7 @@ fun StarryEffortSlider(
                     .size(thumbSizeDp)
                     .background(color = colors.nebulaStar, shape = CircleShape)
                     .border(
-                        width = (if (compact) 2f else 2.4f).dp,
+                        width = (if (compact) 2.2f else 2.6f + 0.6f * highEnergy).dp,
                         color = thumbBorderColor,
                         shape = CircleShape,
                     ),
@@ -606,12 +739,32 @@ fun StarryEffortSlider(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(((if (compact) 6f else 7.5f) + 3f * activeFraction).dp)
+                        .size(((if (compact) 6.5f else 8f) + 4f * activeFraction).dp)
                         .background(color = thumbGlowColor, shape = CircleShape),
                 )
             }
         }
     }
+}
+
+private fun DrawScope.drawFourPointStar(
+    center: Offset,
+    radius: Float,
+    color: Color,
+) {
+    val inner = radius * 0.28f
+    val path = Path().apply {
+        moveTo(center.x, center.y - radius)
+        lineTo(center.x + inner, center.y - inner)
+        lineTo(center.x + radius, center.y)
+        lineTo(center.x + inner, center.y + inner)
+        lineTo(center.x, center.y + radius)
+        lineTo(center.x - inner, center.y + inner)
+        lineTo(center.x - radius, center.y)
+        lineTo(center.x - inner, center.y - inner)
+        close()
+    }
+    drawPath(path = path, color = color)
 }
 
 private interface NebulaTrackRenderer {
@@ -624,6 +777,7 @@ private interface NebulaTrackRenderer {
         trackHeight: Float,
         colors: AgxColors,
         plasmaColor: Color,
+        novaColor: Color,
         cornerRadius: CornerRadius,
     )
 }
@@ -646,6 +800,7 @@ private class AgslNebulaTrackRenderer(
         trackHeight: Float,
         colors: AgxColors,
         plasmaColor: Color,
+        novaColor: Color,
         cornerRadius: CornerRadius,
     ) {
         shader.setFloatUniform("iResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
@@ -682,6 +837,13 @@ private class AgslNebulaTrackRenderer(
             plasmaColor.alpha,
         )
         shader.setFloatUniform(
+            "iNova",
+            novaColor.red,
+            novaColor.green,
+            novaColor.blue,
+            novaColor.alpha,
+        )
+        shader.setFloatUniform(
             "iStar",
             colors.nebulaStar.red,
             colors.nebulaStar.green,
@@ -707,10 +869,16 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
         trackHeight: Float,
         colors: AgxColors,
         plasmaColor: Color,
+        novaColor: Color,
         cornerRadius: CornerRadius,
     ) {
         val activeWidth = (size.width * fillFraction.coerceIn(0f, 1f)).coerceAtLeast(trackHeight)
-        val endCol = lerp(colors.nebulaTrackEnd, plasmaColor, (intensity - 0.45f).coerceIn(0f, 1f))
+        val maxPower = ((intensity - 0.70f) / 0.30f).coerceIn(0f, 1f)
+        val endCol = lerp(
+            lerp(colors.nebulaTrackEnd, plasmaColor, (intensity - 0.35f).coerceIn(0f, 1f)),
+            novaColor,
+            maxPower * 0.45f,
+        )
         val gradient = Brush.horizontalGradient(
             colors = listOf(
                 colors.nebulaTrackStart,
@@ -728,22 +896,35 @@ private object CanvasNebulaTrackRenderer : NebulaTrackRenderer {
             cornerRadius = cornerRadius,
         )
 
-        val glowBoost = (0.65f + 0.60f * intensity) * (0.75f + 0.25f * glow.coerceIn(0f, 1.5f))
+        val glowBoost = (0.70f + 0.80f * intensity) * (0.75f + 0.30f * glow.coerceIn(0f, 1.5f))
         NebulaStarSeeds.forEach { seed ->
-            if (intensity + 0.12f < seed.minIntensity) return@forEach
+            if (intensity + 0.14f < seed.minIntensity) return@forEach
             val starX = size.width * seed.xFraction
             if (starX <= activeWidth - 2.dp.toPx()) {
-                val twinkle = 0.45f + 0.55f * ((sin(timeSec * seed.speed + seed.phase) + 1f) * 0.5f)
+                val twinkle = 0.42f + 0.58f * ((sin(timeSec * seed.speed + seed.phase) + 1f) * 0.5f)
                 val starY = trackTop + trackHeight * seed.yFraction
-                val radiusPx = seed.radiusDp.dp.toPx() * (0.85f + 0.35f * intensity)
+                val radiusPx = seed.radiusDp.dp.toPx() * (0.90f + 0.55f * intensity)
+                val tint = if (seed.isFlare && maxPower > 0.25f) {
+                    lerp(colors.nebulaStar, novaColor, 0.35f)
+                } else {
+                    colors.nebulaStar
+                }
+                if (seed.isFlare && intensity >= 0.48f) {
+                    drawFourPointStar(
+                        center = Offset(starX, starY),
+                        radius = radiusPx * (1.7f + 0.8f * intensity),
+                        color = tint.copy(alpha = (twinkle * 0.92f * glowBoost).coerceIn(0.22f, 1f)),
+                    )
+                } else {
+                    drawCircle(
+                        color = tint.copy(alpha = (twinkle * 0.90f * glowBoost).coerceIn(0.20f, 1f)),
+                        radius = radiusPx,
+                        center = Offset(starX, starY),
+                    )
+                }
                 drawCircle(
-                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.90f * glowBoost).coerceIn(0.18f, 1f)),
-                    radius = radiusPx,
-                    center = Offset(starX, starY),
-                )
-                drawCircle(
-                    color = colors.nebulaStar.copy(alpha = (twinkle * 0.28f * glowBoost).coerceIn(0.06f, 0.55f)),
-                    radius = radiusPx * (1.9f + 0.7f * intensity),
+                    color = tint.copy(alpha = (twinkle * 0.32f * glowBoost).coerceIn(0.08f, 0.60f)),
+                    radius = radiusPx * (2.1f + 0.8f * intensity),
                     center = Offset(starX, starY),
                 )
             }

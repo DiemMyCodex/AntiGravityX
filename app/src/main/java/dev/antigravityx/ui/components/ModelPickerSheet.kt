@@ -134,6 +134,7 @@ fun ModelPickerSheet(
     orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
     onSelectModel: (ModelInfo) -> Unit,
     onEffortChange: (EffortLevel) -> Unit,
+    onSelectModelWithEffort: ((ModelInfo, EffortLevel) -> Unit)? = null,
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit = { _, _ -> },
     onViewUsage: () -> Unit,
     onDismissRequest: () -> Unit,
@@ -150,6 +151,7 @@ fun ModelPickerSheet(
             orchestratorConfig = orchestratorConfig,
             onSelectModel = onSelectModel,
             onEffortChange = onEffortChange,
+            onSelectModelWithEffort = onSelectModelWithEffort,
             onUpdateOrchestratorConfig = onUpdateOrchestratorConfig,
             onViewUsage = onViewUsage,
             onDone = onDismissRequest,
@@ -167,6 +169,7 @@ fun ModelPickerSheetContent(
     onEffortChange: (EffortLevel) -> Unit,
     onViewUsage: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectModelWithEffort: ((ModelInfo, EffortLevel) -> Unit)? = null,
     orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit = { _, _ -> },
     onDone: (() -> Unit)? = null,
@@ -409,8 +412,12 @@ fun ModelPickerSheetContent(
                             },
                             onSelectTier = { tier ->
                                 val resolved = resolveModelForEffort(group, tier)
-                                onSelectModel(resolved)
-                                onEffortChange(tier)
+                                if (onSelectModelWithEffort != null) {
+                                    onSelectModelWithEffort(resolved, tier)
+                                } else {
+                                    onSelectModel(resolved)
+                                    onEffortChange(tier)
+                                }
                             },
                             onSelectOrchestratorPreset = { presetModel ->
                                 onSelectModel(presetModel)
@@ -525,8 +532,11 @@ private fun GroupedModelCard(
     val activeTierForGroup = remember(isSelected, selectedEffort, group) {
         if (isSelected) selectedEffort else extractEffortFromModel(group.defaultModel)
     }
-    var previewEffort by remember(group.key, activeTierForGroup) {
+    var previewEffort by remember(group.key) {
         mutableStateOf(activeTierForGroup)
+    }
+    LaunchedEffect(activeTierForGroup) {
+        previewEffort = activeTierForGroup
     }
 
     // Single-owner Column with clip BEFORE background/border and NO nested animateContentSize!

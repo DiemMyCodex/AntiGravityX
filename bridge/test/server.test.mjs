@@ -1572,4 +1572,119 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('syncs newly created sessions immediately and tails external CLI transcript updates live', async () => {
+    const agyHome = path.join(tmpDir, 'agy-live-sync');
+    const logsDir = path.join(agyHome, 'brain', 'sess-created', '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const transcriptPath = path.join(logsDir, 'transcript.jsonl');
+
+    // Seed an initial turn that should already be marked seen on session.new/load
+    fs.writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        content: '<USER_REQUEST>\ninitial prompt\n</USER_REQUEST>',
+      })}\n`,
+      'utf8',
+    );
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'live-sync-token-1234',
+      agyHomeDir: agyHome,
+      acpClient,
+      watchExternal: true,
+      externalWatchIntervalMs: 120,
+      externalWatchCooldownMs: 20,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: '/ws?token=live-sync-token-1234' });
+      await ws.nextMessage(); // initial state.sync
+
+      // Creating a new chat immediately surfaces the session in state.sync.sessions and session.list
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.type, 'state.sync');
+      assert.equal(syncNew.sessionId, 'sess-created');
+      assert.ok(syncNew.sessions.some((s) => s.sessionId === 'sess-created'));
+
+      ws.sendJson({ type: 'session.list' });
+      const listAfterNew = await ws.nextMessage();
+      assert.equal(listAfterNew.type, 'session.list');
+      assert.ok(listAfterNew.sessions.some((s) => s.sessionId === 'sess-created'));
+
+      // Append an external CLI turn (user -> thought + tool -> tool output -> final text)
+      fs.appendFileSync(
+        transcriptPath,
+        [
+          JSON.stringify({
+            step_index: 1,
+            source: 'USER_EXPLICIT',
+            type: 'USER_INPUT',
+            status: 'DONE',
+            content: '<USER_REQUEST>\nhi from cli\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nignore\n</ADDITIONAL_METADATA>',
+          }),
+          JSON.stringify({
+            step_index: 2,
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            thinking: 'Checking workspace',
+            tool_calls: [{ name: 'read_file', args: { Path: '/tmp/a' } }],
+            content: '',
+          }),
+          JSON.stringify({
+            step_index: 3,
+            source: 'MODEL',
+            type: 'GENERIC',
+            status: 'DONE',
+            content: 'File read ok',
+          }),
+          JSON.stringify({
+            step_index: 4,
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            content: 'Reply synced from CLI',
+            input_tokens: 120,
+            cache_read_tokens: 80,
+            output_tokens: 30,
+          }),
+        ].join('\n') + '\n',
+        'utf8',
+      );
+
+      const syncedEvts = [];
+      while (syncedEvts.length < 7) {
+        syncedEvts.push(await ws.nextMessage(4000));
+      }
+      assert.deepEqual(
+        syncedEvts.map((e) => e.type),
+        ['user.delta', 'thought.delta', 'tool.call', 'tool.result', 'text.delta', 'turn.done', 'session.list'],
+      );
+      assert.equal(syncedEvts[0].delta, 'hi from cli');
+      assert.equal(syncedEvts[1].delta, 'Checking workspace');
+      assert.equal(syncedEvts[2].name, 'read_file');
+      assert.equal(syncedEvts[3].output, 'File read ok');
+      assert.equal(syncedEvts[4].delta, 'Reply synced from CLI');
+      assert.equal(syncedEvts[5].usage.outputTokens, 30);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });

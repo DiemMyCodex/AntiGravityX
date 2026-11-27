@@ -26,6 +26,36 @@ const SAFE_FS_UUID_REGEX = /^[0-9a-fA-F-]{8,64}$/;
 const EFFORT_SUFFIX_REGEX = /-(low|medium|high|xhigh|max)$/i;
 
 /**
+ * Strip `<USER_REQUEST>` and `<ADDITIONAL_METADATA>` wrappers from agy transcript entries.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function stripTranscriptUserWrapper(raw) {
+  const text = String(raw ?? '');
+  const reqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
+  if (reqMatch) {
+    return reqMatch[1].trim();
+  }
+  return text.replace(/<ADDITIONAL_METADATA>[\s\S]*$/i, '').trim();
+}
+
+/**
+ * Derive a concise single-line title from normalized prompt content blocks.
+ * @param {Array<Record<string, any>>} blocks
+ * @returns {string}
+ */
+export function derivePromptTitle(blocks) {
+  if (!Array.isArray(blocks)) return 'New Chat';
+  for (const b of blocks) {
+    if (b && b.type === 'text' && typeof b.text === 'string') {
+      const firstLine = b.text.split(/\r?\n/)[0]?.trim() ?? '';
+      if (firstLine) return firstLine.slice(0, 48);
+    }
+  }
+  return 'Image prompt';
+}
+
+/**
  * Normalize AgentMode wire value for ACP (`accept_edits` -> `accept-edits`).
  * @param {string} mode
  * @returns {string}
@@ -1073,6 +1103,9 @@ export function createBridgeServer(options = {}) {
   const aggregateStatsFn = options.aggregateStatsFn ?? aggregateStats;
   const agyCommand = options.agyCommand ?? acpClient?.command ?? process.env.AGY_BIN ?? 'agy';
   const fetchQuotaFn = options.fetchQuotaFn ?? null;
+  const watchExternal = Boolean(options.watchExternal);
+  const externalWatchIntervalMs = Math.max(100, Number(options.externalWatchIntervalMs ?? 2000));
+  const externalWatchCooldownMs = Math.max(0, Number(options.externalWatchCooldownMs ?? 2500));
 
   /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
   let quotaCache = null;
@@ -1179,6 +1212,294 @@ export function createBridgeServer(options = {}) {
   };
 
   let messageSeq = 1;
+  let localPromptActive = false;
+  let lastLocalTurnAt = 0;
+  let isPollingExternal = false;
+  let pollTimer = null;
+  let lastSummariesSig = '';
+  let pendingExternalCallIds = [];
+  const syncedTranscript = {
+    sessionId: null,
+    offset: 0,
+    partial: '',
+    seenSteps: new Set(),
+  };
+
+  function resolveTranscriptPath(sessionId) {
+    if (!agyHomeDir || !sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return null;
+    const candidate = path.join(agyHomeDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+    return isPathInsideDir(path.join(agyHomeDir, 'brain'), candidate) ? candidate : null;
+  }
+
+  function readSummariesSignature() {
+    if (!agyHomeDir) return '';
+    const targets = [
+      path.join(agyHomeDir, 'conversation_summaries.db'),
+      path.join(agyHomeDir, 'conversation_summaries.db-wal'),
+      path.join(agyHomeDir, 'conversations'),
+    ];
+    return targets
+      .map((p) => {
+        try {
+          const st = fs.statSync(p);
+          return `${Math.trunc(st.mtimeMs)}:${st.size}`;
+        } catch {
+          return '0:0';
+        }
+      })
+      .join('|');
+  }
+
+  function seedTranscriptCursor(sessionId) {
+    syncedTranscript.sessionId = sessionId || null;
+    syncedTranscript.offset = 0;
+    syncedTranscript.partial = '';
+    syncedTranscript.seenSteps.clear();
+    pendingExternalCallIds = [];
+    const filePath = resolveTranscriptPath(sessionId);
+    if (!filePath || !fs.existsSync(filePath)) return;
+    try {
+      const st = fs.statSync(filePath);
+      const raw = fs.readFileSync(filePath, 'utf8');
+      for (const line of raw.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (typeof parsed.step_index === 'number') {
+            syncedTranscript.seenSteps.add(parsed.step_index);
+          }
+        } catch {
+          // ignore malformed line during cursor seed
+        }
+      }
+      syncedTranscript.offset = st.size;
+    } catch {
+      // ignore stat/read failure
+    }
+  }
+
+  function ensureSessionInState(sessionId, { cwd: sessionCwd = '', title = '' } = {}) {
+    if (!sessionId || deletedSet.has(sessionId)) return;
+    const cleanTitle = (sessionMeta.renamed[sessionId] || title || 'New Chat').trim();
+    const nowIso = new Date().toISOString();
+    const existingIdx = state.sessions.findIndex((s) => s && s.sessionId === sessionId);
+    if (existingIdx >= 0) {
+      const prev = state.sessions[existingIdx];
+      const prevTitle = String(prev.title ?? '').trim();
+      const shouldReplaceTitle =
+        Boolean(cleanTitle) &&
+        (!prevTitle || prevTitle === 'New Chat' || prevTitle === 'Session') &&
+        cleanTitle !== 'New Chat';
+      const updated = {
+        ...prev,
+        ...(sessionCwd ? { cwd: sessionCwd } : {}),
+        ...(shouldReplaceTitle ? { title: cleanTitle } : {}),
+        updatedAt: nowIso,
+      };
+      state.sessions = [
+        updated,
+        ...state.sessions.filter((_, idx) => idx !== existingIdx),
+      ];
+    } else {
+      state.sessions = [
+        {
+          sessionId,
+          cwd: sessionCwd || state.cwd,
+          title: cleanTitle || 'New Chat',
+          updatedAt: nowIso,
+        },
+        ...state.sessions,
+      ];
+    }
+  }
+
+  async function refreshSessionsFromAcp({ cwd: filterCwd = '' } = {}) {
+    try {
+      const res = await acpClient.sessionList(filterCwd ? { cwd: filterCwd } : {});
+      let sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
+      if (state.sessionId && !deletedSet.has(state.sessionId)) {
+        const localEntry = state.sessions.find((s) => s && s.sessionId === state.sessionId);
+        if (localEntry && sessions.every((s) => s && s.sessionId !== state.sessionId)) {
+          sessions = [localEntry, ...sessions];
+        }
+      }
+      state.sessions = sessions;
+      return sessions;
+    } catch {
+      return state.sessions;
+    }
+  }
+
+  function emitTranscriptEntry(sessionId, entry) {
+    if (!entry || typeof entry !== 'object') return;
+    const step = typeof entry.step_index === 'number' ? entry.step_index : Date.now();
+    if (typeof entry.step_index === 'number') {
+      if (syncedTranscript.seenSteps.has(entry.step_index)) return;
+      syncedTranscript.seenSteps.add(entry.step_index);
+    }
+
+    const src = String(entry.source ?? '').toUpperCase();
+    const typ = String(entry.type ?? '').toUpperCase();
+
+    if (typ === 'USER_INPUT' && src.includes('USER')) {
+      const cleanPrompt = stripTranscriptUserWrapper(entry.content);
+      if (!cleanPrompt) return;
+      ensureSessionInState(sessionId, { cwd: state.cwd, title: cleanPrompt.split(/\r?\n/)[0]?.slice(0, 48) ?? '' });
+      broadcast(
+        normalizeEventForWs(
+          { type: 'user.delta', text: cleanPrompt },
+          { sessionId, messageId: `ext-user-${step}` },
+        ),
+      );
+      return;
+    }
+
+    if (typ === 'PLANNER_RESPONSE') {
+      const msgId = `ext-asst-${step}`;
+      if (typeof entry.thinking === 'string' && entry.thinking) {
+        broadcast(
+          normalizeEventForWs(
+            { type: 'thought.delta', text: entry.thinking },
+            { sessionId, messageId: msgId },
+          ),
+        );
+      }
+      const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+      if (toolCalls.length > 0) {
+        pendingExternalCallIds = [];
+        toolCalls.forEach((tc, idx) => {
+          const callId = `ext-tc-${step}-${idx}`;
+          pendingExternalCallIds.push(callId);
+          broadcast(
+            normalizeEventForWs(
+              {
+                type: 'tool.call',
+                callId,
+                name: tc?.name ?? 'tool',
+                title: tc?.name ?? 'tool',
+                rawInput: tc?.args ?? {},
+                status: 'running',
+              },
+              { sessionId, messageId: msgId },
+            ),
+          );
+        });
+      }
+      const contentText = typeof entry.content === 'string' ? entry.content : '';
+      if (contentText) {
+        broadcast(
+          normalizeEventForWs(
+            { type: 'text.delta', text: contentText },
+            { sessionId, messageId: msgId },
+          ),
+        );
+      }
+      if (toolCalls.length === 0 && (contentText || entry.status === 'DONE')) {
+        const hasTokens =
+          Number(entry.input_tokens ?? 0) > 0 ||
+          Number(entry.output_tokens ?? 0) > 0 ||
+          Number(entry.cache_read_tokens ?? 0) > 0;
+        broadcast(
+          normalizeEventForWs(
+            {
+              type: 'turn.done',
+              stopReason: 'end_turn',
+              ...(hasTokens
+                ? {
+                    usage: {
+                      inputTokens: Number(entry.input_tokens ?? 0),
+                      cacheReadTokens: Number(entry.cache_read_tokens ?? 0),
+                      outputTokens: Number(entry.output_tokens ?? 0),
+                    },
+                  }
+                : {}),
+            },
+            { sessionId, messageId: msgId },
+          ),
+        );
+      }
+      return;
+    }
+
+    if (typ === 'GENERIC' && src === 'MODEL' && pendingExternalCallIds.length > 0) {
+      const targetCallId = pendingExternalCallIds.shift();
+      broadcast(
+        normalizeEventForWs(
+          {
+            type: 'tool.result',
+            callId: targetCallId,
+            rawOutput: typeof entry.content === 'string' ? entry.content : '',
+            status: 'completed',
+            isError: false,
+          },
+          { sessionId, messageId: `ext-res-${step}` },
+        ),
+      );
+    }
+  }
+
+  async function pollExternalUpdates() {
+    if (clients.size === 0 || isPollingExternal || localPromptActive) return;
+    if (Date.now() - lastLocalTurnAt < externalWatchCooldownMs) return;
+    isPollingExternal = true;
+    try {
+      const currentSig = readSummariesSignature();
+      if (currentSig && lastSummariesSig && currentSig !== lastSummariesSig) {
+        lastSummariesSig = currentSig;
+        const sessions = await refreshSessionsFromAcp();
+        broadcast({ type: 'session.list', sessions });
+      } else if (currentSig && !lastSummariesSig) {
+        lastSummariesSig = currentSig;
+      }
+
+      if (state.sessionId) {
+        if (syncedTranscript.sessionId !== state.sessionId) {
+          seedTranscriptCursor(state.sessionId);
+        }
+        const filePath = resolveTranscriptPath(state.sessionId);
+        if (filePath && fs.existsSync(filePath)) {
+          const st = fs.statSync(filePath);
+          if (st.size < syncedTranscript.offset) {
+            seedTranscriptCursor(state.sessionId);
+          } else if (st.size > syncedTranscript.offset) {
+            const fd = fs.openSync(filePath, 'r');
+            try {
+              const deltaBytes = st.size - syncedTranscript.offset;
+              const buf = Buffer.allocUnsafe(deltaBytes);
+              const bytesRead = fs.readSync(fd, buf, 0, deltaBytes, syncedTranscript.offset);
+              syncedTranscript.offset += bytesRead;
+              const text = syncedTranscript.partial + buf.subarray(0, bytesRead).toString('utf8');
+              const parts = text.split('\n');
+              syncedTranscript.partial = parts.pop() ?? '';
+              let emitted = false;
+              for (const line of parts) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                try {
+                  const parsed = JSON.parse(trimmed);
+                  emitTranscriptEntry(state.sessionId, parsed);
+                  emitted = true;
+                } catch {
+                  // ignore partial/corrupt JSONL row
+                }
+              }
+              if (emitted) {
+                const sessions = await refreshSessionsFromAcp();
+                broadcast({ type: 'session.list', sessions });
+              }
+            } finally {
+              fs.closeSync(fd);
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal background sync error
+    } finally {
+      isPollingExternal = false;
+    }
+  }
 
   /**
    * Persist current session metadata (renamed titles & deleted IDs) with 0600 permissions.
@@ -1490,10 +1811,9 @@ export function createBridgeServer(options = {}) {
     try {
       switch (msg.type) {
         case 'session.list': {
-          const res = await acpClient.sessionList(msg.cwd ? { cwd: msg.cwd } : {});
-          const sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
-          state.sessions = sessions;
+          const sessions = await refreshSessionsFromAcp({ cwd: msg.cwd ? String(msg.cwd) : '' });
           state.authenticated = true;
+          lastSummariesSig = readSummariesSignature();
           ws.sendJson({ type: 'session.list', sessions });
           break;
         }
@@ -1531,6 +1851,9 @@ export function createBridgeServer(options = {}) {
           }
 
           state.authenticated = true;
+          ensureSessionInState(state.sessionId, { cwd: targetCwd, title: 'New Chat' });
+          seedTranscriptCursor(state.sessionId);
+          lastSummariesSig = readSummariesSignature();
           broadcast(buildStateSync());
           break;
         }
@@ -1557,6 +1880,8 @@ export function createBridgeServer(options = {}) {
           state.authenticated = true;
           captureSessionResultState(res);
           syncAppliedConfigFromResult(state.sessionId, res);
+          seedTranscriptCursor(state.sessionId);
+          lastSummariesSig = readSummariesSignature();
 
           broadcast({
             type: 'turn.done',
@@ -1696,6 +2021,7 @@ export function createBridgeServer(options = {}) {
           }
 
           let sessionId = msg.sessionId || state.sessionId;
+          const createdFreshSession = !sessionId;
           if (!sessionId) {
             const created = await acpClient.sessionNew({ cwd: state.cwd });
             sessionId = created?.sessionId ?? null;
@@ -1705,11 +2031,19 @@ export function createBridgeServer(options = {}) {
             if (pendingConfig.modelId) state.modelId = pendingConfig.modelId;
             if (pendingConfig.effort) state.effort = pendingConfig.effort;
             if (pendingConfig.mode) state.mode = pendingConfig.mode;
-            broadcast(buildStateSync());
           }
           if (!sessionId) {
             sendWsError(ws, 'no_session', 'Unable to establish active session for prompt', true);
             return;
+          }
+
+          ensureSessionInState(sessionId, {
+            cwd: state.cwd,
+            title: derivePromptTitle(normalizedPrompt.blocks),
+          });
+          if (createdFreshSession) {
+            seedTranscriptCursor(sessionId);
+            broadcast(buildStateSync());
           }
 
           const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
@@ -1738,6 +2072,8 @@ export function createBridgeServer(options = {}) {
           }
 
           state.currentMessageId = `msg-${Date.now()}-${messageSeq++}`;
+          localPromptActive = true;
+          lastLocalTurnAt = Date.now();
 
           // Fire prompt asynchronously so WS stays responsive to session.cancel & permission.respond
           void acpClient
@@ -1751,6 +2087,12 @@ export function createBridgeServer(options = {}) {
                 state.authenticated = false;
               }
               sendWsError(ws, code, err?.message ?? 'Prompt execution failed', true);
+            })
+            .finally(() => {
+              localPromptActive = false;
+              lastLocalTurnAt = Date.now();
+              seedTranscriptCursor(sessionId);
+              lastSummariesSig = readSummariesSignature();
             });
           break;
         }
@@ -1988,6 +2330,15 @@ export function createBridgeServer(options = {}) {
       if (tokenPath) {
         writeTokenFile(tokenPath, token);
       }
+      lastSummariesSig = readSummariesSignature();
+      if (watchExternal && !pollTimer) {
+        pollTimer = setInterval(() => {
+          void pollExternalUpdates();
+        }, externalWatchIntervalMs);
+        if (typeof pollTimer.unref === 'function') {
+          pollTimer.unref();
+        }
+      }
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, host, () => {
@@ -2003,6 +2354,10 @@ export function createBridgeServer(options = {}) {
     },
 
     async stop() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
       acpClient.off('event', onAcpEvent);
       authManager.off('auth.complete', onAuthComplete);
 

@@ -324,17 +324,21 @@ class AgxViewModel(
     }
 
     fun selectModel(model: ModelInfo) {
+        selectModelWithEffort(model = model, effort = model.defaultEffort)
+    }
+
+    fun selectModelWithEffort(model: ModelInfo, effort: EffortLevel) {
         _uiState.update {
             it.copy(
                 selectedModelId = model.id,
-                selectedEffort = model.defaultEffort,
+                selectedEffort = effort,
             )
         }
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = _uiState.value.activeSessionId,
                 modelId = model.id,
-                effort = model.defaultEffort,
+                effort = effort,
                 mode = _uiState.value.agentMode,
             )
         }
@@ -1294,6 +1298,9 @@ class AgxViewModel(
                 if (!event.stopReason.equals("session_loaded", ignoreCase = true)) {
                     viewModelScope.launch {
                         refreshStatsInternal(_uiState.value.selectedStatsRange)
+                    }
+                    viewModelScope.launch {
+                        bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
                     }
                 }
             }

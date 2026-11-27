@@ -62,6 +62,7 @@ const bridge = createBridgeServer({
   agyHomeDir,
   brainDir,
   cwd,
+  watchExternal: true,
 });
 
 function writePidFile(targetPath) {

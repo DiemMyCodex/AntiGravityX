@@ -131,6 +131,12 @@ private fun AntiGravityXApp(
         }
     }
 
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) {
+            viewModel.refreshSessions()
+        }
+    }
+
     AgxTheme(
         preset = state.themePreset,
         reducedMotionOverride = state.reducedMotionOverride,
@@ -273,6 +279,7 @@ private fun AntiGravityXApp(
                         selectedEffort = state.selectedEffort,
                         orchestratorConfig = state.orchestratorConfig,
                         onSelectModel = viewModel::selectModel,
+                        onSelectModelWithEffort = viewModel::selectModelWithEffort,
                         onEffortChange = viewModel::selectEffort,
                         onUpdateOrchestratorConfig = viewModel::updateOrchestratorConfig,
                         onViewUsage = {
