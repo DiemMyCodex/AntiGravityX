@@ -2,6 +2,7 @@ package dev.antigravityx.data
 
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.AuthLoginResponse
+import dev.antigravityx.model.AuthSubmitResponse
 import dev.antigravityx.model.BridgeEvent
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
@@ -132,6 +133,9 @@ object BridgeProtocol {
 
     fun parseAuthLogin(rawJson: String): AuthLoginResponse =
         json.decodeFromString(AuthLoginResponse.serializer(), rawJson)
+
+    fun parseAuthSubmit(rawJson: String): AuthSubmitResponse =
+        json.decodeFromString(AuthSubmitResponse.serializer(), rawJson)
 
     fun parseQuota(rawJson: String): QuotaResponseDto =
         json.decodeFromString(QuotaResponseDto.serializer(), rawJson)
@@ -756,6 +760,28 @@ class BridgeClient(
                     throw IOException("Bridge HTTP ${response.code} on /auth/login")
                 }
                 BridgeProtocol.parseAuthLogin(body)
+            }
+        }.recoverCatching { throw sanitizeThrowable(it) }
+    }
+
+    suspend fun submitOAuthCode(code: String): Result<AuthSubmitResponse> = withContext(ioDispatcher) {
+        runCatching {
+            val payload = buildJsonObject {
+                put("code", code.trim())
+            }.toString()
+            val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/code"))
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            baseHttpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val parsedErr = runCatching { BridgeProtocol.parseAuthSubmit(body) }.getOrNull()
+                    if (parsedErr != null && parsedErr.error.isNotBlank()) {
+                        return@runCatching parsedErr
+                    }
+                    throw IOException("Bridge HTTP ${response.code} on /auth/code")
+                }
+                BridgeProtocol.parseAuthSubmit(body)
             }
         }.recoverCatching { throw sanitizeThrowable(it) }
     }

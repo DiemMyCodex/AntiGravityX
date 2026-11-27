@@ -2087,10 +2087,35 @@ export function createBridgeServer(options = {}) {
   };
   acpClient.on('event', onAcpEvent);
 
+  let pendingAuthComplete = null;
+  async function completeOAuthLogin() {
+    if (pendingAuthComplete) return pendingAuthComplete;
+    pendingAuthComplete = (async () => {
+      state.authenticated = true;
+      lastOAuthSig = readOAuthTokenSignature();
+      pendingAuthReset = false;
+      invalidateQuotaCache();
+      resetAppliedConfig();
+      if (acpClient.getStatus().running) {
+        await acpClient.sleep('auth_changed');
+      }
+      const [health, quota] = await Promise.all([probeHealth(), getQuotaSnapshot(true)]);
+      if (health?.authenticated) {
+        state.authenticated = true;
+      }
+      broadcastQuotaAndState(quota);
+      return { authenticated: state.authenticated, quota };
+    })().finally(() => {
+      pendingAuthComplete = null;
+    });
+    return pendingAuthComplete;
+  }
+
   const onAuthComplete = (result) => {
     if (result?.ok) {
       state.authenticated = true;
       broadcast(buildStateSync());
+      void completeOAuthLogin();
     }
   };
   authManager.on('auth.complete', onAuthComplete);
@@ -2605,6 +2630,52 @@ export function createBridgeServer(options = {}) {
         sendJsonResponse(res, 200, {
           status: loginRes.status ?? 'pending',
           url: loginRes.url ?? '',
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && parsedUrl.pathname === '/auth/code') {
+        const rawBody = await readRequestBody(req);
+        let parsedBody = {};
+        if (rawBody.trim()) {
+          try {
+            parsedBody = JSON.parse(rawBody);
+          } catch {
+            sendJsonResponse(res, 400, {
+              ok: false,
+              status: 'error',
+              authenticated: false,
+              error: 'Invalid JSON request body',
+            });
+            return;
+          }
+        }
+        const code = typeof parsedBody?.code === 'string' ? parsedBody.code.trim() : '';
+        if (!code) {
+          sendJsonResponse(res, 400, {
+            ok: false,
+            status: 'error',
+            authenticated: false,
+            error: 'Missing OAuth authorization code',
+          });
+          return;
+        }
+        const submitRes = await authManager.submitCode(code);
+        if (!submitRes.ok) {
+          sendJsonResponse(res, 200, {
+            ok: false,
+            status: submitRes.status ?? 'error',
+            authenticated: false,
+            error: redactSecrets(submitRes.error ?? 'Failed to verify authorization code'),
+          });
+          return;
+        }
+        const refreshed = await completeOAuthLogin();
+        sendJsonResponse(res, 200, {
+          ok: true,
+          status: 'completed',
+          authenticated: Boolean(refreshed?.authenticated ?? true),
+          error: '',
         });
         return;
       }

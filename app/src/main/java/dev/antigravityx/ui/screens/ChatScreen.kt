@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
@@ -64,11 +66,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
@@ -76,6 +81,8 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,6 +96,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -115,10 +123,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -227,6 +237,9 @@ fun ChatScreen(
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
     modifier: Modifier = Modifier,
+    isSubmittingAuthCode: Boolean = false,
+    authErrorMessage: String? = null,
+    onSubmitAuthCode: (String) -> Unit = {},
     availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     isStatsLoading: Boolean = false,
     wallpaperOpacity: Float = 1f,
@@ -415,6 +428,9 @@ fun ChatScreen(
                         onOpenSetupWizard = onOpenSetupWizard,
                         onSignInWithGoogle = onSignInWithGoogle,
                         onRetryConnection = onRetryConnection,
+                        isSubmittingAuthCode = isSubmittingAuthCode,
+                        authErrorMessage = authErrorMessage,
+                        onSubmitAuthCode = onSubmitAuthCode,
                         modifier = Modifier.padding(
                             horizontal = AgxSpacing.md,
                             vertical = AgxSpacing.xs,
@@ -647,11 +663,15 @@ private fun ConnectionBanner(
     onOpenSetupWizard: () -> Unit,
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
+    isSubmittingAuthCode: Boolean = false,
+    authErrorMessage: String? = null,
+    onSubmitAuthCode: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val title: String
     val subtitle: String
     val actionLabel: String?
@@ -689,7 +709,7 @@ private fun ConnectionBanner(
         }
         is ConnectionState.AuthRequired -> {
             title = "Google sign-in required"
-            subtitle = "Complete official agy OAuth in Chrome Custom Tabs."
+            subtitle = "1. Open Google login & copy the code. 2. Paste it below."
             actionLabel = "Sign in with Google"
             onAction = { onSignInWithGoogle(state.url) }
             accent = colors.accentPrimary
@@ -771,6 +791,123 @@ private fun ConnectionBanner(
                         color = colors.textOnAccent,
                         maxLines = 1,
                     )
+                }
+            }
+
+            if (state is ConnectionState.AuthRequired) {
+                var draftAuthCode by rememberSaveable(state.url) { mutableStateOf("") }
+                val canSubmit = draftAuthCode.trim().isNotEmpty() && !isSubmittingAuthCode
+
+                OutlinedTextField(
+                    value = draftAuthCode,
+                    onValueChange = { draftAuthCode = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isSubmittingAuthCode,
+                    singleLine = true,
+                    shape = RoundedCornerShape(AgxRadius.sm),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.accentPrimary,
+                        unfocusedBorderColor = colors.borderHairline,
+                        cursorColor = colors.accentPrimary,
+                    ),
+                    placeholder = {
+                        Text(
+                            text = "Paste Google code (4/0A... or URL)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (canSubmit) onSubmitAuthCode(draftAuthCode)
+                        },
+                    ),
+                )
+
+                if (!authErrorMessage.isNullOrBlank()) {
+                    Text(
+                        text = authErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    OpticalPill(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = AgxSpacing.minTapTarget),
+                        containerColor = colors.surfaceSubtle,
+                        borderColor = colors.borderHairline,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        onClick = {
+                            if (!isSubmittingAuthCode) {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clipText = clipboard?.primaryClip?.getItemAt(0)
+                                    ?.coerceToText(context)?.toString()?.trim().orEmpty()
+                                if (clipText.isNotEmpty()) {
+                                    draftAuthCode = clipText
+                                }
+                            }
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Paste Code",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    val submitShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+                            .clip(submitShape)
+                            .background(if (canSubmit) colors.accentPrimary else colors.surfaceSubtle)
+                            .clickable(
+                                enabled = canSubmit,
+                                role = Role.Button,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSubmitAuthCode(draftAuthCode)
+                                },
+                            )
+                            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (isSubmittingAuthCode) "Verifying..." else "Verify Code",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canSubmit) colors.textOnAccent else colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

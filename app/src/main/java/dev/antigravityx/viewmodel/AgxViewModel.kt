@@ -97,6 +97,8 @@ data class AgxUiState(
     val wallpaperOpacity: Float = 1f,
     val hasBridgeToken: Boolean = false,
     val statusNotice: String? = null,
+    val isSubmittingAuthCode: Boolean = false,
+    val authErrorMessage: String? = null,
     val pendingAttachments: ImmutableList<ImageAttachment> = persistentListOf(),
     val quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
     val isQuotaLoading: Boolean = false,
@@ -1178,6 +1180,7 @@ class AgxViewModel(
 
     fun signInWithGoogle(context: Context, urlOverride: String? = null) {
         viewModelScope.launch {
+            _uiState.update { it.copy(authErrorMessage = null) }
             val targetUrl = urlOverride?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
                 ?: run {
                     val response = bridgeClient.startOAuthLogin().getOrNull()
@@ -1198,7 +1201,10 @@ class AgxViewModel(
                 OAuthTabHelper.OAuthLaunchResult.LaunchedExternalBrowser,
                 -> {
                     _uiState.update {
-                        it.copy(statusNotice = "Complete Google sign-in in the browser tab, then return here.")
+                        it.copy(
+                            connectionState = ConnectionState.AuthRequired(targetUrl),
+                            statusNotice = "Copy the code from Google, return here, and paste it below.",
+                        )
                     }
                 }
                 is OAuthTabHelper.OAuthLaunchResult.InvalidUrl -> {
@@ -1206,6 +1212,57 @@ class AgxViewModel(
                 }
                 is OAuthTabHelper.OAuthLaunchResult.Failed -> {
                     _uiState.update { it.copy(statusNotice = result.reason) }
+                }
+            }
+        }
+    }
+
+    fun submitOAuthCode(rawCode: String) {
+        val cleaned = rawCode.trim()
+        if (cleaned.isEmpty()) {
+            _uiState.update {
+                it.copy(authErrorMessage = "Paste the Google authorization code first.")
+            }
+            return
+        }
+        if (_uiState.value.isSubmittingAuthCode) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSubmittingAuthCode = true,
+                    authErrorMessage = null,
+                )
+            }
+            val result = bridgeClient.submitOAuthCode(cleaned)
+            val response = result.getOrNull()
+            if (response != null && response.ok) {
+                _uiState.update { state ->
+                    state.copy(
+                        isSubmittingAuthCode = false,
+                        authErrorMessage = null,
+                        healthStatus = (state.healthStatus ?: HealthStatus()).copy(
+                            ok = true,
+                            authenticated = true,
+                        ),
+                        connectionState = ConnectionState.Ready,
+                        statusNotice = "Google sign-in completed.",
+                    )
+                }
+                bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
+                refreshModelsInternal()
+                refreshStatsInternal(_uiState.value.selectedStatsRange)
+                refreshQuotaInternal()
+            } else {
+                val errMsg = BridgeProtocol.redactSecrets(
+                    response?.error?.takeIf { it.isNotBlank() }
+                        ?: result.exceptionOrNull()?.message
+                        ?: "Failed to verify authorization code.",
+                )
+                _uiState.update {
+                    it.copy(
+                        isSubmittingAuthCode = false,
+                        authErrorMessage = errMsg,
+                    )
                 }
             }
         }

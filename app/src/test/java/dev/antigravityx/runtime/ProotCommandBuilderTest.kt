@@ -190,4 +190,20 @@ class ProotCommandBuilderTest {
         assertFalse(sanitized.contains("xyz789"))
         assertTrue(sanitized.contains("[REDACTED]"))
     }
+
+    @Test
+    fun bridgeProtocol_parsesAuthSubmitResponse() {
+        val okResp = dev.antigravityx.data.BridgeProtocol.parseAuthSubmit(
+            """{"ok":true,"status":"completed","authenticated":true,"error":""}""",
+        )
+        assertTrue(okResp.ok)
+        assertEquals("completed", okResp.status)
+        assertTrue(okResp.authenticated)
+
+        val errResp = dev.antigravityx.data.BridgeProtocol.parseAuthSubmit(
+            """{"ok":false,"status":"error","error":"Invalid code"}""",
+        )
+        assertFalse(errResp.ok)
+        assertEquals("Invalid code", errResp.error)
+    }
 }

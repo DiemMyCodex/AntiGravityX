@@ -75,6 +75,7 @@ export class AuthManager extends EventEmitter {
     this._child = null;
     this._status = 'idle';
     this._currentUrl = '';
+    this._postUrlBuffer = '';
     /** @type {Promise<{ status: string, url: string }> | null} */
     this._pendingStart = null;
     /** @type {NodeJS.Timeout | null} */
@@ -116,6 +117,7 @@ export class AuthManager extends EventEmitter {
       this._child = child;
       this._status = 'pending';
       this._currentUrl = '';
+      this._postUrlBuffer = '';
 
       const urlTimer = setTimeout(() => {
         if (settled) return;
@@ -133,8 +135,15 @@ export class AuthManager extends EventEmitter {
       this._loginTimer.unref?.();
 
       const inspectChunk = (chunk) => {
-        if (settled) return;
-        outputBuffer += String(chunk ?? '');
+        const text = String(chunk ?? '');
+        if (settled) {
+          this._postUrlBuffer = `${this._postUrlBuffer}${text}`;
+          if (this._postUrlBuffer.length > 32_768) {
+            this._postUrlBuffer = this._postUrlBuffer.slice(-16_384);
+          }
+          return;
+        }
+        outputBuffer += text;
         if (outputBuffer.length > 32_768) {
           outputBuffer = outputBuffer.slice(-16_384);
         }
@@ -197,6 +206,94 @@ export class AuthManager extends EventEmitter {
     });
 
     return this._pendingStart;
+  }
+
+  /**
+   * Submit a pasted Google OAuth authorization code (or callback URL) to `agy acp --login` stdin
+   * and wait for the CLI process to finish exchanging credentials.
+   * Never logs or interpolates the submitted code.
+   * @param {string} rawCode
+   * @param {{ waitMs?: number }} [options]
+   * @returns {Promise<{ ok: boolean, status: string, error?: string }>}
+   */
+  async submitCode(rawCode, options = {}) {
+    const sanitized = String(rawCode ?? '').replace(/[\r\n]+/g, '').trim();
+    if (!sanitized) {
+      return { ok: false, status: 'error', error: 'Authorization code cannot be empty.' };
+    }
+
+    const child = this._child;
+    if (!child || child.exitCode !== null || child.killed) {
+      return {
+        ok: false,
+        status: 'error',
+        error: 'No active Google sign-in session. Tap Sign in with Google first.',
+      };
+    }
+
+    if (!child.stdin || child.stdin.destroyed || !child.stdin.writable) {
+      return {
+        ok: false,
+        status: 'error',
+        error: 'OAuth stdin stream is closed. Tap Sign in with Google again.',
+      };
+    }
+
+    const waitMs = options.waitMs ?? 25_000;
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (payload) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        child.off('exit', onExit);
+        child.off('error', onError);
+        resolve(payload);
+      };
+
+      const onExit = (code) => {
+        if (code === 0) {
+          finish({ ok: true, status: 'completed' });
+        } else {
+          const detail = redactSecrets(this._postUrlBuffer.trim()).slice(-200);
+          finish({
+            ok: false,
+            status: 'error',
+            error: detail || `OAuth verification failed (exit code ${code ?? 'null'}).`,
+          });
+        }
+      };
+
+      const onError = (err) => {
+        finish({
+          ok: false,
+          status: 'error',
+          error: redactSecrets(err?.message ?? 'Failed to complete OAuth login'),
+        });
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          status: 'error',
+          error: 'Timed out waiting for Google OAuth verification.',
+        });
+      }, waitMs);
+      timer.unref?.();
+
+      child.once('exit', onExit);
+      child.once('error', onError);
+
+      try {
+        child.stdin.write(`${sanitized}\n`);
+      } catch (err) {
+        finish({
+          ok: false,
+          status: 'error',
+          error: redactSecrets(err?.message ?? 'Failed to write OAuth code to CLI stdin'),
+        });
+      }
+    });
   }
 
   cancel() {

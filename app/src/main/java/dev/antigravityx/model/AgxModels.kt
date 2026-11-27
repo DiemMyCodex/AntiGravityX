@@ -132,6 +132,15 @@ data class AuthLoginResponse(
 
 @Immutable
 @Serializable
+data class AuthSubmitResponse(
+    val ok: Boolean = false,
+    val status: String = "",
+    val authenticated: Boolean = false,
+    val error: String = "",
+)
+
+@Immutable
+@Serializable
 data class ModelInfo(
     val id: String,
     val label: String,

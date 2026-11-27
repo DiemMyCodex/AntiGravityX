@@ -458,6 +458,23 @@ process.stdout.write('Visit https://accounts.google.com/o/oauth2/v2/auth?client_
 setTimeout(() => process.exit(0), 200);
 `;
 
+const MOCK_INTERACTIVE_AUTH_SCRIPT = `
+import readline from 'node:readline';
+process.stdout.write('Open this link in a browser to log in with Google:\\n');
+process.stdout.write('  https://accounts.google.com/o/oauth2/auth?client_id=mock&scope=openid\\n');
+process.stdout.write('Then paste the authorization code:\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.once('line', (line) => {
+  const code = String(line || '').trim();
+  if (code === '4/valid-mock-code' || code.includes('code=valid-mock-code')) {
+    process.stdout.write('Successfully logged in!\\n');
+    process.exit(0);
+  }
+  process.stderr.write('invalid authorization code\\n');
+  process.exit(1);
+});
+`;
+
 /**
  * Helper to make loopback HTTP requests.
  */
@@ -636,15 +653,18 @@ function connectTestWs({ port, pathWithQuery, headers = {} }) {
 let tmpDir;
 let mockAcpPath;
 let mockAuthPath;
+let mockInteractiveAuthPath;
 let brainDir;
 
 before(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agx-server-test-'));
   mockAcpPath = path.join(tmpDir, 'mock-acp.mjs');
   mockAuthPath = path.join(tmpDir, 'mock-auth.mjs');
+  mockInteractiveAuthPath = path.join(tmpDir, 'mock-interactive-auth.mjs');
   brainDir = path.join(tmpDir, 'brain');
   fs.writeFileSync(mockAcpPath, MOCK_ACP_SCRIPT, 'utf8');
   fs.writeFileSync(mockAuthPath, MOCK_AUTH_SCRIPT, 'utf8');
+  fs.writeFileSync(mockInteractiveAuthPath, MOCK_INTERACTIVE_AUTH_SCRIPT, 'utf8');
 
   const convDir = path.join(brainDir, 'conv-sample');
   fs.mkdirSync(convDir, { recursive: true });
@@ -691,6 +711,26 @@ describe('auth.mjs OAuth launcher & URL extraction', () => {
 
     const completion = await completedPromise;
     assert.equal(completion.ok, true);
+    auth.close();
+  });
+
+  test('AuthManager.submitCode writes authorization code to stdin and resolves completion status', async () => {
+    const auth = new AuthManager({
+      command: process.execPath,
+      args: [mockInteractiveAuthPath],
+      urlTimeoutMs: 3000,
+    });
+
+    const startRes = await auth.startLogin();
+    assert.equal(startRes.status, 'pending');
+    assert.ok(startRes.url.startsWith('https://accounts.google.com/'));
+
+    const emptyRes = await auth.submitCode('   ');
+    assert.equal(emptyRes.ok, false);
+
+    const submitRes = await auth.submitCode('4/valid-mock-code');
+    assert.equal(submitRes.ok, true);
+    assert.equal(submitRes.status, 'completed');
     auth.close();
   });
 });
@@ -816,6 +856,69 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       assert.equal(authRes.statusCode, 200);
       assert.equal(authRes.json.status, 'pending');
       assert.ok(authRes.json.url.startsWith('https://accounts.google.com/'));
+
+      // POST /auth/code rejects missing code with 400
+      const emptyCodeRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/code',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: '   ' }),
+      });
+      assert.equal(emptyCodeRes.statusCode, 400);
+      assert.equal(emptyCodeRes.json.ok, false);
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+      authManager.close();
+    }
+  });
+
+  test('POST /auth/code completes interactive OAuth flow end-to-end', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const authManager = new AuthManager({
+      command: process.execPath,
+      args: [mockInteractiveAuthPath],
+      urlTimeoutMs: 3000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      brainDir,
+      acpClient,
+      authManager,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const authHeaders = { 'X-AGX-Token': token, 'Content-Type': 'application/json' };
+      const loginRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/login',
+        headers: authHeaders,
+        body: '{}',
+      });
+      assert.equal(loginRes.statusCode, 200);
+      assert.equal(loginRes.json.status, 'pending');
+
+      const submitRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/code',
+        headers: authHeaders,
+        body: JSON.stringify({ code: '4/valid-mock-code' }),
+      });
+      assert.equal(submitRes.statusCode, 200);
+      assert.equal(submitRes.json.ok, true);
+      assert.equal(submitRes.json.status, 'completed');
+      assert.equal(submitRes.json.authenticated, true);
     } finally {
       await bridge.stop();
       await acpClient.close();
