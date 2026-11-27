@@ -93,8 +93,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -103,8 +106,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -159,6 +164,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Immutable
 private data class StarterPromptItem(
@@ -1742,20 +1750,33 @@ private fun CollapsibleThoughtBlock(
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Psychology,
-                    contentDescription = null,
-                    tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (!isComplete && !reducedMotion) {
+                    AgxThinkingOrbitIcon(
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(AgxSpacing.sm))
-                Text(
-                    text = if (isComplete) "Thought process" else "Thinking...",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
+                if (isComplete || reducedMotion) {
+                    Text(
+                        text = if (isComplete) "Thought process" else "Thinking...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    AgxShimmerLabel(
+                        label = "Thinking",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse thoughts" else "Expand thoughts",
@@ -1799,6 +1820,15 @@ private fun StreamingTextLeaf(
     isError: Boolean,
 ) {
     val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+
+    if (text.isEmpty() && isStreaming) {
+        AgxThinkingBanner(
+            reducedMotion = reducedMotion,
+            colors = colors,
+        )
+        return
+    }
 
     OpticalSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -1807,24 +1837,245 @@ private fun StreamingTextLeaf(
         elevation = 0.dp,
         contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
     ) {
-        if (text.isEmpty() && isStreaming) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        MarkdownText(
+            text = text,
+            isError = isError,
+            isStreaming = isStreaming,
+        )
+    }
+}
+
+@Composable
+private fun AgxThinkingBanner(
+    reducedMotion: Boolean,
+    colors: AgxColors,
+) {
+    val sweep = if (reducedMotion) {
+        0.5f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "agx_thinking_sweep")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "agx_thinking_sheen",
+        ).value
+    }
+
+    val accentLead = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+    val accentTrail = colors.accentPrismBlue
+
+    OpticalSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (!reducedMotion && size.width > 0f && size.height > 0f) {
+                    val bandWidth = size.width * 0.45f
+                    val startX = -bandWidth + (size.width + bandWidth * 2f) * sweep
+                    val shimmerBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            accentLead.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                            accentTrail.copy(alpha = if (colors.isDark) 0.16f else 0.12f),
+                            Color.Transparent,
+                        ),
+                        start = Offset(startX, 0f),
+                        end = Offset(startX + bandWidth, size.height),
+                    )
+                    val cornerPx = AgxRadius.lg.toPx()
+                    drawRoundRect(
+                        brush = shimmerBrush,
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    )
+                }
+            },
+        cornerRadius = AgxRadius.lg,
+        blurRadius = 0.dp,
+        elevation = 0.dp,
+        borderColor = lerp(accentLead, accentTrail, (sin(sweep * 2f * PI).toFloat() + 1f) * 0.5f)
+            .copy(alpha = if (colors.isDark) 0.48f else 0.34f),
+        contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        ) {
+            AgxThinkingOrbitIcon(
+                modifier = Modifier.size(26.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                OndaWaveLoader(isActive = true)
+                if (reducedMotion) {
+                    Text(
+                        text = "Thinking...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                    )
+                } else {
+                    AgxShimmerLabel(label = "Thinking")
+                }
                 Text(
-                    text = "Thinking...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
+                    text = "Reasoning through workspace context",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else {
-            MarkdownText(
-                text = text,
-                isError = isError,
-                isStreaming = isStreaming,
+            OndaWaveLoader(
+                isActive = true,
+                barCount = 5,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgxShimmerLabel(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AgxTheme.colors
+    val infinite = rememberInfiniteTransition(label = "agx_label_shimmer")
+    val progress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1750, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "agx_shimmer_phase",
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            colors.textSecondary,
+            if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+            if (colors.isDark) Color.White else colors.accentPrismBlue,
+            if (colors.isDark) colors.accentPrismBlue else colors.accentSecondary,
+            colors.textSecondary,
+        ),
+        start = Offset(-120f + 420f * progress, 0f),
+        end = Offset(60f + 420f * progress, 40f),
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                brush = shimmerBrush,
+            ),
+            maxLines = 1,
+        )
+        for (dotIdx in 0 until 3) {
+            val phase = (progress * 2f * PI.toFloat()) - dotIdx * 0.85f
+            val lift = (sin(phase.toDouble()).toFloat().coerceAtLeast(0f)) * 3.5f
+            val dotAlpha = 0.35f + 0.65f * ((sin(phase.toDouble()).toFloat() + 1f) * 0.5f)
+            Text(
+                text = ".",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = (if (colors.isDark) colors.accentSecondary else colors.accentPrimary).copy(alpha = dotAlpha),
+                modifier = Modifier.graphicsLayer {
+                    translationY = -lift
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgxThinkingOrbitIcon(
+    modifier: Modifier = Modifier,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val phase = if (reducedMotion) {
+        0f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "agx_orbit_icon")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "agx_orbit_angle",
+        ).value
+    }
+
+    val coreColor = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+    val orbA = colors.accentPrismBlue
+    val orbB = Color(0xFFEC4899)
+    val orbC = Color(0xFFF59E0B)
+
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val r = size.minDimension * 0.44f
+        val pulse = 0.88f + 0.16f * sin(phase * 2f)
+
+        // Soft glowing core halo
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to coreColor.copy(alpha = 0.36f * pulse),
+                1f to Color.Transparent,
+                center = Offset(cx, cy),
+                radius = r * 1.15f,
+            ),
+            radius = r * 1.15f,
+            center = Offset(cx, cy),
+        )
+
+        // 4-point diamond star core
+        val starR = r * 0.52f * pulse
+        val innerR = starR * 0.30f
+        val starPath = Path().apply {
+            moveTo(cx, cy - starR)
+            lineTo(cx + innerR, cy - innerR)
+            lineTo(cx + starR, cy)
+            lineTo(cx + innerR, cy + innerR)
+            lineTo(cx, cy + starR)
+            lineTo(cx - innerR, cy + innerR)
+            lineTo(cx - starR, cy)
+            lineTo(cx - innerR, cy - innerR)
+            close()
+        }
+        drawPath(path = starPath, color = coreColor)
+
+        // 3 orbiting micro-satellites on angled ellipses
+        val orbits = arrayOf(
+            Triple(0f, 0.92f, orbA),
+            Triple((2.0 * PI / 3.0).toFloat(), 0.78f, orbB),
+            Triple((4.0 * PI / 3.0).toFloat(), 0.85f, orbC),
+        )
+        orbits.forEachIndexed { idx, (offset, radiusScale, col) ->
+            val a = phase * (1f + idx * 0.2f) + offset
+            val ox = cx + cos(a) * r * radiusScale
+            val oy = cy + sin(a) * r * (radiusScale * 0.62f)
+            val dotR = (size.minDimension * 0.085f).coerceAtLeast(1.8f)
+            drawCircle(
+                color = col.copy(alpha = 0.35f),
+                radius = dotR * 2.1f,
+                center = Offset(ox, oy),
+            )
+            drawCircle(
+                color = col,
+                radius = dotR,
+                center = Offset(ox, oy),
             )
         }
     }

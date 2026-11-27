@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -105,9 +106,9 @@ fun OndaWaveLoader(
     val defaultWidth = (count * 3 + (count - 1) * 3).dp
 
     Canvas(
-        modifier = modifier.defaultMinSize(
-            minWidth = defaultWidth,
-            minHeight = 18.dp,
+        modifier = modifier.size(
+            width = defaultWidth,
+            height = 18.dp,
         ),
     ) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas

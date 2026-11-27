@@ -392,7 +392,6 @@ class AgxViewModel(
                 sessionId = _uiState.value.activeSessionId,
                 modelId = model.id,
                 effort = effort,
-                mode = _uiState.value.agentMode,
             )
         }
     }
@@ -404,7 +403,6 @@ class AgxViewModel(
                 sessionId = _uiState.value.activeSessionId,
                 modelId = _uiState.value.selectedModel?.id,
                 effort = effort,
-                mode = _uiState.value.agentMode,
             )
         }
     }
@@ -422,8 +420,6 @@ class AgxViewModel(
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = _uiState.value.activeSessionId,
-                modelId = _uiState.value.selectedModel?.id,
-                effort = _uiState.value.selectedEffort,
                 mode = mode,
             )
         }

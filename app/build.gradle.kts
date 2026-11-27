@@ -15,8 +15,8 @@ android {
         applicationId = "dev.antigravityx"
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.5"
+        versionCode = 6
+        versionName = "0.3.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

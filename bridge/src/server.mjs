@@ -1214,6 +1214,7 @@ export function createBridgeServer(options = {}) {
   let messageSeq = 1;
   const activeTurns = new Set();
   const sessionMessageIds = new Map();
+  const suppressedReplaySessions = new Set();
   let lastLocalTurnAt = 0;
   let isPollingExternal = false;
   let pollTimer = null;
@@ -1576,9 +1577,35 @@ export function createBridgeServer(options = {}) {
     appliedConfig.modeValue = resModeRaw ? normalizeAcpMode(resModeRaw) : '';
   }
 
+  function isSessionNotFoundError(err) {
+    return err instanceof AcpRpcError && /session\s+not\s+found/i.test(String(err.message ?? ''));
+  }
+
+  /**
+   * Silently re-attach an existing ACP session after bridge restart or ACP idle sleep
+   * without re-broadcasting duplicate history chunks to connected clients.
+   * @param {string} sessionId
+   * @returns {Promise<boolean>}
+   */
+  async function ensureSessionAttachedSilently(sessionId) {
+    if (!sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return false;
+    suppressedReplaySessions.add(sessionId);
+    try {
+      const res = await acpClient.sessionResume({ sessionId, cwd: state.cwd });
+      captureSessionResultState(res);
+      syncAppliedConfigFromResult(sessionId, res);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      suppressedReplaySessions.delete(sessionId);
+    }
+  }
+
   /**
    * Apply model/effort/mode via ACP `session/set_config_option` individually.
-   * Rejections with -32601/-32602 emit recoverable `config_warning` instead of breaking chat.
+   * Auto-resumes stale/unloaded sessions on "Session not found" instead of emitting
+   * spurious config_warning toasts, and falls back cleanly to pendingConfig.
    * @param {WsConnection | null} ws
    * @param {string} sessionId
    * @param {{ modelId?: string, effort?: string, mode?: string }} desired
@@ -1611,8 +1638,10 @@ export function createBridgeServer(options = {}) {
 
     if (ops.length === 0) return;
 
+    let attemptedReattach = false;
     appliedConfig.sessionId = sessionId;
-    for (const op of ops) {
+    for (let i = 0; i < ops.length; i += 1) {
+      const op = ops[i];
       try {
         const res = await acpClient.sessionSetConfig({
           sessionId,
@@ -1624,6 +1653,21 @@ export function createBridgeServer(options = {}) {
         }
         appliedConfig[op.field] = op.value;
       } catch (err) {
+        if (isSessionNotFoundError(err)) {
+          if (!attemptedReattach) {
+            attemptedReattach = true;
+            const attached = await ensureSessionAttachedSilently(sessionId);
+            if (attached) {
+              i -= 1; // retry same op after re-attaching session
+              continue;
+            }
+          }
+          // Session not loaded yet in ACP: defer cleanly via pendingConfig without noisy warning
+          if (desired.modelId) pendingConfig.modelId = desired.modelId;
+          if (desired.effort) pendingConfig.effort = desired.effort;
+          if (desired.mode) pendingConfig.mode = desired.mode;
+          return;
+        }
         if (err instanceof AcpRpcError && (err.code === -32601 || err.code === -32602)) {
           if (ws) {
             sendWsError(
@@ -1737,6 +1781,19 @@ export function createBridgeServer(options = {}) {
       sessionId: evtSessionId,
       messageId: evtMessageId,
     });
+
+    if (
+      evtSessionId &&
+      suppressedReplaySessions.has(evtSessionId) &&
+      (normalized.type === 'user.delta' ||
+        normalized.type === 'text.delta' ||
+        normalized.type === 'thought.delta' ||
+        normalized.type === 'tool.call' ||
+        normalized.type === 'tool.result' ||
+        normalized.type === 'turn.done')
+    ) {
+      return;
+    }
 
     if (normalized.type === 'commands.updated') {
       state.commands = normalized.commands;
@@ -2089,11 +2146,36 @@ export function createBridgeServer(options = {}) {
           lastLocalTurnAt = Date.now();
 
           // Fire prompt asynchronously so WS stays responsive to session.cancel & permission.respond
-          void acpClient
-            .sessionPrompt({
-              sessionId,
-              prompt: normalizedPrompt.blocks,
-            })
+          void (async () => {
+            try {
+              await acpClient.sessionPrompt({
+                sessionId,
+                prompt: normalizedPrompt.blocks,
+              });
+            } catch (err) {
+              if (isSessionNotFoundError(err)) {
+                const attached = await ensureSessionAttachedSilently(sessionId);
+                if (attached) {
+                  await applyAcpConfigOptions(
+                    ws,
+                    sessionId,
+                    {
+                      ...(desiredModelId ? { modelId: desiredModelId } : {}),
+                      ...(desiredEffort ? { effort: desiredEffort } : {}),
+                      ...(desiredMode ? { mode: desiredMode } : {}),
+                    },
+                    { onlyIfChanged: true },
+                  );
+                  await acpClient.sessionPrompt({
+                    sessionId,
+                    prompt: normalizedPrompt.blocks,
+                  });
+                  return;
+                }
+              }
+              throw err;
+            }
+          })()
             .catch((err) => {
               const code = err instanceof AcpRpcError && err.isAuthRequired ? 'auth_required' : 'prompt_error';
               if (code === 'auth_required') {
