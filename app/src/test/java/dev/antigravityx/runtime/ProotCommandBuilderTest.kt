@@ -206,4 +206,16 @@ class ProotCommandBuilderTest {
         assertFalse(errResp.ok)
         assertEquals("Invalid code", errResp.error)
     }
+
+    @Test
+    fun responseNotificationHelper_stripsMarkdownAndBoundsPreview() {
+        val raw = "## Summary\n**Done** checking [ChatScreen.kt](file:///a) with `code`.\n```kotlin\nval x = 1\n```"
+        val preview = ResponseNotificationHelper.formatPreviewText(raw, maxChars = 80)
+        assertEquals("Summary Done checking ChatScreen.kt with code. val x = 1", preview)
+
+        val longText = "word ".repeat(80)
+        val truncated = ResponseNotificationHelper.formatPreviewText(longText, maxChars = 40)
+        assertTrue(truncated.endsWith("..."))
+        assertTrue(truncated.length <= 43)
+    }
 }

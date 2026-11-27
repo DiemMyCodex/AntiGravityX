@@ -77,6 +77,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.runtime.AgxPaths
+import dev.antigravityx.runtime.ResponseNotificationHelper
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
 import dev.antigravityx.ui.components.OpticalPill
@@ -116,6 +117,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingPairingIntent(intent: Intent?) {
+        val openSessionId = intent?.getStringExtra(ResponseNotificationHelper.EXTRA_OPEN_SESSION_ID)
+        if (!openSessionId.isNullOrBlank()) {
+            sharedViewModel.openSessionById(openSessionId)
+            intent.removeExtra(ResponseNotificationHelper.EXTRA_OPEN_SESSION_ID)
+        }
         val data = intent?.data ?: return
         if (data.scheme.equals("antigravityx", ignoreCase = true) &&
             data.host.equals("pair", ignoreCase = true)
@@ -165,8 +171,11 @@ private fun AntiGravityXApp(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onResumeCheck(context)
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForegrounded(context)
+                Lifecycle.Event.ON_RESUME -> viewModel.onResumeCheck(context)
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -454,6 +463,12 @@ private fun AntiGravityXApp(
                         agentMode = state.agentMode,
                         onSelectAgentMode = viewModel::selectAgentMode,
                         hasBridgeToken = state.hasBridgeToken,
+                        isIgnoringBatteryOptimizations = state.isIgnoringBatteryOptimizations,
+                        holdWakeLock = state.holdWakeLock,
+                        onToggleWakeLock = { enabled -> viewModel.setHoldWakeLock(context, enabled) },
+                        onRequestBatteryUnrestricted = { viewModel.requestBatteryUnrestricted(context) },
+                        onOpenAutostartSettings = { viewModel.openAutostartSettings(context) },
+                        onOpenBatterySettings = { viewModel.openBatteryProtectionSettings(context) },
                         onOpenTokenPairing = {
                             showSettingsSheet = false
                             showTokenDialog = true

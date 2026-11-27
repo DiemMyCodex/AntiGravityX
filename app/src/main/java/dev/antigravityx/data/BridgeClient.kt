@@ -649,6 +649,7 @@ class BridgeClient(
     private val portRef = AtomicInteger(port)
     private val shouldReconnect = AtomicBoolean(false)
     private val isClosed = AtomicBoolean(false)
+    private val isAppBackgrounded = AtomicBoolean(false)
     private val reconnectAttempt = AtomicInteger(0)
     private val activeSocket = AtomicReference<WebSocket?>(null)
     private val reconnectLock = Any()
@@ -679,6 +680,23 @@ class BridgeClient(
 
     fun updateToken(newToken: String) {
         tokenRef.set(newToken.trim())
+    }
+
+    fun setAppBackgrounded(backgrounded: Boolean) {
+        val changed = isAppBackgrounded.getAndSet(backgrounded) != backgrounded
+        if (changed && activeSocket.get() != null) {
+            scope.launch {
+                sendWsCommand(
+                    type = "client.lifecycle",
+                    payload = buildJsonObject {
+                        put("background", backgrounded)
+                    },
+                )
+            }
+        }
+        if (!backgrounded && shouldReconnect.get() && !isClosed.get() && activeSocket.get() == null) {
+            connectWebSocket()
+        }
     }
 
     fun updatePort(newPort: Int) {
@@ -994,6 +1012,14 @@ class BridgeClient(
             }
             reconnectAttempt.set(0)
             _connectionState.value = ConnectionState.Ready
+            if (isAppBackgrounded.get()) {
+                webSocket.send(
+                    BridgeProtocol.encodeCommand(
+                        type = "client.lifecycle",
+                        payload = buildJsonObject { put("background", true) },
+                    ),
+                )
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -1040,7 +1066,7 @@ class BridgeClient(
 
     private fun scheduleReconnect(code: String, message: String) {
         val attempt = reconnectAttempt.getAndIncrement()
-        val delayMs = computeBackoffMs(attempt)
+        val delayMs = if (isAppBackgrounded.get()) MAX_BACKOFF_MS else computeBackoffMs(attempt)
         _connectionState.value = if (attempt < 3) {
             ConnectionState.Connecting
         } else {

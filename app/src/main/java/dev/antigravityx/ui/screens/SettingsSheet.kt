@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
@@ -103,6 +104,7 @@ import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
+import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.ui.components.AgxFrostedBottomSheet
@@ -152,6 +154,12 @@ fun SettingsSheet(
     agentMode: AgentMode = AgentMode.DEFAULT,
     onSelectAgentMode: (AgentMode) -> Unit = {},
     hasBridgeToken: Boolean = false,
+    isIgnoringBatteryOptimizations: Boolean = false,
+    holdWakeLock: Boolean = false,
+    onToggleWakeLock: (Boolean) -> Unit = {},
+    onRequestBatteryUnrestricted: () -> Unit = {},
+    onOpenAutostartSettings: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     onOpenTokenPairing: (() -> Unit)? = null,
     wallpaperOpacity: Float = 1f,
     onWallpaperOpacityChange: ((Float) -> Unit)? = null,
@@ -736,6 +744,52 @@ fun SettingsSheet(
 
                         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
+                        SettingsToggleRow(
+                            title = "Hold Wake Lock (Termux Mode)",
+                            subtitle = if (holdWakeLock) {
+                                "Holding CPU + Wi-Fi lock continuously like Termux"
+                            } else {
+                                "Smart mode: holds lock only during active turns (zero game/TikTok lag)"
+                            },
+                            enabled = holdWakeLock,
+                            onToggle = onToggleWakeLock,
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Bolt,
+                            iconTint = if (isIgnoringBatteryOptimizations) colors.success else colors.warning,
+                            title = "Battery Optimization",
+                            subtitle = if (isIgnoringBatteryOptimizations) {
+                                "Unrestricted - background service protected"
+                            } else {
+                                "Restricted - tap to allow Unrestricted background runtime"
+                            },
+                            onClick = onRequestBatteryUnrestricted,
+                        )
+
+                        if (BackgroundProtectionHelper.isXiaomiOrPocoDevice()) {
+                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Security,
+                                iconTint = colors.accentPrismBlue,
+                                title = "Poco / HyperOS Autostart & Lock",
+                                subtitle = "Enable Autostart, set Battery to No restrictions, and lock in Recents",
+                                onClick = onOpenAutostartSettings,
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Tune,
+                                iconTint = colors.accentSecondary,
+                                title = "HyperOS App Battery Saver",
+                                subtitle = "Set AntiGravityX to No restrictions in MIUI/HyperOS PowerKeeper",
+                                onClick = onOpenBatterySettings,
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
                         SettingsActionRow(
                             icon = Icons.Rounded.Archive,
                             iconTint = colors.accentPrimary,
@@ -1141,6 +1195,21 @@ private fun ReducedMotionRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
+    SettingsToggleRow(
+        title = "Reduced Motion",
+        subtitle = "Snap transitions and freeze ambient shader effects",
+        enabled = enabled,
+        onToggle = onToggle,
+    )
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
@@ -1154,12 +1223,12 @@ private fun ReducedMotionRow(
     val thumbOffset by animateDpAsState(
         targetValue = if (enabled) 20.dp else 2.dp,
         animationSpec = AgxMotion.ondaSpec(reducedMotion),
-        label = "reduced_motion_pill_offset",
+        label = "settings_toggle_pill_offset",
     )
     val trackColor by animateColorAsState(
         targetValue = if (enabled) colors.accentPrimary else colors.surfaceGlass,
         animationSpec = AgxMotion.snappySpec(reducedMotion),
-        label = "reduced_motion_track",
+        label = "settings_toggle_track",
     )
 
     Row(
@@ -1189,13 +1258,13 @@ private fun ReducedMotionRow(
                 .padding(end = AgxSpacing.md),
         ) {
             Text(
-                text = "Reduced Motion",
+                text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = colors.textPrimary,
             )
             Text(
-                text = "Snap transitions and freeze ambient shader effects",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
             )

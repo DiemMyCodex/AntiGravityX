@@ -1227,6 +1227,10 @@ export function createBridgeServer(options = {}) {
   const fetchQuotaFn = options.fetchQuotaFn ?? null;
   const watchExternal = Boolean(options.watchExternal);
   const externalWatchIntervalMs = Math.max(100, Number(options.externalWatchIntervalMs ?? 2000));
+  const backgroundExternalWatchIntervalMs = Math.max(
+    externalWatchIntervalMs,
+    Number(options.backgroundExternalWatchIntervalMs ?? 30000),
+  );
   const externalWatchCooldownMs = Math.max(0, Number(options.externalWatchCooldownMs ?? 2500));
 
   /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
@@ -1356,6 +1360,7 @@ export function createBridgeServer(options = {}) {
   const suppressedReplaySessions = new Set();
   const EMPTY_SWARM_SIG = '0:0|0:0|0:0|0:0';
   let lastLocalTurnAt = 0;
+  let lastExternalPollAt = 0;
   let isPollingExternal = false;
   let pollTimer = null;
   let lastSummariesSig = '';
@@ -1669,9 +1674,24 @@ export function createBridgeServer(options = {}) {
     }
   }
 
-  async function pollExternalUpdates() {
+  function areAllClientsBackground() {
+    if (clients.size === 0) return true;
+    for (const client of clients) {
+      if (!client.isBackground) return false;
+    }
+    return true;
+  }
+
+  async function pollExternalUpdates({ force = false } = {}) {
     if (clients.size === 0 || isPollingExternal) return;
+    const now = Date.now();
+    if (!force && activeTurns.size === 0 && areAllClientsBackground()) {
+      if (now - lastExternalPollAt < backgroundExternalWatchIntervalMs) {
+        return;
+      }
+    }
     isPollingExternal = true;
+    lastExternalPollAt = now;
     try {
       if (await syncOAuthChangeIfNeeded()) {
         const [, quota] = await Promise.all([probeHealth(), getQuotaSnapshot(true)]);
@@ -2548,6 +2568,16 @@ export function createBridgeServer(options = {}) {
             if (nextMode) pendingConfig.mode = nextMode;
           }
           broadcast(buildStateSync());
+          break;
+        }
+
+        case 'client.lifecycle': {
+          const nextBackground = Boolean(msg.background);
+          const wasBackground = Boolean(ws.isBackground);
+          ws.isBackground = nextBackground;
+          if (wasBackground && !nextBackground && watchExternal) {
+            void pollExternalUpdates({ force: true });
+          }
           break;
         }
 

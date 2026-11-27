@@ -110,6 +110,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1240,13 +1241,26 @@ private fun ChatTimeline(
     val lastMessage = messages.lastOrNull()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
 
-    // Sticky auto-scroll: unpins immediately when user scrolls up; re-pins on Latest,
-    // scrolling back to bottom (!canScrollForward), or sending a new user message.
-    var userPinnedToBottom by remember(activeSessionId) { mutableStateOf(true) }
-    var pendingSessionScroll by remember(activeSessionId) { mutableStateOf(true) }
+    // Sticky auto-scroll: use a single stable MutableState so NestedScrollConnection never
+    // captures a stale delegate when switching Chat A -> Chat B or assigning a new sessionId.
+    val userPinnedToBottomState = remember { mutableStateOf(true) }
+    var userPinnedToBottom by userPinnedToBottomState
+    var pendingSessionScroll by remember { mutableStateOf(true) }
+    var lastObservedSessionId by remember { mutableStateOf(activeSessionId) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var lastViewportHeightPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeSessionId) {
+        if (lastObservedSessionId != activeSessionId) {
+            val switchingExistingSessions = lastObservedSessionId != null && activeSessionId != null
+            lastObservedSessionId = activeSessionId
+            if (switchingExistingSessions || userPinnedToBottom) {
+                pendingSessionScroll = true
+                userPinnedToBottom = true
+            }
+        }
+    }
 
     val showScrollToBottom by remember(listState) {
         derivedStateOf { listState.canScrollForward }
@@ -1254,21 +1268,41 @@ private fun ChatTimeline(
 
     val smartScrollNestedConnection = remember(listState) {
         object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) {
+                    // Finger swiped down -> scrolling UP toward history -> unpin before scroll settles
+                    userPinnedToBottom = false
+                    pendingSessionScroll = false
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source == NestedScrollSource.UserInput && !isProgrammaticScroll) {
-                    if (consumed.y > 0.5f && listState.canScrollForward) {
-                        // Finger swiped down -> scrolling UP toward history -> unpin immediately
+                if (source == NestedScrollSource.UserInput) {
+                    if (consumed.y > 0f && listState.canScrollForward) {
                         userPinnedToBottom = false
-                    } else if (consumed.y < -0.5f && !listState.canScrollForward) {
-                        // User scrolled all the way to the bottom -> re-pin
+                        pendingSessionScroll = false
+                    } else if (!isProgrammaticScroll && consumed.y < 0f && !listState.canScrollForward) {
                         userPinnedToBottom = true
                     }
                 }
                 return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (available.y > 0f && (listState.canScrollBackward || listState.canScrollForward)) {
+                    // Upward history fling -> guarantee unpinned even on fast flicks
+                    userPinnedToBottom = false
+                    pendingSessionScroll = false
+                }
+                return Velocity.Zero
             }
         }
     }
@@ -1305,22 +1339,21 @@ private fun ChatTimeline(
     }
 
     // Auto-scroll to bottom when switching/loading another chat.
-    LaunchedEffect(activeSessionId, messages.isNotEmpty()) {
-        if (messages.isNotEmpty() && pendingSessionScroll) {
+    LaunchedEffect(activeSessionId, messages.isNotEmpty(), pendingSessionScroll) {
+        if (messages.isNotEmpty() && pendingSessionScroll && userPinnedToBottom && !isUserDragging) {
             isProgrammaticScroll = true
             try {
                 listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
             } finally {
                 isProgrammaticScroll = false
                 pendingSessionScroll = false
-                userPinnedToBottom = true
             }
         }
     }
 
-    // Re-pin whenever the user sends a new prompt.
+    // Re-pin whenever the user sends a new prompt (do not fight an active user drag/fling).
     LaunchedEffect(lastMessage?.id, lastMessage?.role) {
-        if (lastMessage?.role == MessageRole.USER) {
+        if (lastMessage?.role == MessageRole.USER && !isUserDragging && !listState.isScrollInProgress) {
             userPinnedToBottom = true
             if (messages.isNotEmpty()) {
                 isProgrammaticScroll = true
@@ -1338,7 +1371,7 @@ private fun ChatTimeline(
         if (messages.isNotEmpty() && viewportHeightPx > 0) {
             val shrunk = lastViewportHeightPx > 0 && viewportHeightPx < lastViewportHeightPx
             lastViewportHeightPx = viewportHeightPx
-            if (userPinnedToBottom && (shrunk || imeBottomPx > 0)) {
+            if (userPinnedToBottom && !isUserDragging && !listState.isScrollInProgress && (shrunk || imeBottomPx > 0)) {
                 isProgrammaticScroll = true
                 try {
                     listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
@@ -1350,7 +1383,7 @@ private fun ChatTimeline(
     }
 
     // Sticky auto-scroll during streaming deltas, new tool calls, tool status/output updates,
-    // and layout height growth (only while pinned and user isn't dragging).
+    // and layout height growth (only while pinned and user isn't dragging or flinging).
     val lastTool = lastMessage?.toolCalls?.lastOrNull()
     LaunchedEffect(
         userPinnedToBottom,
@@ -1363,7 +1396,7 @@ private fun ChatTimeline(
         lastTool?.output?.length,
         lastMessage?.unknownEvents?.size,
     ) {
-        if (messages.isNotEmpty() && userPinnedToBottom && !isUserDragging) {
+        if (messages.isNotEmpty() && userPinnedToBottom && !isUserDragging && !listState.isScrollInProgress) {
             isProgrammaticScroll = true
             try {
                 listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
@@ -1378,13 +1411,23 @@ private fun ChatTimeline(
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()
-            Triple(
-                info.totalItemsCount,
-                lastVisible?.let { it.index to (it.offset + it.size) },
-                info.viewportEndOffset,
+            Pair(
+                Triple(
+                    info.totalItemsCount,
+                    lastVisible?.let { it.index to (it.offset + it.size) },
+                    info.viewportEndOffset,
+                ),
+                listState.isScrollInProgress,
             )
-        }.collect { (totalCount, _, _) ->
-            if (totalCount > 0 && userPinnedToBottom && !isUserDragging && listState.canScrollForward) {
+        }.collect { (layoutSnapshot, scrolling) ->
+            val totalCount = layoutSnapshot.first
+            if (
+                totalCount > 0 &&
+                userPinnedToBottom &&
+                !isUserDragging &&
+                !scrolling &&
+                listState.canScrollForward
+            ) {
                 isProgrammaticScroll = true
                 try {
                     listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)

@@ -40,8 +40,10 @@ import dev.antigravityx.model.TurnState
 import dev.antigravityx.model.UnknownEventRecord
 import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.ProotCommandBuilder
+import dev.antigravityx.runtime.ResponseNotificationHelper
 import dev.antigravityx.runtime.RootfsInstaller
 import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
@@ -55,6 +57,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +78,8 @@ data class AgxUiState(
     val activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
     val hasStoragePermission: Boolean = false,
     val hasLocalImportBundle: Boolean = false,
+    val isIgnoringBatteryOptimizations: Boolean = false,
+    val holdWakeLock: Boolean = AgxRuntimeService.wakeLockHeld.value,
     val showSetupWizard: Boolean = false,
     val models: ImmutableList<ModelInfo> = persistentListOf(),
     val selectedModelId: String = "",
@@ -203,10 +209,14 @@ class AgxViewModel(
         }
     }
 
+    @Volatile
+    private var isAppInBackground: Boolean = false
+
     init {
         observeRuntimeState()
         observeBridgeConnection()
         observeBridgeEvents()
+        observeTurnPowerHint()
     }
 
     private fun observeRuntimeState() {
@@ -219,6 +229,11 @@ class AgxViewModel(
                         hasLocalImportBundle = localBundle,
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            AgxRuntimeService.wakeLockHeld.collect { held ->
+                _uiState.update { it.copy(holdWakeLock = held) }
             }
         }
         viewModelScope.launch {
@@ -257,6 +272,17 @@ class AgxViewModel(
                     }
                 }
             }
+        }
+    }
+
+    private fun observeTurnPowerHint() {
+        viewModelScope.launch {
+            _uiState
+                .map { it.turnState.isActive || it.runningSessionIds.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { active ->
+                    AgxRuntimeService.setTurnActive(getApplication(), active)
+                }
         }
     }
 
@@ -881,6 +907,8 @@ class AgxViewModel(
                 it.copy(
                     hasStoragePermission = storageOk,
                     hasLocalImportBundle = localBundle,
+                    isIgnoringBatteryOptimizations = BackgroundProtectionHelper.isIgnoringBatteryOptimizations(appContext),
+                    holdWakeLock = AgxRuntimeService.isWakeLockPreferenceEnabled(appContext),
                 )
             }
             if (!storageOk || !rootfsReady) {
@@ -925,6 +953,8 @@ class AgxViewModel(
                 it.copy(
                     hasStoragePermission = storageOk,
                     hasLocalImportBundle = localBundle,
+                    isIgnoringBatteryOptimizations = BackgroundProtectionHelper.isIgnoringBatteryOptimizations(appContext),
+                    holdWakeLock = AgxRuntimeService.isWakeLockPreferenceEnabled(appContext),
                 )
             }
             val conn = _uiState.value.connectionState
@@ -950,6 +980,75 @@ class AgxViewModel(
                         bootstrapBridge()
                     }
                 }
+            }
+        }
+    }
+
+    fun onAppForegrounded(context: Context) {
+        val appContext = context.applicationContext
+        isAppInBackground = false
+        bridgeClient.setAppBackgrounded(false)
+        ResponseNotificationHelper.cancelAll(appContext)
+        _uiState.update {
+            it.copy(
+                isIgnoringBatteryOptimizations = BackgroundProtectionHelper.isIgnoringBatteryOptimizations(appContext),
+                holdWakeLock = AgxRuntimeService.isWakeLockPreferenceEnabled(appContext),
+            )
+        }
+    }
+
+    fun onAppBackgrounded() {
+        isAppInBackground = true
+        bridgeClient.setAppBackgrounded(true)
+    }
+
+    fun openSessionById(sessionId: String) {
+        val cleanId = sessionId.trim()
+        if (cleanId.isEmpty()) return
+        val existing = _uiState.value.sessions.firstOrNull { it.sessionId == cleanId }
+        val target = existing ?: SessionSummary(
+            sessionId = cleanId,
+            title = sessionSnapshots[cleanId]?.sessionTitle ?: "Session",
+            cwd = _uiState.value.workspaceCwd,
+        )
+        selectSession(target)
+    }
+
+    fun setHoldWakeLock(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        AgxRuntimeService.setWakeLockEnabled(appContext, enabled)
+        _uiState.update {
+            it.copy(
+                holdWakeLock = enabled,
+                statusNotice = if (enabled) {
+                    "Wake lock held (Termux mode) for uninterrupted background runs."
+                } else {
+                    "Smart wake lock enabled (holds only during active AI turns)."
+                },
+            )
+        }
+    }
+
+    fun requestBatteryUnrestricted(context: Context) {
+        if (!BackgroundProtectionHelper.requestIgnoreBatteryOptimizations(context)) {
+            _uiState.update {
+                it.copy(statusNotice = "Open App Info > Battery > Unrestricted to keep runtime alive.")
+            }
+        }
+    }
+
+    fun openAutostartSettings(context: Context) {
+        if (!BackgroundProtectionHelper.openHyperOsAutostartSettings(context)) {
+            _uiState.update {
+                it.copy(statusNotice = "Could not open OEM autostart settings; open App Info manually.")
+            }
+        }
+    }
+
+    fun openBatteryProtectionSettings(context: Context) {
+        if (!BackgroundProtectionHelper.openAppBatterySettings(context)) {
+            _uiState.update {
+                it.copy(statusNotice = "Could not open OEM battery settings; open App Info manually.")
             }
         }
     }
@@ -2039,6 +2138,32 @@ class AgxViewModel(
                     }
                 }
                 if (!isSessionLoaded) {
+                    val isCancelled = event.stopReason.equals("cancelled", ignoreCase = true)
+                    if (isAppInBackground && !isCancelled) {
+                        val notifiedSessionId = event.sessionId.ifBlank { _uiState.value.activeSessionId.orEmpty() }
+                        val notifiedTitle = if (isBackground) {
+                            sessionSnapshots[event.sessionId]?.sessionTitle
+                                ?: _uiState.value.sessions.firstOrNull { it.sessionId == event.sessionId }?.title
+                        } else {
+                            _uiState.value.sessionTitle
+                        }
+                        val notifiedMessages = if (isBackground) {
+                            sessionSnapshots[event.sessionId]?.messages.orEmpty()
+                        } else {
+                            _uiState.value.messages
+                        }
+                        val lastAssistant = notifiedMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+                        val preview = lastAssistant?.text?.takeIf { it.isNotBlank() }
+                            ?: lastAssistant?.thought?.takeIf { it.isNotBlank() }
+                            ?: ""
+                        ResponseNotificationHelper.notifyResponseReady(
+                            context = getApplication(),
+                            sessionId = notifiedSessionId.ifBlank { null },
+                            sessionTitle = notifiedTitle,
+                            rawPreview = preview,
+                            isError = lastAssistant?.isError == true,
+                        )
+                    }
                     viewModelScope.launch {
                         refreshStatsInternal(_uiState.value.selectedStatsRange)
                     }
@@ -2124,7 +2249,18 @@ class AgxViewModel(
                         }
                     }
                 } else {
+                    val wasTurnActive = _uiState.value.turnState.isActive
                     markActiveAssistantError(safeMsg)
+                    if (isAppInBackground && wasTurnActive) {
+                        val current = _uiState.value
+                        ResponseNotificationHelper.notifyResponseReady(
+                            context = getApplication(),
+                            sessionId = current.activeSessionId,
+                            sessionTitle = current.sessionTitle,
+                            rawPreview = safeMsg,
+                            isError = true,
+                        )
+                    }
                 }
             }
 

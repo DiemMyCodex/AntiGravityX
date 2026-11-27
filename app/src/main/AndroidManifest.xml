@@ -60,7 +60,8 @@
 
         <service
             android:name=".runtime.AgxRuntimeService"
-            android:exported="false" />
+            android:exported="false"
+            android:stopWithTask="false" />
     </application>
 
 </manifest>

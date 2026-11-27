@@ -29,35 +29,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Generate adaptive launcher icons
+      - name: Ensure adaptive launcher icons
         run: |
+          MISSING=0
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            if [ ! -s "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" ]; then
+              MISSING=1
+              break
+            fi
+          done
+          if [ "${MISSING}" -eq 0 ]; then
+            echo "All adaptive launcher icons present; skipping regeneration."
+            exit 0
+          fi
           if ! command -v rsvg-convert >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends librsvg2-bin
           fi
           node scripts/gen-launcher-icons.mjs
 
+      - name: Cache Android SDK 36 platform
+        id: cache-sdk36
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/platforms/android-36
+          key: android-sdk-platform-36-v1
+
       - name: Ensure Android SDK 36 & licenses
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
           yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
-          "${SDKMANAGER}" --install "platforms;android-36" "platform-tools"
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ]; then
+            "${SDKMANAGER}" --install "platforms;android-36"
+          else
+            echo "Android SDK 36 platform already cached."
+          fi
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
 
-      - name: Run unit tests and assemble Debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
-
-      - name: Build and sign Release APK (optional when KEYSTORE_BASE64 is configured)
+      - name: Test, build, and sign APK (single Gradle invocation)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -65,11 +79,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "KEYSTORE_BASE64 secret not set; skipping signed release build."
+            echo "KEYSTORE_BASE64 not set; running unit tests and Debug APK build."
+            gradle :app:testDebugUnitTest :app:assembleDebug --build-cache --parallel --stacktrace
             exit 0
           fi
 
-          gradle :app:assembleRelease --stacktrace
+          gradle :app:testDebugUnitTest :app:assembleRelease --build-cache --parallel --stacktrace
 
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED_APK="${RUNNER_TEMP}/app-release-aligned.apk"
@@ -97,5 +112,6 @@ jobs:
         with:
           name: antigravityx-apk
           path: app/build/outputs/apk/**/*.apk
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14

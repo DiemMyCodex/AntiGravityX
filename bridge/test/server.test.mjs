@@ -2100,4 +2100,80 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('client.lifecycle throttles external polling in background and resumes immediately on foreground', async () => {
+    const agyHome = path.join(tmpDir, 'agy-bg-lifecycle');
+    const brainRoot = path.join(agyHome, 'brain', 'sess-created', '.system_generated', 'logs');
+    fs.mkdirSync(brainRoot, { recursive: true });
+    const transcriptPath = path.join(brainRoot, 'transcript.jsonl');
+    fs.writeFileSync(transcriptPath, '', 'utf8');
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'bg-lifecycle-token-1234',
+      agyHomeDir: agyHome,
+      acpClient,
+      watchExternal: true,
+      externalWatchIntervalMs: 100,
+      backgroundExternalWatchIntervalMs: 10000,
+      externalWatchCooldownMs: 0,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: '/ws?token=bg-lifecycle-token-1234' });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.new' });
+      const created = await ws.nextMessage();
+      assert.equal(created.type, 'state.sync');
+      assert.equal(created.sessionId, 'sess-created');
+
+      // Enter background: external transcript updates should be throttled (no WS frame pushed during 350ms)
+      ws.sendJson({ type: 'client.lifecycle', background: true });
+      await new Promise((r) => setTimeout(r, 150));
+
+      let pushedWhileBg = false;
+      const onBgData = () => {
+        pushedWhileBg = true;
+      };
+      ws.socket.on('data', onBgData);
+
+      fs.appendFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          step_index: 1,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: 'Deferred until foreground',
+        })}\n`,
+        'utf8',
+      );
+
+      await new Promise((r) => setTimeout(r, 350));
+      ws.socket.off('data', onBgData);
+      assert.equal(pushedWhileBg, false);
+
+      // Return to foreground: bridge immediately runs external poll and pushes delta
+      ws.sendJson({ type: 'client.lifecycle', background: false });
+      const resumedEvt = await ws.nextMessage(2000);
+      assert.equal(resumedEvt.type, 'text.delta');
+      assert.equal(resumedEvt.delta, 'Deferred until foreground');
+      const doneEvt = await ws.nextMessage(2000);
+      assert.equal(doneEvt.type, 'turn.done');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });
