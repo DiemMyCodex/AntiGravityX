@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -486,5 +488,3 @@ fun SwarmBoardSheet(
         }
     }
 }
-
-@OptIn(ExperimentalLayoutApi::class)

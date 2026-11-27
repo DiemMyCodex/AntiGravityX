@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent

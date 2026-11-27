@@ -44,6 +44,8 @@ import dev.antigravityx.ui.theme.AgxTheme
 
 internal val SWARM_MENTION_REGEX = Regex("@[A-Za-z0-9_#-]+")
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun SwarmOverviewTab(
     swarm: SwarmSnapshot,
     modifier: Modifier = Modifier,

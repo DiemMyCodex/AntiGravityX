@@ -66,6 +66,7 @@ import kotlinx.collections.immutable.ImmutableList
 
 internal const val MAX_ATTACHMENTS = 5
 
+@Composable
 internal fun PendingAttachmentStrip(
     attachments: ImmutableList<ImageAttachment>,
     onRemoveAttachment: (String) -> Unit,

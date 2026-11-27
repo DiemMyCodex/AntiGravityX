@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
@@ -102,6 +103,8 @@ private val GREETING_EFFORT_PAREN_REGEX = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun EmptyWorkspaceBody(
     workspaceCwd: String,
     connectionState: ConnectionState,

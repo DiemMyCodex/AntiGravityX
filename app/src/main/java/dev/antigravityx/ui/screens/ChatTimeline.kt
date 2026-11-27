@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -95,6 +97,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Composable
 internal fun ChatTimeline(
     messages: ImmutableList<ChatMessage>,
     activeSessionId: String?,

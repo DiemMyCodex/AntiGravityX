@@ -1,6 +1,7 @@
 package dev.antigravityx.ui.components
 
-import Offset
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -73,10 +74,10 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import androidx.compose.runtime.remember
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import remember
 
 internal const val MAX_OUTPUT_CHARS = 4_000
 private const val WINDOWED_TOOL_THRESHOLD = 10
@@ -138,6 +139,7 @@ internal fun statusColors(item: ToolCallItem, colors: AgxColors): Triple<Color, 
     }
 }
 
+@Composable
 fun ToolGroupBar(
     tools: ImmutableList<ToolCallItem>,
     modifier: Modifier = Modifier,

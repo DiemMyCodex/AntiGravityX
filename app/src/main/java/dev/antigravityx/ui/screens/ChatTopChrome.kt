@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
@@ -71,6 +73,7 @@ import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.sin
 
+@Composable
 internal fun ChatTopBar(
     title: String,
     workspaceCwd: String,

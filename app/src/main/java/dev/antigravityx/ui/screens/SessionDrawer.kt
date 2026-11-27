@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -400,5 +402,3 @@ private fun NewConversationButton(
         )
     }
 }
-
-@Composable

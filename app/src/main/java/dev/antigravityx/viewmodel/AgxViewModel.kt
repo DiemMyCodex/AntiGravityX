@@ -507,7 +507,17 @@ class AgxViewModel(
         }
     }
 
-    fun openSessionById(sessionId: String) = performOpenSessionById(sessionId)
+    fun openSessionById(sessionId: String) {
+        val cleanId = sessionId.trim()
+        if (cleanId.isEmpty()) return
+        val existing = _uiState.value.sessions.firstOrNull { it.sessionId == cleanId }
+        val target = existing ?: SessionSummary(
+            sessionId = cleanId,
+            title = sessionSnapshots[cleanId]?.sessionTitle ?: "Session",
+            cwd = _uiState.value.workspaceCwd,
+        )
+        selectSession(target)
+    }
 
     fun setHoldWakeLock(context: Context, enabled: Boolean) = performSetHoldWakeLock(context, enabled)
 
@@ -629,7 +639,7 @@ class AgxViewModel(
         if (cleaned.isEmpty()) return
         val current = _uiState.value
         if (current.turnState.isActive) {
-            enqueuePromptDuringActiveTurn(
+            performEnqueuePromptDuringActiveTurn(
                 prompt = cleaned,
                 attachments = persistentListOf(),
                 clearComposer = false,

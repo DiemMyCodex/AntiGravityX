@@ -64,6 +64,7 @@ private val EFFORT_SUFFIX_REGEX = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+@Composable
 internal fun ModelChip(
     model: ModelInfo?,
     baseName: String,

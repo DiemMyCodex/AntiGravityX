@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -77,6 +79,7 @@ import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
+@Composable
 internal fun StaggeredSectionReveal(
     index: Int,
     reducedMotion: Boolean,
@@ -525,5 +528,3 @@ internal fun SettingsToggleRow(
         }
     }
 }
-
-@Composable

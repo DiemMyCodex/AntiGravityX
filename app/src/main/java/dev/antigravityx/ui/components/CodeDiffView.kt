@@ -30,6 +30,7 @@ import dev.antigravityx.ui.theme.AgxTheme
 
 internal const val MAX_DIFF_LINES = 300
 
+@Composable
 internal fun SectionLabel(text: String) {
     Text(
         text = text,

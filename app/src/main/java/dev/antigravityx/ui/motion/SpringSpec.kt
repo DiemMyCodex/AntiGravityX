@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.motion
 
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.VisibilityThreshold

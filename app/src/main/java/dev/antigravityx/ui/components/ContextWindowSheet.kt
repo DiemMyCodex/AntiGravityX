@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -124,9 +125,8 @@ fun ContextWindowSheet(
     }
 
     AgxFrostedBottomSheet(
-        onDismiss = onDismiss,
-        maxWidth = 520.dp,
-        modifier = modifier,
+        onDismissRequest = onDismiss,
+        modifier = modifier.widthIn(max = 520.dp),
     ) {
         Column(
             modifier = Modifier

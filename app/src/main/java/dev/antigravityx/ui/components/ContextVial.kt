@@ -313,7 +313,7 @@ fun ContextVial(
             activeSubagents = activeSubagents,
             quotaBuckets = quotaBuckets,
             isQuotaLoading = isQuotaLoading,
-            onRefreshQuota = onRefreshQuota,
+            onRefreshQuota = { onRefreshQuota?.invoke() },
             onQuickCompact = {
                 showFallbackSheet = false
                 onQuickCompact?.invoke()

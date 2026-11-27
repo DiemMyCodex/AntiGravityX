@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -77,6 +78,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 
+@Composable
 internal fun AssistantMessageBlock(
     message: ChatMessage,
 ) {

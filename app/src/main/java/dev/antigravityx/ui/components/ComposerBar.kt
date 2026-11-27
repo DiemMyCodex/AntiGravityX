@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -85,8 +87,8 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
-import remember
-import rememberUpdatedState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -62,6 +63,7 @@ import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 
+@Composable
 internal fun SettingsCardContainer(
     content: @Composable () -> Unit,
 ) {

@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.setValue
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -62,6 +63,7 @@ import dev.antigravityx.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch
 
 
+@Composable
 fun OpticalBackdrop(
     modifier: Modifier = Modifier,
     wallpaperOpacity: Float = 1f,

@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -53,6 +54,7 @@ import dev.antigravityx.ui.theme.AgxTheme
 
 private const val MAX_UNKNOWN_PAYLOAD_CHARS = 800
 
+@Composable
 fun ToolCallCard(
     item: ToolCallItem,
     modifier: Modifier = Modifier,

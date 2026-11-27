@@ -81,6 +81,281 @@ internal data class GroupedModel(
 )
 
 @Composable
+internal fun ModelBadgePill(
+    badge: String,
+    colors: AgxColors,
+) {
+    val normalized = badge.lowercase()
+    val (fill, border, textColor) = when {
+        normalized.contains("new") -> Triple(
+            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.26f else 0.12f),
+            colors.accentPrimary.copy(alpha = 0.45f),
+            if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+        )
+        normalized.contains("leaving") || normalized.contains("deprecat") -> Triple(
+            colors.warningSurface,
+            colors.warning.copy(alpha = 0.45f),
+            colors.warning,
+        )
+        normalized.contains("notice") || normalized.contains("preview") || normalized.contains("beta") || normalized.contains("dual") -> Triple(
+            colors.surfaceSubtle,
+            colors.accentPrismBlue.copy(alpha = 0.45f),
+            if (colors.isDark) colors.accentPrismBlue else colors.textPrimary,
+        )
+        else -> Triple(
+            colors.surfaceSubtle,
+            colors.borderHairline,
+            colors.textSecondary,
+        )
+    }
+
+    OpticalPill(
+        containerColor = fill,
+        borderColor = border,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = badge,
+            style = AgxTextStyles.badge,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun ViewUsageRow(
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val rowCorner = AgxRadius.md.coerceAtLeast(0.dp)
+    val rowShape = remember(rowCorner) { RoundedCornerShape(rowCorner) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale = rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.975f,
+    )
+    val pressBg by animateColorAsState(
+        targetValue = if (pressed) colors.surfaceHover else Color.Transparent,
+        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        label = "view_usage_press_bg",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+            .graphicsLayer {
+                scaleX = pressScale.value
+                scaleY = pressScale.value
+                shape = rowShape
+                clip = true
+            }
+            .background(pressBg)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.BarChart,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(AgxSpacing.md))
+        Text(
+            text = "View Usage",
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+
+internal fun isOrchestratorModel(model: ModelInfo): Boolean {
+    val idLower = model.id.lowercase()
+    val labelLower = model.label.lowercase()
+    val familyLower = model.family.lowercase()
+    return idLower.contains("orchestrator") ||
+        labelLower.startsWith("orchestrator") ||
+        familyLower.startsWith("orchestrator")
+}
+
+internal fun groupModelsByFamily(models: List<ModelInfo>): List<GroupedModel> {
+    if (models.isEmpty()) return emptyList()
+
+    val buckets = LinkedHashMap<String, MutableList<ModelInfo>>()
+    for (model in models) {
+        val key = if (isOrchestratorModel(model)) {
+            ORCHESTRATOR_GROUP_KEY
+        } else {
+            val baseId = stripEffortIdSuffix(model.id.trim())
+            val cleanTitle = cleanModelTitle(model)
+            baseId.lowercase().ifBlank { cleanTitle.lowercase() }
+        }
+        buckets.getOrPut(key) { mutableListOf() }.add(model)
+    }
+
+    return buckets.entries.map { (key, entries) ->
+        val isOrch = key == ORCHESTRATOR_GROUP_KEY
+        val first = entries.first()
+        val baseId = stripEffortIdSuffix(first.id.trim())
+        val title = if (isOrch) "Orchestrator" else cleanModelTitle(first)
+        val badge = if (isOrch) null else entries.firstNotNullOfOrNull { it.badge?.trim()?.takeIf(String::isNotEmpty) }
+        val glyphFamily = if (isOrch) "orchestrator" else (entries.firstOrNull { it.family.isNotBlank() }?.family ?: title)
+
+        val variantByEffort = LinkedHashMap<EffortLevel, ModelInfo>()
+        for (entry in entries) {
+            val tier = extractEffortFromModel(entry)
+            if (!variantByEffort.containsKey(tier)) {
+                variantByEffort[tier] = entry
+            }
+        }
+
+        val availableEfforts = if (variantByEffort.size > 1) {
+            variantByEffort.keys.sortedBy { it.stepIndex }
+        } else {
+            EffortLevel.entries.toList()
+        }
+
+        val defaultModel = variantByEffort[EffortLevel.MEDIUM]
+            ?: variantByEffort[EffortLevel.HIGH]
+            ?: first
+
+        GroupedModel(
+            key = key,
+            baseId = baseId,
+            title = title,
+            glyphFamily = glyphFamily,
+            badge = badge,
+            models = entries,
+            variantByEffort = variantByEffort,
+            availableEfforts = availableEfforts,
+            defaultModel = defaultModel,
+            isOrchestrator = isOrch,
+        )
+    }
+}
+
+internal fun parseRoleSpec(
+    rawSpec: String,
+    candidates: List<GroupedModel>,
+    fallbackIndex: Int,
+): Pair<String, EffortLevel> {
+    val fallbackGroup = candidates.getOrNull(fallbackIndex) ?: candidates.firstOrNull()
+    val fallbackTitle = fallbackGroup?.title ?: ""
+    val trimmed = rawSpec.trim()
+    if (trimmed.isEmpty()) {
+        return fallbackTitle to EffortLevel.HIGH
+    }
+
+    val parenMatch = LABEL_EFFORT_PAREN_REGEX.find(trimmed)
+    val effort = parenMatch?.let { parseEffortToken(it.groupValues[1]) } ?: EffortLevel.HIGH
+    val rawTitle = LABEL_EFFORT_PAREN_REGEX.replace(trimmed, " ")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
+
+    val matchedTitle = candidates.firstOrNull {
+        it.title.equals(rawTitle, ignoreCase = true) ||
+            it.baseId.equals(rawTitle, ignoreCase = true)
+    }?.title ?: rawTitle.ifBlank { fallbackTitle }
+
+    return matchedTitle to effort
+}
+
+internal fun formatRoleSpec(modelTitle: String, effort: EffortLevel): String {
+    val cleanTitle = modelTitle.trim()
+    if (cleanTitle.isEmpty()) return ""
+    return "$cleanTitle (${effort.label})"
+}
+
+internal fun stepCandidateTitle(
+    currentTitle: String,
+    candidates: List<GroupedModel>,
+    delta: Int,
+): String {
+    if (candidates.isEmpty()) return currentTitle
+    val idx = candidates.indexOfFirst { it.title.equals(currentTitle, ignoreCase = true) }
+    val baseIdx = if (idx >= 0) idx else 0
+    val nextIdx = ((baseIdx + delta) % candidates.size + candidates.size) % candidates.size
+    return candidates[nextIdx].title
+}
+
+internal fun extractOrchestratorVariantName(label: String): String {
+    val match = ORCHESTRATOR_VARIANT_PAREN_REGEX.find(label.trim())
+    return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: label.trim()
+}
+
+internal fun resolveModelForEffort(group: GroupedModel, tier: EffortLevel): ModelInfo {
+    group.variantByEffort[tier]?.let { return it }
+    if (group.variantByEffort.isNotEmpty()) {
+        val nearest = group.variantByEffort.entries.minByOrNull { (variantTier, _) ->
+            abs(variantTier.stepIndex - tier.stepIndex)
+        }?.value
+        if (nearest != null) return nearest
+    }
+    return group.defaultModel
+}
+
+internal fun stripEffortIdSuffix(modelId: String): String =
+    ID_EFFORT_SUFFIX_REGEX.replace(modelId.trim(), "")
+
+internal fun cleanModelTitle(model: ModelInfo): String {
+    val raw = model.label.ifBlank { model.id }.trim()
+    val withoutParen = LABEL_EFFORT_PAREN_REGEX.replace(raw, " ")
+    val withoutDash = LABEL_EFFORT_DASH_REGEX.replace(withoutParen, "")
+    val collapsed = MULTI_SPACE_REGEX.replace(withoutDash, " ").trim()
+    if (collapsed.isNotBlank()) return collapsed
+    return model.family.trim().ifBlank { stripEffortIdSuffix(model.id) }
+}
+
+internal fun extractEffortFromModel(model: ModelInfo): EffortLevel {
+    val idMatch = ID_EFFORT_SUFFIX_REGEX.find(model.id.trim())
+    if (idMatch != null) {
+        return parseEffortToken(idMatch.groupValues[1])
+    }
+    val parenMatch = LABEL_EFFORT_PAREN_REGEX.find(model.label.trim())
+    if (parenMatch != null) {
+        return parseEffortToken(parenMatch.groupValues[1])
+    }
+    val dashMatch = LABEL_EFFORT_DASH_REGEX.find(model.label.trim())
+    if (dashMatch != null) {
+        return parseEffortToken(dashMatch.groupValues[1])
+    }
+    return parseEffortToken(model.effort)
+}
+
+internal fun parseEffortToken(token: String?): EffortLevel {
+    val normalized = token?.trim()?.lowercase().orEmpty()
+    if (normalized == "ultra") return EffortLevel.MAX
+    return EffortLevel.fromWireValue(normalized)
+}
+
+
+@Composable
 fun ModelFamilyGlyph(
     family: String,
     modelId: String,

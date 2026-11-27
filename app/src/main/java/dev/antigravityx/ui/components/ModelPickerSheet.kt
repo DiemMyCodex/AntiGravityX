@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable

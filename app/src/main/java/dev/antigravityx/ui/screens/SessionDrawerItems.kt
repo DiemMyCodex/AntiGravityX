@@ -1,5 +1,7 @@
 package dev.antigravityx.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -87,6 +89,7 @@ internal data class WorkspaceSessionGroup(
     val sessions: ImmutableList<SessionSummary>,
 )
 
+@Composable
 internal fun WorkspaceGroupHeader(
     label: String,
     fullPath: String,
