@@ -441,6 +441,8 @@ export class AcpClient extends EventEmitter {
     this._initializeResult = null;
     /** @type {Promise<any> | null} */
     this._startPromise = null;
+    /** @type {Promise<void> | null} */
+    this._terminatePromise = null;
     /** @type {NodeJS.Timeout | null} */
     this._idleTimer = null;
 
@@ -493,6 +495,9 @@ export class AcpClient extends EventEmitter {
     if (this._closed) {
       throw new Error('AcpClient is closed');
     }
+    if (this._terminatePromise) {
+      await this._terminatePromise;
+    }
     if (this._child && this._initialized && this._child.exitCode === null) {
       this._touchActivity();
       return this._initializeResult;
@@ -540,6 +545,9 @@ export class AcpClient extends EventEmitter {
     }
     if (this._closed) {
       throw new Error('AcpClient is closed');
+    }
+    if (this._terminatePromise) {
+      await this._terminatePromise;
     }
     if (!this._child || this._child.exitCode !== null) {
       this._spawnChild();
@@ -746,10 +754,12 @@ export class AcpClient extends EventEmitter {
    * @param {string} [reason]
    */
   async sleep(reason = 'manual') {
+    if (this._closed) return;
     this._clearIdleTimer();
     const wasRunning = Boolean(this._child && this._child.exitCode === null);
     this._sleeping = true;
     this._initialized = false;
+    this._initializeResult = null;
     await this._terminateChild(reason);
     if (wasRunning) {
       this.emit('sleep', { reason, idleTimeoutMs: this.idleTimeoutMs });
@@ -1115,55 +1125,66 @@ export class AcpClient extends EventEmitter {
    * @param {string} reason
    */
   async _terminateChild(reason) {
+    if (this._terminatePromise) {
+      return this._terminatePromise;
+    }
     const child = this._child;
     if (!child) return;
 
-    this._pendingPermissions.clear();
-    this._rejectAllPending(new Error(`ACP child process terminated (${reason})`));
+    this._terminatePromise = (async () => {
+      this._pendingPermissions.clear();
+      this._rejectAllPending(new Error(`ACP child process terminated (${reason})`));
 
-    if (child.exitCode !== null) {
-      if (this._child === child) this._child = null;
-      return;
-    }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        if (this._child === child) this._child = null;
+        return;
+      }
 
-    await new Promise((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(killTimer);
-        if (this._child === child) {
-          this._child = null;
-        }
-        resolve();
-      };
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(killTimer);
+          if (this._child === child) {
+            this._child = null;
+          }
+          resolve();
+        };
 
-      child.once('exit', done);
+        child.once('exit', done);
 
-      const killTimer = setTimeout(() => {
+        const killTimer = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+          done();
+        }, this.shutdownGraceMs);
+        killTimer.unref?.();
+
         try {
-          child.kill('SIGKILL');
+          if (child.stdin && !child.stdin.destroyed) {
+            child.stdin.end();
+          }
         } catch {
           // ignore
         }
-        done();
-      }, this.shutdownGraceMs);
-      killTimer.unref?.();
 
-      try {
-        if (child.stdin && !child.stdin.destroyed) {
-          child.stdin.end();
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          done();
         }
-      } catch {
-        // ignore
-      }
+      });
+    })();
 
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        done();
-      }
-    });
+    try {
+      await this._terminatePromise;
+    } finally {
+      this._terminatePromise = null;
+    }
   }
 }
 

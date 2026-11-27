@@ -406,6 +406,7 @@ private fun AntiGravityXApp(
                             title = "No Active Swarm",
                             goalLine = "Send /swarm <task> in chat to spin up workers and monitor the live board here.",
                         ),
+                        isTurnActive = state.turnState.isActive,
                         onRefresh = { viewModel.refreshSwarm() },
                         onDismissStrip = viewModel::dismissSwarmStrip,
                         onSendToSwarm = viewModel::sendSwarmInstruction,

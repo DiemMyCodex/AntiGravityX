@@ -719,4 +719,146 @@ class BridgeProtocolTest {
         assertEquals(hex, BridgeProtocol.extractPairingToken("  $hex  "))
         assertNull(BridgeProtocol.extractPairingToken("short"))
     }
+
+    @Test
+    fun parseEvent_quotaUpdated_decodesFlatAndWrappedBuckets() {
+        val flat = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "quota.updated",
+              "ok": true,
+              "updatedAt": "2026-11-27T07:30:00Z",
+              "buckets": [
+                {
+                  "group": "Gemini Models",
+                  "windowLabel": "Weekly Limit Remaining",
+                  "windowKey": "weekly",
+                  "remainingPercent": 88,
+                  "resetAt": "2026-12-04T07:00:00Z",
+                  "extraField": "ignored"
+                },
+                {
+                  "group": "Claude Models",
+                  "windowLabel": "Five Hour Limit Remaining",
+                  "windowKey": "5h",
+                  "remainingPercent": 45,
+                  "resetAt": "2026-11-27T12:00:00Z"
+                }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.QuotaUpdated
+
+        assertEquals(2, flat.buckets.size)
+        assertEquals("Gemini Models", flat.buckets[0].group)
+        assertEquals("weekly", flat.buckets[0].windowKey)
+        assertEquals(88, flat.buckets[0].remainingPercent)
+        assertEquals("Claude Models", flat.buckets[1].group)
+        assertEquals(45, flat.buckets[1].remainingPercent)
+
+        val wrapped = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "quota.updated",
+              "payload": {
+                "buckets": [
+                  {
+                    "group": "Gemini Models",
+                    "windowLabel": "Five Hour Limit Remaining",
+                    "windowKey": "5h",
+                    "remainingPercent": 100
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.QuotaUpdated
+
+        assertEquals(1, wrapped.buckets.size)
+        assertEquals(100, wrapped.buckets[0].remainingPercent)
+
+        val empty = BridgeProtocol.parseEvent(
+            """{"type":"quota.updated","ok":false,"buckets":[]}""",
+        ) as BridgeEvent.QuotaUpdated
+        assertTrue(empty.buckets.isEmpty())
+    }
+
+    @Test
+    fun parseEvent_swarmUpdated_decodesSnapshotAndNullClear() {
+        val activeEvt = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "swarm.updated",
+              "sessionId": "sess-swarm",
+              "swarm": {
+                "active": true,
+                "swarmId": "sw-42",
+                "title": "Fix Bridge & Android",
+                "goalTitle": "Ship v0.3.9",
+                "goalLine": "Live quota and queued swarm instructions",
+                "head": 7,
+                "members": [
+                  {
+                    "name": "coordinator",
+                    "role": "coordinator",
+                    "model": "gemini-4-neon",
+                    "state": "working",
+                    "killed": false,
+                    "task": "Coordinate fixes",
+                    "lastReadSeq": 7
+                  },
+                  {
+                    "name": "android-dev",
+                    "role": "worker",
+                    "state": "waiting",
+                    "killed": false,
+                    "last_read_seq": 3
+                  }
+                ],
+                "threads": [
+                  {
+                    "id": "th-1",
+                    "title": "Android Client",
+                    "goal": "Implement QuotaUpdated & queue",
+                    "tasks": ["android-dev"]
+                  }
+                ],
+                "messages": [
+                  {
+                    "seq": 3,
+                    "agent": "coordinator",
+                    "text": "@android-dev Implement fixes",
+                    "time": "2026-11-27 07:39:51",
+                    "kind": "brief"
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.SwarmUpdated
+
+        assertEquals("sess-swarm", activeEvt.sessionId)
+        val swarm = activeEvt.swarm
+        assertNotNull(swarm)
+        assertTrue(swarm!!.active)
+        assertEquals("sw-42", swarm.swarmId)
+        assertEquals("Fix Bridge & Android", swarm.title)
+        assertEquals("Ship v0.3.9", swarm.goalTitle)
+        assertEquals(7, swarm.head)
+        assertEquals(1, swarm.workingCount)
+        assertEquals(1, swarm.waitingCount)
+        assertEquals(2, swarm.members.size)
+        assertEquals("android-dev", swarm.members[1].name)
+        assertEquals(3, swarm.members[1].lastReadSeq)
+        assertEquals(1, swarm.threads.size)
+        assertEquals("Android Client", swarm.threads[0].title)
+        assertEquals(1, swarm.messages.size)
+        assertEquals(3, swarm.messages[0].seq)
+
+        val clearedEvt = BridgeProtocol.parseEvent(
+            """{"type":"swarm.updated","sessionId":"sess-swarm","swarm":null}""",
+        ) as BridgeEvent.SwarmUpdated
+        assertEquals("sess-swarm", clearedEvt.sessionId)
+        assertNull(clearedEvt.swarm)
+    }
 }

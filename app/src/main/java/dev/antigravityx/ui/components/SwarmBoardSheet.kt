@@ -188,9 +188,8 @@ fun SwarmStatusStrip(
 
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(CircleShape)
-                    .background(colors.surfaceSubtle.copy(alpha = 0.7f))
                     .clickable(
                         role = Role.Button,
                         onClick = {
@@ -200,12 +199,20 @@ fun SwarmStatusStrip(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Dismiss swarm strip (Alt+X)",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceSubtle.copy(alpha = 0.7f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss swarm strip (Alt+X)",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
@@ -219,6 +226,7 @@ fun SwarmStatusStrip(
 @Composable
 fun SwarmBoardSheet(
     swarm: SwarmSnapshot,
+    isTurnActive: Boolean = false,
     onRefresh: () -> Unit,
     onDismissStrip: () -> Unit,
     onSendToSwarm: (String) -> Unit,
@@ -462,7 +470,11 @@ fun SwarmBoardSheet(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = "Direct swarm or coordinator...",
+                            text = if (isTurnActive) {
+                                "Queue instruction for coordinator..."
+                            } else {
+                                "Direct swarm or coordinator..."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                         )
                     },

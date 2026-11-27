@@ -1232,7 +1232,8 @@ export function createBridgeServer(options = {}) {
   /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
   let quotaCache = null;
   let quotaCacheExpiresAt = 0;
-  /** @type {Promise<{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>>, error?: string }> | null} */
+  let quotaEpoch = 0;
+  /** @type {Promise<{ ok: boolean, updatedAt?: string, buckets: Array<Record<string, any>>, error?: string, _epoch: number }> | null} */
   let quotaInFlight = null;
 
   function runAgyUsageCli() {
@@ -1259,14 +1260,22 @@ export function createBridgeServer(options = {}) {
   }
 
   async function getQuotaSnapshot(forceRefresh = false) {
+    if (forceRefresh) {
+      await syncOAuthChangeIfNeeded();
+    }
     if (!forceRefresh && quotaCache && Date.now() < quotaCacheExpiresAt) {
       return quotaCache;
     }
     if (quotaInFlight) {
-      return quotaInFlight;
+      const existing = await quotaInFlight;
+      if (!forceRefresh || existing._epoch === quotaEpoch) {
+        const { _epoch, ...publicExisting } = existing;
+        return publicExisting;
+      }
     }
 
-    quotaInFlight = (async () => {
+    const fetchEpoch = quotaEpoch;
+    const currentFetch = (async () => {
       try {
         const rawOrParsed = fetchQuotaFn ? await fetchQuotaFn() : await runAgyUsageCli();
         const buckets = typeof rawOrParsed === 'string'
@@ -1279,21 +1288,29 @@ export function createBridgeServer(options = {}) {
           updatedAt: new Date().toISOString(),
           buckets,
         };
-        quotaCache = snapshot;
-        quotaCacheExpiresAt = Date.now() + QUOTA_CACHE_TTL_MS;
-        return snapshot;
+        if (fetchEpoch === quotaEpoch) {
+          quotaCache = snapshot;
+          quotaCacheExpiresAt = Date.now() + QUOTA_CACHE_TTL_MS;
+        }
+        return { ...snapshot, _epoch: fetchEpoch };
       } catch (err) {
         return {
           ok: false,
           error: redactLargeBase64(redactSecrets(err?.message ?? 'Failed to fetch agy quota')),
           buckets: [],
+          _epoch: fetchEpoch,
         };
       } finally {
-        quotaInFlight = null;
+        if (quotaInFlight === currentFetch) {
+          quotaInFlight = null;
+        }
       }
     })();
+    quotaInFlight = currentFetch;
 
-    return quotaInFlight;
+    const result = await currentFetch;
+    const { _epoch, ...publicResult } = result;
+    return publicResult;
   }
 
   /** @type {Set<WsConnection>} */
@@ -1337,11 +1354,14 @@ export function createBridgeServer(options = {}) {
   const activeTurns = new Set();
   const sessionMessageIds = new Map();
   const suppressedReplaySessions = new Set();
+  const EMPTY_SWARM_SIG = '0:0|0:0|0:0|0:0';
   let lastLocalTurnAt = 0;
   let isPollingExternal = false;
   let pollTimer = null;
   let lastSummariesSig = '';
   let lastSwarmSig = '';
+  let lastOAuthSig = '';
+  let pendingAuthReset = false;
   let pendingExternalCallIds = [];
   const syncedTranscript = {
     sessionId: null,
@@ -1397,6 +1417,67 @@ export function createBridgeServer(options = {}) {
         }
       })
       .join('|');
+  }
+
+  /**
+   * Inspect metadata (exists + mtimeMs + size) of `antigravity-oauth-token` without reading or logging contents.
+   * @returns {string}
+   */
+  function readOAuthTokenSignature() {
+    if (!agyHomeDir) return '';
+    const tokenFilePath = path.join(agyHomeDir, 'antigravity-oauth-token');
+    try {
+      const st = fs.statSync(tokenFilePath);
+      if (!st.isFile()) return 'missing';
+      return `1:${st.mtimeMs}:${st.size}`;
+    } catch {
+      return 'missing';
+    }
+  }
+
+  lastOAuthSig = readOAuthTokenSignature();
+
+  function resetAppliedConfig() {
+    appliedConfig.sessionId = null;
+    appliedConfig.modelValue = '';
+    appliedConfig.effortValue = '';
+    appliedConfig.modeValue = '';
+  }
+
+  function invalidateQuotaCache() {
+    quotaCache = null;
+    quotaCacheExpiresAt = 0;
+    quotaEpoch += 1;
+  }
+
+  function broadcastQuotaAndState(quota) {
+    broadcast({
+      type: 'quota.updated',
+      ok: Boolean(quota?.ok),
+      updatedAt: quota?.updatedAt ?? new Date().toISOString(),
+      buckets: Array.isArray(quota?.buckets) ? quota.buckets : [],
+    });
+    broadcast(buildStateSync());
+  }
+
+  async function syncOAuthChangeIfNeeded() {
+    const currentOAuthSig = readOAuthTokenSignature();
+    if (!agyHomeDir || !currentOAuthSig || currentOAuthSig === lastOAuthSig) {
+      return false;
+    }
+    lastOAuthSig = currentOAuthSig;
+    invalidateQuotaCache();
+    resetAppliedConfig();
+
+    if (activeTurns.size === 0) {
+      pendingAuthReset = false;
+      if (acpClient.getStatus().running) {
+        await acpClient.sleep('auth_changed');
+      }
+    } else {
+      pendingAuthReset = true;
+    }
+    return true;
   }
 
   function seedTranscriptCursor(sessionId) {
@@ -1590,10 +1671,26 @@ export function createBridgeServer(options = {}) {
 
   async function pollExternalUpdates() {
     if (clients.size === 0 || isPollingExternal) return;
-    if (state.sessionId && activeTurns.has(state.sessionId)) return;
-    if (Date.now() - lastLocalTurnAt < externalWatchCooldownMs) return;
     isPollingExternal = true;
     try {
+      if (await syncOAuthChangeIfNeeded()) {
+        const [, quota] = await Promise.all([probeHealth(), getQuotaSnapshot(true)]);
+        broadcastQuotaAndState(quota);
+      }
+
+      if (state.sessionId) {
+        const currentSwarmSig = readSwarmSignature(state.sessionId);
+        if (currentSwarmSig && currentSwarmSig !== lastSwarmSig) {
+          lastSwarmSig = currentSwarmSig;
+          if (currentSwarmSig !== EMPTY_SWARM_SIG) {
+            broadcastSwarmIfPresent(state.sessionId);
+          }
+        }
+      }
+
+      if (state.sessionId && activeTurns.has(state.sessionId)) return;
+      if (Date.now() - lastLocalTurnAt < externalWatchCooldownMs) return;
+
       const currentSig = readSummariesSignature();
       if (currentSig && lastSummariesSig && currentSig !== lastSummariesSig) {
         lastSummariesSig = currentSig;
@@ -1601,16 +1698,6 @@ export function createBridgeServer(options = {}) {
         broadcast({ type: 'session.list', sessions });
       } else if (currentSig && !lastSummariesSig) {
         lastSummariesSig = currentSig;
-      }
-
-      if (state.sessionId) {
-        const currentSwarmSig = readSwarmSignature(state.sessionId);
-        if (currentSwarmSig && lastSwarmSig && currentSwarmSig !== lastSwarmSig) {
-          lastSwarmSig = currentSwarmSig;
-          broadcastSwarmIfPresent(state.sessionId);
-        } else if (currentSwarmSig && !lastSwarmSig) {
-          lastSwarmSig = currentSwarmSig;
-        }
       }
 
       if (state.sessionId) {
@@ -1891,6 +1978,7 @@ export function createBridgeServer(options = {}) {
    * Probe ACP initialize + session/list to determine live agy version and auth state.
    */
   async function probeHealth() {
+    await syncOAuthChangeIfNeeded();
     let ok = true;
     let agyVersion = state.agyVersion;
     let protocolVersion = state.protocolVersion;
@@ -2072,6 +2160,7 @@ export function createBridgeServer(options = {}) {
           ensureSessionInState(state.sessionId, { cwd: targetCwd, title: 'New Chat' });
           seedTranscriptCursor(state.sessionId);
           lastSummariesSig = readSummariesSignature();
+          lastSwarmSig = '';
           broadcast(buildStateSync());
           break;
         }
@@ -2229,6 +2318,7 @@ export function createBridgeServer(options = {}) {
           if (state.sessionId === targetId) {
             state.sessionId = null;
             state.currentMessageId = '';
+            lastSwarmSig = '';
             appliedConfig.sessionId = null;
           }
 
@@ -2270,6 +2360,7 @@ export function createBridgeServer(options = {}) {
           });
           if (createdFreshSession) {
             seedTranscriptCursor(sessionId);
+            lastSwarmSig = '';
             broadcast(buildStateSync());
           }
 
@@ -2342,7 +2433,7 @@ export function createBridgeServer(options = {}) {
               }
               sendWsError(ws, code, err?.message ?? 'Prompt execution failed', true);
             })
-            .finally(() => {
+            .finally(async () => {
               activeTurns.delete(sessionId);
               sessionMessageIds.delete(sessionId);
               lastLocalTurnAt = Date.now();
@@ -2352,6 +2443,16 @@ export function createBridgeServer(options = {}) {
                 broadcastSwarmIfPresent(sessionId);
               }
               lastSummariesSig = readSummariesSignature();
+              if (pendingAuthReset && activeTurns.size === 0) {
+                pendingAuthReset = false;
+                if (acpClient.getStatus().running) {
+                  try {
+                    await acpClient.sleep('auth_changed');
+                  } catch {
+                    // Non-fatal sleep error after turn completion
+                  }
+                }
+              }
             });
           break;
         }
@@ -2504,6 +2605,29 @@ export function createBridgeServer(options = {}) {
         sendJsonResponse(res, 200, {
           status: loginRes.status ?? 'pending',
           url: loginRes.url ?? '',
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && parsedUrl.pathname === '/auth/refresh') {
+        await readRequestBody(req);
+        if (activeTurns.size > 0) {
+          sendJsonResponse(res, 409, { ok: false, error: 'turn_active' });
+          return;
+        }
+        lastOAuthSig = readOAuthTokenSignature();
+        pendingAuthReset = false;
+        invalidateQuotaCache();
+        resetAppliedConfig();
+        if (acpClient.getStatus().running) {
+          await acpClient.sleep('auth_changed');
+        }
+        const [health, quota] = await Promise.all([probeHealth(), getQuotaSnapshot(true)]);
+        broadcastQuotaAndState(quota);
+        sendJsonResponse(res, 200, {
+          ok: true,
+          authenticated: Boolean(health.authenticated),
+          quota,
         });
         return;
       }

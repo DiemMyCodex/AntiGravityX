@@ -497,6 +497,11 @@ sealed interface BridgeEvent {
     ) : BridgeEvent
 
     @Immutable
+    data class QuotaUpdated(
+        val buckets: ImmutableList<QuotaBucket>,
+    ) : BridgeEvent
+
+    @Immutable
     data class BridgeError(
         val code: String = "bridge_error",
         val message: String,

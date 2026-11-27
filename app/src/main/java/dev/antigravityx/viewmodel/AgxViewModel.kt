@@ -133,12 +133,18 @@ class AgxViewModel(
         val completedInBackground: Boolean = false,
     )
 
+    private data class PendingSwarmInstruction(
+        val sessionId: String?,
+        val instruction: String,
+    )
+
     private val sessionSnapshots = mutableMapOf<String, SessionSnapshot>()
     private val pendingThoughtBuffer = StringBuilder()
     private val pendingTextBuffer = StringBuilder()
     private var pendingDeltaSessionId: String = ""
     private var pendingDeltaMessageId: String = ""
     private var deltaFlushJob: Job? = null
+    private var pendingSwarmInstruction: PendingSwarmInstruction? = null
 
     private fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
         val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
@@ -319,6 +325,22 @@ class AgxViewModel(
             return
         }
 
+        dispatchPromptInternal(
+            prompt = prompt,
+            attachments = attachments,
+            clearComposer = true,
+        )
+    }
+
+    private fun dispatchPromptInternal(
+        prompt: String,
+        attachments: ImmutableList<ImageAttachment> = persistentListOf(),
+        clearComposer: Boolean,
+    ) {
+        val current = _uiState.value
+        if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
+
+        val lowerPrompt = prompt.lowercase()
         val now = System.currentTimeMillis()
         val userMsg = ChatMessage(
             id = "user-${UUID.randomUUID()}",
@@ -346,8 +368,8 @@ class AgxViewModel(
 
         _uiState.update {
             val next = it.copy(
-                composerText = "",
-                pendingAttachments = persistentListOf(),
+                composerText = if (clearComposer) "" else it.composerText,
+                pendingAttachments = if (clearComposer) persistentListOf() else it.pendingAttachments,
                 sessionTitle = nextTitle,
                 turnState = TurnState.Thinking,
                 isSwarmStripDismissed = if (lowerPrompt.startsWith("/swarm ")) false else it.isSwarmStripDismissed,
@@ -373,6 +395,7 @@ class AgxViewModel(
     }
 
     fun cancelTurn() {
+        pendingSwarmInstruction = null
         flushPendingDeltas()
         val sessionId = _uiState.value.activeSessionId
         viewModelScope.launch {
@@ -460,6 +483,7 @@ class AgxViewModel(
     }
 
     fun newConversation() {
+        pendingSwarmInstruction = null
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
@@ -495,6 +519,7 @@ class AgxViewModel(
         if (current.activeSessionId == session.sessionId && current.messages.isNotEmpty()) {
             return
         }
+        pendingSwarmInstruction = null
         saveActiveSessionSnapshot(current)
         val cached = sessionSnapshots[session.sessionId]
         val reuseLiveOrCompleted = cached != null && (cached.turnState.isActive || cached.completedInBackground)
@@ -542,6 +567,7 @@ class AgxViewModel(
     }
 
     fun resumeSession(session: SessionSummary) {
+        pendingSwarmInstruction = null
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
@@ -613,6 +639,7 @@ class AgxViewModel(
     }
 
     fun deleteSession(session: SessionSummary) {
+        pendingSwarmInstruction = null
         sessionSnapshots.remove(session.sessionId)
         val wasActive = _uiState.value.activeSessionId == session.sessionId
         _uiState.update { state ->
@@ -967,8 +994,22 @@ class AgxViewModel(
     fun sendSwarmInstruction(instruction: String) {
         val cleaned = instruction.trim()
         if (cleaned.isEmpty()) return
-        _uiState.update { it.copy(composerText = cleaned) }
-        sendPrompt()
+        val current = _uiState.value
+        if (current.turnState.isActive) {
+            pendingSwarmInstruction = PendingSwarmInstruction(
+                sessionId = current.activeSessionId,
+                instruction = cleaned,
+            )
+            _uiState.update {
+                it.copy(statusNotice = "Coordinator busy — instruction queued for next turn.")
+            }
+            return
+        }
+        pendingSwarmInstruction = null
+        dispatchPromptInternal(
+            prompt = cleaned,
+            clearComposer = false,
+        )
     }
 
     private fun handleUsageSlashCommand() {
@@ -1584,6 +1625,19 @@ class AgxViewModel(
                             refreshSwarmInternal(targetSid)
                         }
                     }
+                    if (!isSessionLoaded) {
+                        val queued = pendingSwarmInstruction
+                        if (queued != null) {
+                            val currentSid = _uiState.value.activeSessionId
+                            if (queued.sessionId == null || currentSid == null || queued.sessionId == currentSid) {
+                                pendingSwarmInstruction = null
+                                dispatchPromptInternal(
+                                    prompt = queued.instruction,
+                                    clearComposer = false,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1598,6 +1652,16 @@ class AgxViewModel(
                             isSwarmStripDismissed = if (!wasActive && nowActive) false else state.isSwarmStripDismissed,
                         )
                     }
+                }
+            }
+
+            is BridgeEvent.QuotaUpdated -> {
+                _uiState.update { state ->
+                    state.copy(
+                        quotaBuckets = event.buckets,
+                        isQuotaLoading = false,
+                        quotaError = null,
+                    )
                 }
             }
 

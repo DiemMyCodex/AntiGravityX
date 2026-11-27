@@ -292,6 +292,9 @@ object BridgeProtocol {
                     swarm = swarmObj?.let(::parseSwarmObject),
                 )
             }
+            "quota.updated" -> BridgeEvent.QuotaUpdated(
+                buckets = parseQuotaBuckets(body["buckets"] ?: root["buckets"]),
+            )
             "error" -> BridgeEvent.BridgeError(
                 code = body.stringOf("code") ?: root.stringOf("code") ?: "bridge_error",
                 message = redactSecrets(body.stringOf("message", "error") ?: root.stringOf("message") ?: "Unknown bridge error"),
@@ -567,6 +570,13 @@ object BridgeProtocol {
             totalTokens = total,
             maxTokens = max,
         )
+    }
+
+    private fun parseQuotaBuckets(element: JsonElement?): ImmutableList<QuotaBucket> {
+        val arr = element as? JsonArray ?: return persistentListOf()
+        return arr.mapNotNull { elem ->
+            runCatching { json.decodeFromJsonElement(QuotaBucket.serializer(), elem) }.getOrNull()
+        }.toImmutableList()
     }
 
     private fun parseSessionsArray(element: JsonElement?): ImmutableList<SessionSummary> {

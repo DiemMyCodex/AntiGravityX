@@ -1757,4 +1757,244 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('broadcasts live swarm.updated during active session.prompt turns from no-swarm state', async () => {
+    const agyHome = path.join(tmpDir, 'agy-swarm-active-turn');
+    fs.mkdirSync(agyHome, { recursive: true });
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'swarm-active-turn-token',
+      agyHomeDir: agyHome,
+      acpClient,
+      watchExternal: true,
+      externalWatchIntervalMs: 100,
+      externalWatchCooldownMs: 10_000,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: '/ws?token=swarm-active-turn-token' });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.sessionId, 'sess-created');
+
+      // Allow at least one poll tick with no swarm dir so lastSwarmSig becomes '0:0|0:0|0:0|0:0'
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Start an active turn that blocks on permission.request
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-created', prompt: 'NEED_PERMISSION' });
+      const permEvt = await ws.nextMessage();
+      assert.equal(permEvt.type, 'permission.request');
+
+      // Create swarm dir while the turn is active and within externalWatchCooldownMs
+      const swarmDir = path.join(agyHome, 'brain', 'sess-created', '.system_generated', 'swarm');
+      fs.mkdirSync(swarmDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(swarmDir, 'swarm.json'),
+        JSON.stringify({ version: 1, backend: 'local', swarm_id: 'sess-created' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(swarmDir, 'members.json'),
+        JSON.stringify({
+          title: 'Live Active Swarm',
+          members: {
+            coordinator: { role: 'coordinator', wake_mode: 'working', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
+            worker: { role: 'worker', wake_mode: 'mentions', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
+          },
+        }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(swarmDir, 'board.jsonl'),
+        `${JSON.stringify({ seq: 1, agent: 'coordinator', text: '@worker start', time: '2026-11-27 07:00:00', kind: 'brief' })}\n`,
+        'utf8',
+      );
+
+      const swarmEvt1 = await ws.nextMessage(4000);
+      assert.equal(swarmEvt1.type, 'swarm.updated');
+      assert.equal(swarmEvt1.sessionId, 'sess-created');
+      assert.equal(swarmEvt1.swarm.title, 'Live Active Swarm');
+      assert.equal(swarmEvt1.swarm.members.length, 2);
+      assert.equal(swarmEvt1.swarm.messages.length, 1);
+
+      // Append another board message while turn is still active
+      fs.appendFileSync(
+        path.join(swarmDir, 'board.jsonl'),
+        `${JSON.stringify({ seq: 2, agent: 'worker', text: '@coordinator [done] finished', time: '2026-11-27 07:01:00', kind: 'post' })}\n`,
+        'utf8',
+      );
+
+      const swarmEvt2 = await ws.nextMessage(4000);
+      assert.equal(swarmEvt2.type, 'swarm.updated');
+      assert.equal(swarmEvt2.swarm.messages.length, 2);
+      assert.equal(swarmEvt2.swarm.messages[1].seq, 2);
+
+      // Finish active turn cleanly
+      ws.sendJson({ type: 'permission.respond', requestId: permEvt.requestId, decision: 'approve_once' });
+      const postPerm = [await ws.nextMessage(), await ws.nextMessage()];
+      assert.deepEqual(postPerm.map((e) => e.type), ['tool.result', 'turn.done']);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('detects antigravity-oauth-token changes, recycles ACP, invalidates quotaCache, and serves POST /auth/refresh', async () => {
+    const agyHome = path.join(tmpDir, 'agy-oauth-switch');
+    fs.mkdirSync(agyHome, { recursive: true });
+    const oauthTokenPath = path.join(agyHome, 'antigravity-oauth-token');
+    fs.writeFileSync(oauthTokenPath, 'secret-account-a-token', 'utf8');
+
+    const token = generateSessionToken();
+    const authHeaders = { 'X-AGX-Token': token };
+    let quotaFetchCount = 0;
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const sleepEvents = [];
+    acpClient.on('sleep', (evt) => sleepEvents.push(evt));
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      agyHomeDir: agyHome,
+      acpClient,
+      watchExternal: true,
+      externalWatchIntervalMs: 100,
+      externalWatchCooldownMs: 5000,
+      fetchQuotaFn: async () => {
+        quotaFetchCount += 1;
+        const pct = quotaFetchCount === 1 ? 42 : 98;
+        return `Gemini Models\tFive Hour Limit Remaining\t${pct}%\t2026-11-27T12:00:00Z\n`;
+      },
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Prime ACP child (spawnCount = 1) and quotaCache (42%)
+      const health1 = await httpRequest({ port, urlPath: '/health', headers: authHeaders });
+      assert.equal(health1.statusCode, 200);
+      assert.equal(health1.json.authenticated, true);
+      assert.equal(acpClient.getStatus().spawnCount, 1);
+
+      const quota1 = await httpRequest({ port, urlPath: '/quota', headers: authHeaders });
+      assert.equal(quota1.statusCode, 200);
+      assert.equal(quota1.json.buckets[0].remainingPercent, 42);
+      assert.equal(quotaFetchCount, 1);
+
+      // Confirm cache hit before switch
+      const quotaCached = await httpRequest({ port, urlPath: '/quota', headers: authHeaders });
+      assert.equal(quotaCached.json.buckets[0].remainingPercent, 42);
+      assert.equal(quotaFetchCount, 1);
+
+      // Simulate Termux account switch via antigravity-oauth-token metadata change
+      fs.writeFileSync(oauthTokenPath, 'secret-account-b-token-updated', 'utf8');
+
+      // Wait for pollExternalUpdates -> sleep('auth_changed'), probeHealth() respawn, and WS broadcasts
+      const evtA = await ws.nextMessage(4000);
+      const evtB = await ws.nextMessage(4000);
+      const byType = Object.fromEntries([evtA, evtB].map((e) => [e.type, e]));
+      assert.ok(byType['quota.updated']);
+      assert.ok(byType['state.sync']);
+      assert.equal(byType['quota.updated'].ok, true);
+      assert.ok(byType['quota.updated'].updatedAt);
+      assert.equal(byType['quota.updated'].buckets[0].remainingPercent, 98);
+      assert.equal(byType['state.sync'].authenticated, true);
+      assert.equal(sleepEvents.some((s) => s.reason === 'auth_changed'), true);
+      assert.equal(acpClient.getStatus().spawnCount, 2);
+
+      // quotaCache should now hold refreshed 98%
+      const quotaAfterSwitch = await httpRequest({ port, urlPath: '/quota', headers: authHeaders });
+      assert.equal(quotaAfterSwitch.json.buckets[0].remainingPercent, 98);
+
+      // POST /auth/refresh requires auth
+      const unauthRefresh = await httpRequest({ port, method: 'POST', urlPath: '/auth/refresh', body: '{}' });
+      assert.equal(unauthRefresh.statusCode, 401);
+
+      // POST /auth/refresh when idle recycles ACP, refreshes quota, and broadcasts
+      const sleepCountBefore = sleepEvents.length;
+      const refreshRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/refresh',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(refreshRes.statusCode, 200);
+      assert.equal(refreshRes.json.ok, true);
+      assert.equal(refreshRes.json.authenticated, true);
+      assert.equal(refreshRes.json.quota.ok, true);
+      assert.equal(refreshRes.json.quota.buckets[0].remainingPercent, 98);
+      assert.equal(sleepEvents.length, sleepCountBefore + 1);
+      assert.equal(sleepEvents[sleepEvents.length - 1].reason, 'auth_changed');
+      assert.equal(acpClient.getStatus().spawnCount, 3);
+
+      const refreshEvt1 = await ws.nextMessage(4000);
+      const refreshEvt2 = await ws.nextMessage(4000);
+      assert.deepEqual(new Set([refreshEvt1.type, refreshEvt2.type]), new Set(['quota.updated', 'state.sync']));
+
+      // Start active turn -> POST /auth/refresh returns 409 turn_active
+      ws.sendJson({ type: 'session.new' });
+      await ws.nextMessage(); // state.sync
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-created', prompt: 'NEED_PERMISSION' });
+      const permEvt = await ws.nextMessage();
+      assert.equal(permEvt.type, 'permission.request');
+
+      const busyRefresh = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/refresh',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(busyRefresh.statusCode, 409);
+      assert.deepEqual(busyRefresh.json, { ok: false, error: 'turn_active' });
+
+      // Token change during active turn defers acpClient.sleep('auth_changed') until turn .finally()
+      const sleepsDuringBusyBefore = sleepEvents.length;
+      fs.writeFileSync(oauthTokenPath, 'secret-account-c-token-while-busy', 'utf8');
+      const busyEvt1 = await ws.nextMessage(4000);
+      const busyEvt2 = await ws.nextMessage(4000);
+      assert.deepEqual(new Set([busyEvt1.type, busyEvt2.type]), new Set(['quota.updated', 'state.sync']));
+      assert.equal(sleepEvents.length, sleepsDuringBusyBefore);
+
+      // Complete active turn -> pendingAuthReset sleeps ACP cleanly in .finally()
+      ws.sendJson({ type: 'permission.respond', requestId: permEvt.requestId, decision: 'approve_once' });
+      const finishEvts = [await ws.nextMessage(), await ws.nextMessage()];
+      assert.deepEqual(finishEvts.map((e) => e.type), ['tool.result', 'turn.done']);
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(sleepEvents.length, sleepsDuringBusyBefore + 1);
+      assert.equal(sleepEvents[sleepEvents.length - 1].reason, 'auth_changed');
+      assert.equal(acpClient.getStatus().running, false);
+
+      // Subsequent request transparently respawns ACP
+      const postTurnHealth = await httpRequest({ port, urlPath: '/health', headers: authHeaders });
+      assert.equal(postTurnHealth.statusCode, 200);
+      assert.equal(acpClient.getStatus().spawnCount, 4);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });
