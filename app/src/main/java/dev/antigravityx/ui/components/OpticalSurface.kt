@@ -130,7 +130,8 @@ object AgxBlurEffectCache {
 @Stable
 class AgxBackdropState {
     internal var renderNode by mutableStateOf<Any?>(null)
-    internal var rootPosition by mutableStateOf(Offset.Zero)
+    internal var rootPosition: Offset = Offset.Zero
+    internal var isRecording: Boolean = false
 }
 
 @Composable
@@ -175,7 +176,9 @@ fun Modifier.agxBlurSource(
             val w = size.width.toInt()
             val h = size.height.toInt()
             val node = if (w > 0 && h > 0) backdropNodeFor(state.renderNode, w, h) else null
-            state.renderNode = node
+            if (state.renderNode !== node) {
+                state.renderNode = node
+            }
             onDrawWithContent {
                 val target = drawContext.canvas
                 if (node == null || !isActive() || !target.nativeCanvas.isHardwareAccelerated) {
@@ -183,9 +186,11 @@ fun Modifier.agxBlurSource(
                     return@onDrawWithContent
                 }
                 drawContext.canvas = Canvas(backdropBegin(node))
+                state.isRecording = true
                 try {
                     drawContent()
                 } finally {
+                    state.isRecording = false
                     drawContext.canvas = target
                     backdropEnd(node)
                 }
@@ -246,7 +251,7 @@ fun AgxSampledGlassBackdrop(
                     .drawBehind {
                         drawRect(color = foundationColor)
                         val node = backdropState.renderNode
-                        if (node != null && backdropHasDisplayList(node)) {
+                        if (!backdropState.isRecording && node != null && backdropHasDisplayList(node)) {
                             val relX = surfacePos.x - backdropState.rootPosition.x
                             val relY = surfacePos.y - backdropState.rootPosition.y
                             translate(left = -relX, top = -relY) {
@@ -683,7 +688,7 @@ fun AgxProgressiveBlurBackground(
             ) { fullSize ->
                 drawRect(color = foundationColor, size = fullSize)
                 val node = backdropState.renderNode
-                if (node != null && backdropHasDisplayList(node)) {
+                if (!backdropState.isRecording && node != null && backdropHasDisplayList(node)) {
                     val relX = headerPos.x - backdropState.rootPosition.x
                     val relY = headerPos.y - backdropState.rootPosition.y
                     translate(left = -relX, top = -relY) {
@@ -731,7 +736,7 @@ fun AgxProgressiveBlurBackground(
                             .drawBehind {
                                 drawRect(color = foundationColor)
                                 val node = backdropState.renderNode
-                                if (node != null && backdropHasDisplayList(node)) {
+                                if (!backdropState.isRecording && node != null && backdropHasDisplayList(node)) {
                                     val relX = headerPos.x - backdropState.rootPosition.x
                                     val relY = headerPos.y - backdropState.rootPosition.y
                                     translate(left = -relX, top = -relY) {
