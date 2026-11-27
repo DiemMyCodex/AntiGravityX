@@ -761,8 +761,10 @@ class BridgeClient(
             reconnectJob?.cancel()
             reconnectJob = null
         }
-        if (activeSocket.get() != null) return
-        openWebSocketInternal()
+        if (activeSocket.get() == null) {
+            reconnectAttempt.set(0)
+            openWebSocketInternal()
+        }
     }
 
     fun disconnect() {
@@ -991,7 +993,7 @@ class BridgeClient(
     private fun scheduleReconnect(code: String, message: String) {
         val attempt = reconnectAttempt.getAndIncrement()
         val delayMs = computeBackoffMs(attempt)
-        _connectionState.value = if (attempt == 0) {
+        _connectionState.value = if (attempt < 3) {
             ConnectionState.Connecting
         } else {
             ConnectionState.Error(code = code, message = message)
