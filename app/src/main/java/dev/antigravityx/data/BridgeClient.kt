@@ -891,7 +891,11 @@ class BridgeClient(
     private fun scheduleReconnect(code: String, message: String) {
         val attempt = reconnectAttempt.getAndIncrement()
         val delayMs = computeBackoffMs(attempt)
-        _connectionState.value = ConnectionState.Error(code = code, message = message)
+        _connectionState.value = if (attempt == 0) {
+            ConnectionState.Connecting
+        } else {
+            ConnectionState.Error(code = code, message = message)
+        }
         synchronized(reconnectLock) {
             reconnectJob?.cancel()
             reconnectJob = scope.launch {

@@ -98,6 +98,14 @@ class MainActivity : ComponentActivity() {
         handleIncomingPairingIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val conn = sharedViewModel.uiState.value.connectionState
+        if (conn is ConnectionState.Error && conn.code != "unauthorized") {
+            sharedViewModel.retryConnection()
+        }
+    }
+
     private fun handleIncomingPairingIntent(intent: Intent?) {
         val data = intent?.data ?: return
         if (data.scheme.equals("antigravityx", ignoreCase = true) &&

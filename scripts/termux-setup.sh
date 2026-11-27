@@ -8,9 +8,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-AGX_LOCAL_DIR="${HOME}/.antigravityx"
+if [[ -d "/data/data/com.termux/files/home" ]]; then
+  TERMUX_HOME="/data/data/com.termux/files/home"
+else
+  TERMUX_HOME="${HOME}"
+fi
+AGX_LOCAL_DIR="${TERMUX_HOME}/.antigravityx"
 AGX_LAUNCHER="${AGX_LOCAL_DIR}/termux-start-bridge.sh"
-TERMUX_DIR="${HOME}/.termux"
+TERMUX_DIR="${TERMUX_HOME}/.termux"
 TERMUX_PROPS="${TERMUX_DIR}/termux.properties"
 TERMUX_BOOT_DIR="${TERMUX_DIR}/boot"
 TOKEN_FILE="${AGX_TOKEN_PATH:-${HOME}/.gemini/antigravityx/bridge.token}"
