@@ -34,6 +34,7 @@ import dev.antigravityx.model.PermissionRequest
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
+import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.TurnState
@@ -91,6 +92,9 @@ data class AgxUiState(
     val isQuotaLoading: Boolean = false,
     val quotaError: String? = null,
     val runningSessionIds: ImmutableList<String> = persistentListOf(),
+    val swarmSnapshot: SwarmSnapshot? = null,
+    val isSwarmStripDismissed: Boolean = false,
+    val openSwarmBoardNonce: Int = 0,
 ) {
     val selectedModel: ModelInfo?
         get() = models.firstOrNull { it.id == selectedModelId } ?: models.firstOrNull()
@@ -305,6 +309,15 @@ class AgxViewModel(
             handleUsageSlashCommand()
             return
         }
+        if (attachments.isEmpty() && (lowerPrompt == "/swarm board" || lowerPrompt == "/swarm ui" || lowerPrompt == "/swarm")) {
+            _uiState.update { it.copy(composerText = "") }
+            openSwarmBoard()
+            return
+        }
+        if (attachments.isEmpty() && (lowerPrompt == "/swarm dismiss" || lowerPrompt == "/swarm hide")) {
+            _uiState.update { it.copy(composerText = "", isSwarmStripDismissed = true) }
+            return
+        }
 
         val now = System.currentTimeMillis()
         val userMsg = ChatMessage(
@@ -337,6 +350,7 @@ class AgxViewModel(
                 pendingAttachments = persistentListOf(),
                 sessionTitle = nextTitle,
                 turnState = TurnState.Thinking,
+                isSwarmStripDismissed = if (lowerPrompt.startsWith("/swarm ")) false else it.isSwarmStripDismissed,
                 messages = (it.messages + userMsg + assistantPlaceholder).toImmutableList(),
             )
             saveActiveSessionSnapshot(next)
@@ -459,6 +473,8 @@ class AgxViewModel(
                 turnState = TurnState.Idle,
                 pendingPermission = null,
                 contextUsage = ContextUsage(),
+                swarmSnapshot = null,
+                isSwarmStripDismissed = false,
             )
             next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
@@ -492,6 +508,8 @@ class AgxViewModel(
                     turnState = cached.turnState,
                     contextUsage = cached.contextUsage,
                     pendingPermission = cached.pendingPermission,
+                    swarmSnapshot = null,
+                    isSwarmStripDismissed = false,
                 )
             } else {
                 it.copy(
@@ -501,12 +519,17 @@ class AgxViewModel(
                     messages = persistentListOf(),
                     turnState = TurnState.Idle,
                     pendingPermission = null,
+                    swarmSnapshot = null,
+                    isSwarmStripDismissed = false,
                 )
             }
             if (reuseLiveOrCompleted && cached != null) {
                 sessionSnapshots[session.sessionId] = cached.copy(completedInBackground = false)
             }
             next.copy(runningSessionIds = computeRunningSessionIds(next))
+        }
+        viewModelScope.launch {
+            refreshSwarmInternal(session.sessionId)
         }
         if (!reuseLiveOrCompleted) {
             viewModelScope.launch {
@@ -535,10 +558,13 @@ class AgxViewModel(
                 messages = persistentListOf(),
                 turnState = TurnState.Idle,
                 pendingPermission = null,
+                swarmSnapshot = null,
+                isSwarmStripDismissed = false,
             )
             next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
         viewModelScope.launch {
+            refreshSwarmInternal(session.sessionId)
             val sent = bridgeClient.resumeSession(
                 sessionId = session.sessionId,
                 cwd = session.cwd.takeIf { it.isNotBlank() },
@@ -901,6 +927,50 @@ class AgxViewModel(
         }
     }
 
+    fun refreshSwarm(sessionId: String? = _uiState.value.activeSessionId) {
+        val sid = sessionId?.trim().orEmpty()
+        if (sid.isEmpty()) return
+        viewModelScope.launch {
+            refreshSwarmInternal(sid)
+        }
+    }
+
+    private suspend fun refreshSwarmInternal(sessionId: String? = _uiState.value.activeSessionId) {
+        val sid = sessionId?.trim().orEmpty()
+        if (sid.isEmpty()) return
+        val fetched = bridgeClient.fetchSwarm(sid).getOrNull()
+        _uiState.update { state ->
+            if (state.activeSessionId != null && state.activeSessionId != sid) return@update state
+            val wasActive = state.swarmSnapshot?.active == true
+            val nowActive = fetched?.active == true
+            state.copy(
+                swarmSnapshot = fetched,
+                isSwarmStripDismissed = if (!wasActive && nowActive) false else state.isSwarmStripDismissed,
+            )
+        }
+    }
+
+    fun openSwarmBoard() {
+        _uiState.update {
+            it.copy(
+                isSwarmStripDismissed = false,
+                openSwarmBoardNonce = it.openSwarmBoardNonce + 1,
+            )
+        }
+        refreshSwarm()
+    }
+
+    fun dismissSwarmStrip() {
+        _uiState.update { it.copy(isSwarmStripDismissed = true) }
+    }
+
+    fun sendSwarmInstruction(instruction: String) {
+        val cleaned = instruction.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update { it.copy(composerText = cleaned) }
+        sendPrompt()
+    }
+
     private fun handleUsageSlashCommand() {
         _uiState.update { it.copy(composerText = "") }
         viewModelScope.launch {
@@ -1236,6 +1306,12 @@ class AgxViewModel(
                         refreshQuotaInternal()
                     }
                 }
+                val syncedSessionId = _uiState.value.activeSessionId
+                if (!syncedSessionId.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        refreshSwarmInternal(syncedSessionId)
+                    }
+                }
             }
 
             is BridgeEvent.UserDelta -> {
@@ -1499,6 +1575,28 @@ class AgxViewModel(
                     }
                     viewModelScope.launch {
                         bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
+                    }
+                }
+                if (!isBackground) {
+                    val targetSid = event.sessionId.ifBlank { _uiState.value.activeSessionId.orEmpty() }
+                    if (targetSid.isNotBlank()) {
+                        viewModelScope.launch {
+                            refreshSwarmInternal(targetSid)
+                        }
+                    }
+                }
+            }
+
+            is BridgeEvent.SwarmUpdated -> {
+                val activeId = _uiState.value.activeSessionId
+                if (event.sessionId.isBlank() || activeId.isNullOrBlank() || event.sessionId == activeId) {
+                    _uiState.update { state ->
+                        val wasActive = state.swarmSnapshot?.active == true
+                        val nowActive = event.swarm?.active == true
+                        state.copy(
+                            swarmSnapshot = event.swarm,
+                            isSwarmStripDismissed = if (!wasActive && nowActive) false else state.isSwarmStripDismissed,
+                        )
                     }
                 }
             }

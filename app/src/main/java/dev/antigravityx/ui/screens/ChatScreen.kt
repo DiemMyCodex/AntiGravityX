@@ -69,6 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Psychology
@@ -133,6 +134,7 @@ import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
+import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.components.AgxProgressiveGlassScrim
 import dev.antigravityx.ui.components.AgxSampledGlassBackdrop
@@ -238,6 +240,10 @@ fun ChatScreen(
     onQuickCompact: (() -> Unit)? = null,
     isModelPickerOpen: Boolean = false,
     isOverlayOpen: Boolean = false,
+    swarmSnapshot: SwarmSnapshot? = null,
+    isSwarmStripDismissed: Boolean = false,
+    onOpenSwarmBoard: () -> Unit = {},
+    onDismissSwarmStrip: () -> Unit = {},
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -391,6 +397,9 @@ fun ChatScreen(
                     workspaceCwd = workspaceCwd,
                     connectionState = connectionState,
                     turnState = turnState,
+                    swarmSnapshot = swarmSnapshot,
+                    showSwarmReopenPill = swarmSnapshot?.active == true && isSwarmStripDismissed,
+                    onOpenSwarmBoard = onOpenSwarmBoard,
                     onOpenDrawer = onOpenDrawer,
                 )
 
@@ -439,6 +448,22 @@ fun ChatScreen(
                     )
                 }
 
+                AnimatedVisibility(
+                    visible = swarmSnapshot?.active == true && !isSwarmStripDismissed,
+                    enter = pillEnter,
+                    exit = pillExit,
+                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                ) {
+                    val activeSwarm = swarmSnapshot
+                    if (activeSwarm != null) {
+                        dev.antigravityx.ui.components.SwarmStatusStrip(
+                            swarm = activeSwarm,
+                            onOpenBoard = onOpenSwarmBoard,
+                            onDismissStrip = onDismissSwarmStrip,
+                        )
+                    }
+                }
+
                 ComposerBar(
                     text = composerText,
                     onTextChange = onComposerTextChange,
@@ -475,6 +500,9 @@ private fun ChatTopBar(
     workspaceCwd: String,
     connectionState: ConnectionState,
     turnState: TurnState,
+    swarmSnapshot: SwarmSnapshot?,
+    showSwarmReopenPill: Boolean,
+    onOpenSwarmBoard: () -> Unit,
     onOpenDrawer: () -> Unit,
 ) {
     val colors = AgxTheme.colors
@@ -548,6 +576,39 @@ private fun ChatTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+
+        if (showSwarmReopenPill && swarmSnapshot != null) {
+            val swarmAccent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+            OpticalPill(
+                containerColor = swarmAccent.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
+                borderColor = swarmAccent.copy(alpha = 0.45f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenSwarmBoard()
+                },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hub,
+                        contentDescription = "Open Swarm Board (Alt+S)",
+                        tint = swarmAccent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "${swarmSnapshot.members.size}",
+                        style = AgxTextStyles.badge,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
         }
 
         OpticalPill(
@@ -1750,18 +1811,12 @@ private fun CollapsibleThoughtBlock(
                     .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isComplete && !reducedMotion) {
-                    AgxThinkingOrbitIcon(
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Psychology,
-                        contentDescription = null,
-                        tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Psychology,
+                    contentDescription = null,
+                    tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
                 Spacer(modifier = Modifier.width(AgxSpacing.sm))
                 if (isComplete || reducedMotion) {
                     Text(
@@ -1865,21 +1920,19 @@ private fun AgxThinkingBanner(
         ).value
     }
 
-    val accentLead = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-    val accentTrail = colors.accentPrismBlue
+    val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
 
     OpticalSurface(
         modifier = Modifier
             .fillMaxWidth()
             .drawBehind {
                 if (!reducedMotion && size.width > 0f && size.height > 0f) {
-                    val bandWidth = size.width * 0.45f
+                    val bandWidth = size.width * 0.42f
                     val startX = -bandWidth + (size.width + bandWidth * 2f) * sweep
                     val shimmerBrush = Brush.linearGradient(
                         colors = listOf(
                             Color.Transparent,
-                            accentLead.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
-                            accentTrail.copy(alpha = if (colors.isDark) 0.16f else 0.12f),
+                            accent.copy(alpha = if (colors.isDark) 0.10f else 0.08f),
                             Color.Transparent,
                         ),
                         start = Offset(startX, 0f),
@@ -1895,8 +1948,7 @@ private fun AgxThinkingBanner(
         cornerRadius = AgxRadius.lg,
         blurRadius = 0.dp,
         elevation = 0.dp,
-        borderColor = lerp(accentLead, accentTrail, (sin(sweep * 2f * PI).toFloat() + 1f) * 0.5f)
-            .copy(alpha = if (colors.isDark) 0.48f else 0.34f),
+        borderColor = colors.borderHairline,
         contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = 12.dp),
     ) {
         Row(
@@ -1904,8 +1956,10 @@ private fun AgxThinkingBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
         ) {
-            AgxThinkingOrbitIcon(
-                modifier = Modifier.size(26.dp),
+            OndaWaveLoader(
+                isActive = true,
+                barCount = 5,
+                accentColor = accent,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -1930,10 +1984,6 @@ private fun AgxThinkingBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            OndaWaveLoader(
-                isActive = true,
-                barCount = 5,
-            )
         }
     }
 }
@@ -1949,18 +1999,19 @@ private fun AgxShimmerLabel(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1750, easing = LinearEasing),
+            animation = tween(durationMillis = 1850, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "agx_shimmer_phase",
     )
 
+    val sheenHighlight = if (colors.isDark) Color.White else colors.accentPrimary
     val shimmerBrush = Brush.linearGradient(
         colors = listOf(
             colors.textSecondary,
-            if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-            if (colors.isDark) Color.White else colors.accentPrismBlue,
-            if (colors.isDark) colors.accentPrismBlue else colors.accentSecondary,
+            colors.textPrimary,
+            sheenHighlight,
+            colors.textPrimary,
             colors.textSecondary,
         ),
         start = Offset(-120f + 420f * progress, 0f),
@@ -1982,100 +2033,15 @@ private fun AgxShimmerLabel(
         )
         for (dotIdx in 0 until 3) {
             val phase = (progress * 2f * PI.toFloat()) - dotIdx * 0.85f
-            val lift = (sin(phase.toDouble()).toFloat().coerceAtLeast(0f)) * 3.5f
+            val lift = (sin(phase.toDouble()).toFloat().coerceAtLeast(0f)) * 3.0f
             val dotAlpha = 0.35f + 0.65f * ((sin(phase.toDouble()).toFloat() + 1f) * 0.5f)
             Text(
                 text = ".",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = (if (colors.isDark) colors.accentSecondary else colors.accentPrimary).copy(alpha = dotAlpha),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textSecondary.copy(alpha = dotAlpha),
                 modifier = Modifier.graphicsLayer {
                     translationY = -lift
                 },
-            )
-        }
-    }
-}
-
-@Composable
-private fun AgxThinkingOrbitIcon(
-    modifier: Modifier = Modifier,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val phase = if (reducedMotion) {
-        0f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "agx_orbit_icon")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2400, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "agx_orbit_angle",
-        ).value
-    }
-
-    val coreColor = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-    val orbA = colors.accentPrismBlue
-    val orbB = Color(0xFFEC4899)
-    val orbC = Color(0xFFF59E0B)
-
-    Canvas(modifier = modifier) {
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val r = size.minDimension * 0.44f
-        val pulse = 0.88f + 0.16f * sin(phase * 2f)
-
-        // Soft glowing core halo
-        drawCircle(
-            brush = Brush.radialGradient(
-                0f to coreColor.copy(alpha = 0.36f * pulse),
-                1f to Color.Transparent,
-                center = Offset(cx, cy),
-                radius = r * 1.15f,
-            ),
-            radius = r * 1.15f,
-            center = Offset(cx, cy),
-        )
-
-        // 4-point diamond star core
-        val starR = r * 0.52f * pulse
-        val innerR = starR * 0.30f
-        val starPath = Path().apply {
-            moveTo(cx, cy - starR)
-            lineTo(cx + innerR, cy - innerR)
-            lineTo(cx + starR, cy)
-            lineTo(cx + innerR, cy + innerR)
-            lineTo(cx, cy + starR)
-            lineTo(cx - innerR, cy + innerR)
-            lineTo(cx - starR, cy)
-            lineTo(cx - innerR, cy - innerR)
-            close()
-        }
-        drawPath(path = starPath, color = coreColor)
-
-        // 3 orbiting micro-satellites on angled ellipses
-        val orbits = arrayOf(
-            Triple(0f, 0.92f, orbA),
-            Triple((2.0 * PI / 3.0).toFloat(), 0.78f, orbB),
-            Triple((4.0 * PI / 3.0).toFloat(), 0.85f, orbC),
-        )
-        orbits.forEachIndexed { idx, (offset, radiusScale, col) ->
-            val a = phase * (1f + idx * 0.2f) + offset
-            val ox = cx + cos(a) * r * radiusScale
-            val oy = cy + sin(a) * r * (radiusScale * 0.62f)
-            val dotR = (size.minDimension * 0.085f).coerceAtLeast(1.8f)
-            drawCircle(
-                color = col.copy(alpha = 0.35f),
-                radius = dotR * 2.1f,
-                center = Offset(ox, oy),
-            )
-            drawCircle(
-                color = col,
-                radius = dotR,
-                center = Offset(ox, oy),
             )
         }
     }

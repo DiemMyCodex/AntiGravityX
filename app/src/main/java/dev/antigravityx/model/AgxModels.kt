@@ -349,6 +349,50 @@ data class ContextUsage(
 }
 
 @Immutable
+data class SwarmMember(
+    val name: String,
+    val role: String = "worker",
+    val model: String = "",
+    val state: String = "waiting",
+    val killed: Boolean = false,
+    val task: String = "",
+    val lastReadSeq: Int = 0,
+)
+
+@Immutable
+data class SwarmThread(
+    val id: String = "",
+    val title: String = "",
+    val goal: String = "",
+    val tasks: ImmutableList<String> = persistentListOf(),
+)
+
+@Immutable
+data class SwarmBoardMessage(
+    val seq: Int = 0,
+    val agent: String = "",
+    val text: String = "",
+    val time: String = "",
+    val kind: String = "post",
+)
+
+@Immutable
+data class SwarmSnapshot(
+    val active: Boolean = false,
+    val swarmId: String = "",
+    val title: String = "",
+    val goalTitle: String = "",
+    val goalLine: String = "",
+    val head: Int = 0,
+    val members: ImmutableList<SwarmMember> = persistentListOf(),
+    val threads: ImmutableList<SwarmThread> = persistentListOf(),
+    val messages: ImmutableList<SwarmBoardMessage> = persistentListOf(),
+) {
+    val workingCount: Int get() = members.count { !it.killed && it.state.equals("working", ignoreCase = true) }
+    val waitingCount: Int get() = members.count { !it.killed && it.state.equals("waiting", ignoreCase = true) }
+}
+
+@Immutable
 sealed interface BridgeEvent {
     @Immutable
     data class StateSync(
@@ -444,6 +488,12 @@ sealed interface BridgeEvent {
     @Immutable
     data class SessionsUpdated(
         val sessions: ImmutableList<SessionSummary>,
+    ) : BridgeEvent
+
+    @Immutable
+    data class SwarmUpdated(
+        val sessionId: String = "",
+        val swarm: SwarmSnapshot?,
     ) : BridgeEvent
 
     @Immutable

@@ -1687,4 +1687,74 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('serves live swarm snapshot from .system_generated/swarm via GET /swarm', async () => {
+    const agyHome = path.join(tmpDir, 'agy-swarm-home');
+    const swarmDir = path.join(agyHome, 'brain', 'sess-swarm-1', '.system_generated', 'swarm');
+    fs.mkdirSync(swarmDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(swarmDir, 'swarm.json'),
+      JSON.stringify({ version: 1, backend: 'local', swarm_id: 'sess-swarm-1' }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(swarmDir, 'members.json'),
+      JSON.stringify({
+        title: 'Demo Swarm',
+        members: {
+          coordinator: { role: 'coordinator', wake_mode: 'working', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
+          verifier: { role: 'worker', wake_mode: 'mentions', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
+        },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(swarmDir, 'plan.json'),
+      JSON.stringify({
+        goal: { title: 'Ship Swarm UI', line: 'Add dedicated board and dismiss bar.' },
+        tasks: { verifier: 'Audit build and tests' },
+        threads: [{ id: 't1', title: 'UI', goal: 'Render board', tasks: ['verifier'] }],
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(swarmDir, 'board.jsonl'),
+      `${JSON.stringify({ seq: 1, agent: 'coordinator', text: '@verifier check build', time: '2026-11-27 06:00:00', kind: 'brief' })}\n`,
+      'utf8',
+    );
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'swarm-test-token-1234',
+      agyHomeDir: agyHome,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const res = await httpRequest({
+        port,
+        urlPath: '/swarm?sessionId=sess-swarm-1',
+        headers: { 'X-AGX-Token': 'swarm-test-token-1234' },
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.json.ok, true);
+      assert.equal(res.json.swarm.active, true);
+      assert.equal(res.json.swarm.title, 'Demo Swarm');
+      assert.equal(res.json.swarm.members.length, 2);
+      assert.equal(res.json.swarm.members[0].state, 'working');
+      assert.equal(res.json.swarm.members[1].state, 'waiting');
+      assert.equal(res.json.swarm.messages.length, 1);
+      assert.equal(res.json.swarm.messages[0].seq, 1);
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });

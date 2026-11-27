@@ -40,6 +40,121 @@ export function stripTranscriptUserWrapper(raw) {
 }
 
 /**
+ * Read live swarm roster, plan, and board messages from agy's `.system_generated/swarm` directory.
+ * Returns null if no swarm exists for `sessionId`.
+ * @param {string | null | undefined} agyHomeDir
+ * @param {string | null | undefined} sessionId
+ */
+export function readSwarmSnapshot(agyHomeDir, sessionId) {
+  if (!agyHomeDir || !sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return null;
+  const brainBase = path.join(agyHomeDir, 'brain');
+  const swarmDir = path.join(brainBase, sessionId, '.system_generated', 'swarm');
+  if (!isPathInsideDir(brainBase, swarmDir) || !fs.existsSync(swarmDir)) return null;
+
+  const swarmPath = path.join(swarmDir, 'swarm.json');
+  const membersPath = path.join(swarmDir, 'members.json');
+  const planPath = path.join(swarmDir, 'plan.json');
+  const boardPath = path.join(swarmDir, 'board.jsonl');
+  if (!fs.existsSync(swarmPath) && !fs.existsSync(membersPath)) return null;
+
+  let swarmMeta = {};
+  let membersDoc = {};
+  let planDoc = {};
+  try {
+    if (fs.existsSync(swarmPath)) swarmMeta = JSON.parse(fs.readFileSync(swarmPath, 'utf8')) || {};
+  } catch {
+    swarmMeta = {};
+  }
+  try {
+    if (fs.existsSync(membersPath)) membersDoc = JSON.parse(fs.readFileSync(membersPath, 'utf8')) || {};
+  } catch {
+    membersDoc = {};
+  }
+  try {
+    if (fs.existsSync(planPath)) planDoc = JSON.parse(fs.readFileSync(planPath, 'utf8')) || {};
+  } catch {
+    planDoc = {};
+  }
+
+  const taskMap = planDoc && typeof planDoc.tasks === 'object' && planDoc.tasks ? planDoc.tasks : {};
+  const rawMembers = membersDoc && typeof membersDoc.members === 'object' && membersDoc.members ? membersDoc.members : {};
+  const members = Object.entries(rawMembers).map(([name, info]) => {
+    const m = info && typeof info === 'object' ? info : {};
+    const killed = Boolean(m.killed);
+    const wakeMode = String(m.wake_mode ?? '').toLowerCase();
+    const phase = String(m.phase ?? '').toUpperCase();
+    const state = killed
+      ? 'killed'
+      : wakeMode === 'working'
+        ? 'working'
+        : phase === 'STOPPED'
+          ? 'stopped'
+          : 'waiting';
+    return {
+      name,
+      role: String(m.role ?? 'worker'),
+      model: String(m.applied_model ?? m.model ?? m.desired_model ?? ''),
+      state,
+      killed,
+      task: typeof taskMap[name] === 'string' ? taskMap[name] : '',
+      lastReadSeq: Number(m.last_read_seq ?? 0),
+    };
+  });
+
+  const threads = Array.isArray(planDoc?.threads)
+    ? planDoc.threads.map((t) => ({
+        id: String(t?.id ?? ''),
+        title: String(t?.title ?? ''),
+        goal: String(t?.goal ?? ''),
+        tasks: Array.isArray(t?.tasks) ? t.tasks.map((x) => String(x)) : [],
+      }))
+    : [];
+
+  const messages = [];
+  if (fs.existsSync(boardPath)) {
+    try {
+      const lines = fs.readFileSync(boardPath, 'utf8').split('\n');
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const item = JSON.parse(trimmed);
+          messages.push({
+            seq: Number(item?.seq ?? 0),
+            agent: String(item?.agent ?? ''),
+            text: redactLargeBase64(redactSecrets(String(item?.text ?? ''))),
+            time: String(item?.time ?? ''),
+            kind: String(item?.kind ?? 'post'),
+          });
+        } catch {
+          // skip malformed board line
+        }
+      }
+    } catch {
+      // ignore board read error
+    }
+  }
+
+  const head = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+  const title =
+    String(membersDoc?.title ?? '').trim() ||
+    String(planDoc?.goal?.title ?? '').trim() ||
+    'Active Swarm';
+
+  return {
+    active: members.some((m) => !m.killed) || messages.length > 0,
+    swarmId: String(swarmMeta?.swarm_id ?? sessionId),
+    title,
+    goalTitle: String(planDoc?.goal?.title ?? '').trim(),
+    goalLine: String(planDoc?.goal?.line ?? '').trim(),
+    head,
+    members,
+    threads,
+    messages: messages.slice(-80),
+  };
+}
+
+/**
  * Derive a concise single-line title from normalized prompt content blocks.
  * @param {Array<Record<string, any>>} blocks
  * @returns {string}
@@ -1226,6 +1341,7 @@ export function createBridgeServer(options = {}) {
   let isPollingExternal = false;
   let pollTimer = null;
   let lastSummariesSig = '';
+  let lastSwarmSig = '';
   let pendingExternalCallIds = [];
   const syncedTranscript = {
     sessionId: null,
@@ -1238,6 +1354,30 @@ export function createBridgeServer(options = {}) {
     if (!agyHomeDir || !sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return null;
     const candidate = path.join(agyHomeDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
     return isPathInsideDir(path.join(agyHomeDir, 'brain'), candidate) ? candidate : null;
+  }
+
+  function readSwarmSignature(sessionId) {
+    if (!agyHomeDir || !sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return '';
+    const swarmDir = path.join(agyHomeDir, 'brain', sessionId, '.system_generated', 'swarm');
+    const targets = ['swarm.json', 'members.json', 'plan.json', 'board.jsonl'].map((f) => path.join(swarmDir, f));
+    return targets
+      .map((p) => {
+        try {
+          const st = fs.statSync(p);
+          return `${Math.trunc(st.mtimeMs)}:${st.size}`;
+        } catch {
+          return '0:0';
+        }
+      })
+      .join('|');
+  }
+
+  function broadcastSwarmIfPresent(sessionId) {
+    if (!sessionId) return;
+    const swarm = readSwarmSnapshot(agyHomeDir, sessionId);
+    if (swarm) {
+      broadcast({ type: 'swarm.updated', sessionId, swarm });
+    }
   }
 
   function readSummariesSignature() {
@@ -1461,6 +1601,16 @@ export function createBridgeServer(options = {}) {
         broadcast({ type: 'session.list', sessions });
       } else if (currentSig && !lastSummariesSig) {
         lastSummariesSig = currentSig;
+      }
+
+      if (state.sessionId) {
+        const currentSwarmSig = readSwarmSignature(state.sessionId);
+        if (currentSwarmSig && lastSwarmSig && currentSwarmSig !== lastSwarmSig) {
+          lastSwarmSig = currentSwarmSig;
+          broadcastSwarmIfPresent(state.sessionId);
+        } else if (currentSwarmSig && !lastSwarmSig) {
+          lastSwarmSig = currentSwarmSig;
+        }
       }
 
       if (state.sessionId) {
@@ -1957,6 +2107,7 @@ export function createBridgeServer(options = {}) {
           syncAppliedConfigFromResult(state.sessionId, res);
           seedTranscriptCursor(state.sessionId);
           lastSummariesSig = readSummariesSignature();
+          lastSwarmSig = readSwarmSignature(state.sessionId);
 
           broadcast({
             type: 'turn.done',
@@ -1964,6 +2115,7 @@ export function createBridgeServer(options = {}) {
             stopReason: 'session_loaded',
           });
           broadcast(buildStateSync());
+          broadcastSwarmIfPresent(state.sessionId);
           break;
         }
 
@@ -2196,6 +2348,8 @@ export function createBridgeServer(options = {}) {
               lastLocalTurnAt = Date.now();
               if (state.sessionId === sessionId) {
                 seedTranscriptCursor(sessionId);
+                lastSwarmSig = readSwarmSignature(sessionId);
+                broadcastSwarmIfPresent(sessionId);
               }
               lastSummariesSig = readSummariesSignature();
             });
@@ -2315,6 +2469,13 @@ export function createBridgeServer(options = {}) {
       if (req.method === 'GET' && parsedUrl.pathname === '/orchestrator') {
         state.orchestrator = readOrchestratorSettings(agyHomeDir);
         sendJsonResponse(res, 200, { ok: true, orchestrator: state.orchestrator });
+        return;
+      }
+
+      if (req.method === 'GET' && parsedUrl.pathname === '/swarm') {
+        const sidParam = parsedUrl.searchParams.get('sessionId')?.trim() || state.sessionId || '';
+        const swarm = readSwarmSnapshot(agyHomeDir, sidParam);
+        sendJsonResponse(res, 200, { ok: true, sessionId: sidParam, swarm });
         return;
       }
 

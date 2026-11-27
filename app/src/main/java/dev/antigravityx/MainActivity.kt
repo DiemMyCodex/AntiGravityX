@@ -51,6 +51,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -62,11 +68,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.antigravityx.data.TermuxLauncher
 import dev.antigravityx.model.ConnectionState
+import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.PermissionDialog
+import dev.antigravityx.ui.components.SwarmBoardSheet
 import dev.antigravityx.ui.components.enableDialogWindowBlur
 import dev.antigravityx.ui.components.rememberAgxBackdropState
 import dev.antigravityx.ui.motion.AgxMotion
@@ -131,6 +139,13 @@ private fun AntiGravityXApp(
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showTokenDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwarmBoard by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.openSwarmBoardNonce) {
+        if (state.openSwarmBoardNonce > 0) {
+            showSwarmBoard = true
+        }
+    }
 
     LaunchedEffect(state.statusNotice) {
         val notice = state.statusNotice ?: return@LaunchedEffect
@@ -153,8 +168,8 @@ private fun AntiGravityXApp(
         }
     }
 
-    LaunchedEffect(showModelPicker, showSettingsSheet) {
-        if (showModelPicker || showSettingsSheet) {
+    LaunchedEffect(showModelPicker, showSettingsSheet, showSwarmBoard) {
+        if (showModelPicker || showSettingsSheet || showSwarmBoard) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -167,12 +182,37 @@ private fun AntiGravityXApp(
         val backdropState = rememberAgxBackdropState()
         val isOverlayOpen = showModelPicker ||
             showSettingsSheet ||
+            showSwarmBoard ||
             state.pendingPermission != null ||
             drawerState.isOpen ||
             showTokenDialog
 
         CompositionLocalProvider(LocalAgxBackdropState provides backdropState) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.isAltPressed) {
+                            when (keyEvent.key) {
+                                Key.S -> {
+                                    showSwarmBoard = !showSwarmBoard
+                                    if (showSwarmBoard) {
+                                        viewModel.refreshSwarm()
+                                    }
+                                    true
+                                }
+                                Key.X -> {
+                                    showSwarmBoard = false
+                                    viewModel.dismissSwarmStrip()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    },
+            ) {
                 ModalNavigationDrawer(
                     drawerState = drawerState,
                     scrimColor = AgxTheme.colors.scrim,
@@ -250,6 +290,13 @@ private fun AntiGravityXApp(
                         },
                         isModelPickerOpen = showModelPicker,
                         isOverlayOpen = isOverlayOpen,
+                        swarmSnapshot = state.swarmSnapshot,
+                        isSwarmStripDismissed = state.isSwarmStripDismissed,
+                        onOpenSwarmBoard = {
+                            viewModel.refreshSwarm()
+                            showSwarmBoard = true
+                        },
+                        onDismissSwarmStrip = viewModel::dismissSwarmStrip,
                     )
                 }
 
@@ -349,6 +396,20 @@ private fun AntiGravityXApp(
                         },
                         wallpaperOpacity = state.wallpaperOpacity,
                         onWallpaperOpacityChange = viewModel::setWallpaperOpacity,
+                    )
+                }
+
+                if (showSwarmBoard) {
+                    SwarmBoardSheet(
+                        swarm = state.swarmSnapshot ?: SwarmSnapshot(
+                            active = false,
+                            title = "No Active Swarm",
+                            goalLine = "Send /swarm <task> in chat to spin up workers and monitor the live board here.",
+                        ),
+                        onRefresh = { viewModel.refreshSwarm() },
+                        onDismissStrip = viewModel::dismissSwarmStrip,
+                        onSendToSwarm = viewModel::sendSwarmInstruction,
+                        onDismissRequest = { showSwarmBoard = false },
                     )
                 }
 

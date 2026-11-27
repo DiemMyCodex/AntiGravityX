@@ -107,12 +107,6 @@ import kotlinx.coroutines.isActive
 
 private const val TWO_PI_F: Float = (PI * 2.0).toFloat()
 
-private enum class QuotaGroupFilter(val label: String) {
-    GEMINI("Gemini"),
-    CLAUDE_GPT("Claude / GPT"),
-    ALL("All"),
-}
-
 /**
  * 512K shallow-water liquid context vial for the composer bar.
  *
@@ -623,7 +617,6 @@ fun ContextUsagePopoverCard(
     val vialClipPath = remember { Path() }
     val backWavePath = remember { Path() }
     val frontWavePath = remember { Path() }
-    var selectedQuotaGroup by remember { mutableStateOf(QuotaGroupFilter.GEMINI) }
 
     val safeMax = usage.maxTokens.coerceAtLeast(1L)
     val used = usage.usedTokens.coerceAtLeast(0L)
@@ -955,14 +948,9 @@ fun ContextUsagePopoverCard(
 
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
 
-                // Live Quota Limits section (5h & Weekly windows from agy -p "/usage")
+                // Live Quota Limits section (full Gemini + Claude/GPT windows without tab clicks)
                 QuotaSection(
                     quotaBuckets = quotaBuckets,
-                    selectedGroup = selectedQuotaGroup,
-                    onSelectGroup = { group ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedQuotaGroup = group
-                    },
                     isQuotaLoading = isQuotaLoading,
                     onRefreshQuota = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -977,29 +965,30 @@ fun ContextUsagePopoverCard(
 @Composable
 private fun QuotaSection(
     quotaBuckets: ImmutableList<QuotaBucket>,
-    selectedGroup: QuotaGroupFilter,
-    onSelectGroup: (QuotaGroupFilter) -> Unit,
     isQuotaLoading: Boolean,
     onRefreshQuota: () -> Unit,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
 
-    val filteredBuckets = remember(quotaBuckets, selectedGroup) {
-        when (selectedGroup) {
-            QuotaGroupFilter.GEMINI -> quotaBuckets.filter {
-                it.group.contains("gemini", ignoreCase = true)
-            }
-            QuotaGroupFilter.CLAUDE_GPT -> quotaBuckets.filter {
-                it.group.contains("claude", ignoreCase = true) ||
-                    it.group.contains("gpt", ignoreCase = true)
-            }
-            QuotaGroupFilter.ALL -> quotaBuckets
+    val groupedBuckets = remember(quotaBuckets) {
+        val gemini = quotaBuckets.filter { it.group.contains("gemini", ignoreCase = true) }
+        val claude = quotaBuckets.filter {
+            it.group.contains("claude", ignoreCase = true) ||
+                it.group.contains("gpt", ignoreCase = true)
+        }
+        val others = quotaBuckets.filter { bucket ->
+            bucket !in gemini && bucket !in claude
+        }
+        buildList {
+            if (gemini.isNotEmpty()) add("Gemini" to gemini)
+            if (claude.isNotEmpty()) add("Claude / GPT" to claude)
+            if (others.isNotEmpty()) add("Other Models" to others)
         }
     }
 
-    val minRemaining = remember(filteredBuckets) {
-        filteredBuckets.minOfOrNull { it.remainingPercent }
+    val minRemaining = remember(quotaBuckets) {
+        quotaBuckets.minOfOrNull { it.remainingPercent }
     }
     val (statusLabel, statusColor, statusBg) = when {
         minRemaining == null -> Triple(
@@ -1062,7 +1051,7 @@ private fun QuotaSection(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    text = selectedGroup.label,
+                    text = "Usage Quota",
                     style = AgxTextStyles.badge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -1114,131 +1103,59 @@ private fun QuotaSection(
             }
         }
 
-        // Group switcher pills (Gemini | Claude / GPT | All)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)))
-                .background(colors.surfaceSubtle)
-                .border(
-                    width = 1.dp,
-                    color = colors.borderSubtle,
-                    shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
-                )
-                .padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            QuotaGroupFilter.entries.forEach { group ->
-                val isSelected = group == selectedGroup
-                val chipInteraction = remember { MutableInteractionSource() }
-                val chipPressed by chipInteraction.collectIsPressedAsState()
-                val chipScale = rememberPressScaleState(
-                    pressed = chipPressed,
-                    reducedMotion = reducedMotion,
-                    pressedScale = 0.94f,
-                )
-                val chipBg by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        colors.surfaceGlassElevated
+        if (groupedBuckets.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)))
+                    .background(colors.surfaceSubtle.copy(alpha = 0.7f))
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onRefreshQuota,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = if (isQuotaLoading) {
+                        "Loading live agy quota..."
                     } else {
-                        Color.Transparent
+                        "Tap refresh to load live agy quota"
                     },
-                    animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-                    label = "agx_quota_group_bg",
+                    style = AgxTextStyles.badge,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                val chipTextColor by animateColorAsState(
-                    targetValue = if (isSelected) colors.textPrimary else colors.textMuted,
-                    animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-                    label = "agx_quota_group_text",
-                )
-                val pillShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .graphicsLayer {
-                            scaleX = chipScale.value
-                            scaleY = chipScale.value
-                        }
-                        .clip(pillShape)
-                        .background(chipBg)
-                        .clickable(
-                            interactionSource = chipInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = { onSelectGroup(group) },
-                        )
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = group.label,
-                        style = AgxTextStyles.badge.copy(
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = chipTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-        }
-
-        AnimatedContent(
-            targetState = selectedGroup to filteredBuckets,
-            transitionSpec = {
-                if (reducedMotion) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    (fadeIn(animationSpec = AgxMotion.snappySpring()) +
-                        slideInVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            initialOffsetY = { it / 6 },
-                        )) togetherWith (fadeOut(animationSpec = AgxMotion.snappySpring()) +
-                        slideOutVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetOffsetY = { -it / 6 },
-                        ))
-                }
-            },
-            label = "agx_quota_group_content",
-        ) { (group, buckets) ->
-            if (buckets.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)))
-                        .background(colors.surfaceSubtle.copy(alpha = 0.7f))
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onRefreshQuota,
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                groupedBuckets.forEachIndexed { idx, (familyLabel, buckets) ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.65f), thickness = 1.dp)
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = familyLabel,
+                            style = AgxTextStyles.badge.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.textSecondary,
+                            maxLines = 1,
                         )
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(
-                        text = if (isQuotaLoading) {
-                            "Loading live agy quota..."
-                        } else {
-                            "Tap refresh to load live agy quota"
-                        },
-                        style = AgxTextStyles.badge,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    buckets.forEach { bucket ->
-                        QuotaBucketRow(
-                            bucket = bucket,
-                            showGroupPrefix = group == QuotaGroupFilter.ALL,
-                        )
+                        buckets.forEach { bucket ->
+                            QuotaBucketRow(
+                                bucket = bucket,
+                                showGroupPrefix = false,
+                            )
+                        }
                     }
                 }
             }

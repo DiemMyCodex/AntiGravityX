@@ -21,6 +21,10 @@ import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.QuotaResponseDto
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
+import dev.antigravityx.model.SwarmBoardMessage
+import dev.antigravityx.model.SwarmMember
+import dev.antigravityx.model.SwarmSnapshot
+import dev.antigravityx.model.SwarmThread
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
 import kotlinx.collections.immutable.ImmutableList
@@ -132,6 +136,69 @@ object BridgeProtocol {
     fun parseQuota(rawJson: String): QuotaResponseDto =
         json.decodeFromString(QuotaResponseDto.serializer(), rawJson)
 
+    fun parseSwarmResponse(rawJson: String): SwarmSnapshot? {
+        val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val swarmObj = root["swarm"] as? JsonObject ?: return null
+        return parseSwarmObject(swarmObj)
+    }
+
+    internal fun parseSwarmObject(obj: JsonObject): SwarmSnapshot {
+        val membersArr = obj["members"] as? JsonArray
+        val members = membersArr?.mapNotNull { el ->
+            val m = el as? JsonObject ?: return@mapNotNull null
+            val name = m.stringOf("name").orEmpty().trim()
+            if (name.isEmpty()) return@mapNotNull null
+            SwarmMember(
+                name = name,
+                role = m.stringOf("role").orEmpty().ifBlank { "worker" },
+                model = m.stringOf("model").orEmpty(),
+                state = m.stringOf("state").orEmpty().ifBlank { "waiting" },
+                killed = m.boolOf("killed") ?: false,
+                task = m.stringOf("task").orEmpty(),
+                lastReadSeq = m.intOf("lastReadSeq", "last_read_seq") ?: 0,
+            )
+        }?.toImmutableList() ?: persistentListOf()
+
+        val threadsArr = obj["threads"] as? JsonArray
+        val threads = threadsArr?.mapNotNull { el ->
+            val t = el as? JsonObject ?: return@mapNotNull null
+            val tasks = (t["tasks"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?.toImmutableList()
+                ?: persistentListOf()
+            SwarmThread(
+                id = t.stringOf("id").orEmpty(),
+                title = t.stringOf("title").orEmpty(),
+                goal = t.stringOf("goal").orEmpty(),
+                tasks = tasks,
+            )
+        }?.toImmutableList() ?: persistentListOf()
+
+        val msgsArr = obj["messages"] as? JsonArray
+        val messages = msgsArr?.mapNotNull { el ->
+            val b = el as? JsonObject ?: return@mapNotNull null
+            SwarmBoardMessage(
+                seq = b.intOf("seq") ?: 0,
+                agent = b.stringOf("agent").orEmpty(),
+                text = b.stringOf("text").orEmpty(),
+                time = b.stringOf("time").orEmpty(),
+                kind = b.stringOf("kind").orEmpty().ifBlank { "post" },
+            )
+        }?.toImmutableList() ?: persistentListOf()
+
+        return SwarmSnapshot(
+            active = obj.boolOf("active") ?: (members.any { !it.killed } || messages.isNotEmpty()),
+            swarmId = obj.stringOf("swarmId", "swarm_id").orEmpty(),
+            title = obj.stringOf("title").orEmpty().ifBlank { "Active Swarm" },
+            goalTitle = obj.stringOf("goalTitle", "goal_title").orEmpty(),
+            goalLine = obj.stringOf("goalLine", "goal_line").orEmpty(),
+            head = obj.intOf("head") ?: (messages.lastOrNull()?.seq ?: 0),
+            members = members,
+            threads = threads,
+            messages = messages,
+        )
+    }
+
     fun parseEvent(rawJson: String): BridgeEvent {
         val rootElement = runCatching { json.parseToJsonElement(rawJson) }.getOrNull()
             ?: return BridgeEvent.UnknownEvent(rawType = "malformed.json", payload = rawJson)
@@ -216,6 +283,14 @@ object BridgeProtocol {
             "session.list", "sessions.list" -> {
                 val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
                 BridgeEvent.SessionsUpdated(sessions = sessions)
+            }
+            "swarm.updated" -> {
+                val sid = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty()
+                val swarmObj = (body["swarm"] as? JsonObject) ?: (root["swarm"] as? JsonObject)
+                BridgeEvent.SwarmUpdated(
+                    sessionId = sid,
+                    swarm = swarmObj?.let(::parseSwarmObject),
+                )
             }
             "error" -> BridgeEvent.BridgeError(
                 code = body.stringOf("code") ?: root.stringOf("code") ?: "bridge_error",
@@ -526,6 +601,15 @@ object BridgeProtocol {
         return null
     }
 
+    private fun JsonObject.intOf(vararg keys: String): Int? {
+        for (key in keys) {
+            val primitive = this[key] as? JsonPrimitive ?: continue
+            val value = primitive.intOrNull ?: primitive.longOrNull?.toInt()
+            if (value != null) return value
+        }
+        return null
+    }
+
     private fun JsonObject.boolOf(vararg keys: String): Boolean? {
         for (key in keys) {
             val primitive = this[key] as? JsonPrimitive ?: continue
@@ -637,6 +721,12 @@ class BridgeClient(
             }
             dto.buckets
         },
+    )
+
+    suspend fun fetchSwarm(sessionId: String? = null): Result<SwarmSnapshot?> = executeGet(
+        path = "swarm",
+        queryParams = if (!sessionId.isNullOrBlank()) mapOf("sessionId" to sessionId) else emptyMap(),
+        parser = BridgeProtocol::parseSwarmResponse,
     )
 
     suspend fun startOAuthLogin(): Result<AuthLoginResponse> = withContext(ioDispatcher) {
