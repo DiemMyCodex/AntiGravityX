@@ -141,9 +141,10 @@ class AgxViewModel(
         val completedInBackground: Boolean = false,
     )
 
-    private data class PendingSwarmInstruction(
+    private data class PendingQueuedPrompt(
         val sessionId: String?,
-        val instruction: String,
+        val prompt: String,
+        val attachments: ImmutableList<ImageAttachment> = persistentListOf(),
     )
 
     private val sessionSnapshots = mutableMapOf<String, SessionSnapshot>()
@@ -152,7 +153,7 @@ class AgxViewModel(
     private var pendingDeltaSessionId: String = ""
     private var pendingDeltaMessageId: String = ""
     private var deltaFlushJob: Job? = null
-    private var pendingSwarmInstruction: PendingSwarmInstruction? = null
+    private val pendingQueuedPrompts = ArrayDeque<PendingQueuedPrompt>()
     private var runtimeBootstrapJob: Job? = null
 
     private fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
@@ -339,7 +340,7 @@ class AgxViewModel(
         val current = _uiState.value
         val prompt = current.composerText.trim()
         val attachments = current.pendingAttachments
-        if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
+        if (prompt.isEmpty() && attachments.isEmpty()) return
 
         val lowerPrompt = prompt.lowercase()
         if (attachments.isEmpty() && lowerPrompt == "/clear") {
@@ -365,30 +366,79 @@ class AgxViewModel(
             return
         }
 
+        if (current.turnState.isActive) {
+            enqueuePromptDuringActiveTurn(
+                prompt = prompt,
+                attachments = attachments,
+                clearComposer = true,
+            )
+            return
+        }
+
         dispatchPromptInternal(
             prompt = prompt,
             attachments = attachments,
             clearComposer = true,
+            appendUserMessage = true,
         )
+    }
+
+    private fun enqueuePromptDuringActiveTurn(
+        prompt: String,
+        attachments: ImmutableList<ImageAttachment> = persistentListOf(),
+        clearComposer: Boolean,
+    ) {
+        val current = _uiState.value
+        if (prompt.isEmpty() && attachments.isEmpty()) return
+
+        val userMsg = ChatMessage(
+            id = "user-${UUID.randomUUID()}",
+            role = MessageRole.USER,
+            text = prompt,
+            timestampMs = System.currentTimeMillis(),
+            attachments = attachments,
+        )
+        pendingQueuedPrompts.addLast(
+            PendingQueuedPrompt(
+                sessionId = current.activeSessionId,
+                prompt = prompt,
+                attachments = attachments,
+            ),
+        )
+        _uiState.update { state ->
+            val next = state.copy(
+                composerText = if (clearComposer) "" else state.composerText,
+                pendingAttachments = if (clearComposer) persistentListOf() else state.pendingAttachments,
+                messages = (state.messages + userMsg).toImmutableList(),
+                statusNotice = "Queued — will send right after current turn finishes.",
+            )
+            saveActiveSessionSnapshot(next)
+            next
+        }
     }
 
     private fun dispatchPromptInternal(
         prompt: String,
         attachments: ImmutableList<ImageAttachment> = persistentListOf(),
         clearComposer: Boolean,
+        appendUserMessage: Boolean = true,
     ) {
         val current = _uiState.value
         if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
 
         val lowerPrompt = prompt.lowercase()
         val now = System.currentTimeMillis()
-        val userMsg = ChatMessage(
-            id = "user-${UUID.randomUUID()}",
-            role = MessageRole.USER,
-            text = prompt,
-            timestampMs = now,
-            attachments = attachments,
-        )
+        val userMsg = if (appendUserMessage) {
+            ChatMessage(
+                id = "user-${UUID.randomUUID()}",
+                role = MessageRole.USER,
+                text = prompt,
+                timestampMs = now,
+                attachments = attachments,
+            )
+        } else {
+            null
+        }
         val assistantPlaceholder = ChatMessage(
             id = "asst-${UUID.randomUUID()}",
             role = MessageRole.ASSISTANT,
@@ -407,13 +457,18 @@ class AgxViewModel(
         }
 
         _uiState.update {
+            val appended = if (userMsg != null) {
+                it.messages + userMsg + assistantPlaceholder
+            } else {
+                it.messages + assistantPlaceholder
+            }
             val next = it.copy(
                 composerText = if (clearComposer) "" else it.composerText,
                 pendingAttachments = if (clearComposer) persistentListOf() else it.pendingAttachments,
                 sessionTitle = nextTitle,
                 turnState = TurnState.Thinking,
                 isSwarmStripDismissed = if (lowerPrompt.startsWith("/swarm ")) false else it.isSwarmStripDismissed,
-                messages = (it.messages + userMsg + assistantPlaceholder).toImmutableList(),
+                messages = appended.toImmutableList(),
             )
             saveActiveSessionSnapshot(next)
             next.copy(runningSessionIds = computeRunningSessionIds(next))
@@ -435,7 +490,7 @@ class AgxViewModel(
     }
 
     fun cancelTurn() {
-        pendingSwarmInstruction = null
+        pendingQueuedPrompts.clear()
         flushPendingDeltas()
         val sessionId = _uiState.value.activeSessionId
         viewModelScope.launch {
@@ -523,7 +578,7 @@ class AgxViewModel(
     }
 
     fun newConversation() {
-        pendingSwarmInstruction = null
+        pendingQueuedPrompts.clear()
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
@@ -559,7 +614,7 @@ class AgxViewModel(
         if (current.activeSessionId == session.sessionId && current.messages.isNotEmpty()) {
             return
         }
-        pendingSwarmInstruction = null
+        pendingQueuedPrompts.clear()
         saveActiveSessionSnapshot(current)
         val cached = sessionSnapshots[session.sessionId]
         val reuseLiveOrCompleted = cached != null && (cached.turnState.isActive || cached.completedInBackground)
@@ -607,7 +662,7 @@ class AgxViewModel(
     }
 
     fun resumeSession(session: SessionSummary) {
-        pendingSwarmInstruction = null
+        pendingQueuedPrompts.clear()
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
@@ -679,7 +734,7 @@ class AgxViewModel(
     }
 
     fun deleteSession(session: SessionSummary) {
-        pendingSwarmInstruction = null
+        pendingQueuedPrompts.clear()
         sessionSnapshots.remove(session.sessionId)
         val wasActive = _uiState.value.activeSessionId == session.sessionId
         _uiState.update { state ->
@@ -1220,19 +1275,17 @@ class AgxViewModel(
         if (cleaned.isEmpty()) return
         val current = _uiState.value
         if (current.turnState.isActive) {
-            pendingSwarmInstruction = PendingSwarmInstruction(
-                sessionId = current.activeSessionId,
-                instruction = cleaned,
+            enqueuePromptDuringActiveTurn(
+                prompt = cleaned,
+                attachments = persistentListOf(),
+                clearComposer = false,
             )
-            _uiState.update {
-                it.copy(statusNotice = "Coordinator busy — instruction queued for next turn.")
-            }
             return
         }
-        pendingSwarmInstruction = null
         dispatchPromptInternal(
             prompt = cleaned,
             clearComposer = false,
+            appendUserMessage = true,
         )
     }
 
@@ -1850,16 +1903,21 @@ class AgxViewModel(
                         }
                     }
                     if (!isSessionLoaded) {
-                        val queued = pendingSwarmInstruction
-                        if (queued != null) {
-                            val currentSid = _uiState.value.activeSessionId
-                            if (queued.sessionId == null || currentSid == null || queued.sessionId == currentSid) {
-                                pendingSwarmInstruction = null
-                                dispatchPromptInternal(
-                                    prompt = queued.instruction,
-                                    clearComposer = false,
-                                )
+                        val currentSid = _uiState.value.activeSessionId
+                        while (pendingQueuedPrompts.isNotEmpty()) {
+                            val nextQueued = pendingQueuedPrompts.first()
+                            if (nextQueued.sessionId != null && currentSid != null && nextQueued.sessionId != currentSid) {
+                                pendingQueuedPrompts.removeFirst()
+                                continue
                             }
+                            pendingQueuedPrompts.removeFirst()
+                            dispatchPromptInternal(
+                                prompt = nextQueued.prompt,
+                                attachments = nextQueued.attachments,
+                                clearComposer = false,
+                                appendUserMessage = false,
+                            )
+                            break
                         }
                     }
                 }

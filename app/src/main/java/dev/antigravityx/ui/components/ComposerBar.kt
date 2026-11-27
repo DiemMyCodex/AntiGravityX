@@ -179,9 +179,7 @@ fun ComposerBar(
     val latestOnSend by rememberUpdatedState(onSend)
 
     val isTyping = isFocused && text.isNotBlank()
-    val canSend = isSendEnabled &&
-        (text.isNotBlank() || pendingAttachments.isNotEmpty()) &&
-        !turnState.isActive
+    val canSend = isSendEnabled && (text.isNotBlank() || pendingAttachments.isNotEmpty())
     val latestCanSend by rememberUpdatedState(canSend)
 
     val isTypingSlash = text.startsWith("/") && !text.contains(' ') && !text.contains('\n')
@@ -408,7 +406,7 @@ fun ComposerBar(
                 ) {
                     if (textFieldState.text.isEmpty()) {
                         Text(
-                            text = "Ask Antigravity...",
+                            text = if (turnState.isActive) "Type to queue next message..." else "Ask Antigravity...",
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.textMuted,
                             maxLines = 1,
@@ -484,6 +482,15 @@ fun ComposerBar(
                         isQuotaLoading = isQuotaLoading,
                         onRefreshQuota = onRefreshQuota,
                     )
+
+                    if (turnState.isActive && canSend) {
+                        QueueSendButton(
+                            onClick = {
+                                attachMenuOpen = false
+                                onSend()
+                            },
+                        )
+                    }
 
                     SendStopButton(
                         isActive = turnState.isActive,
@@ -921,6 +928,59 @@ private fun ModelChip(
                     .graphicsLayer {
                         rotationZ = chevronRotation
                     },
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueSendButton(
+    onClick: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale = rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.88f,
+    )
+
+    Box(
+        modifier = Modifier
+            .size(width = 38.dp, height = 44.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .semantics {
+                contentDescription = "Queue next message"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(colors.accentPrimary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ArrowUpward,
+                contentDescription = null,
+                tint = colors.textOnAccent,
+                modifier = Modifier.size(19.dp),
             )
         }
     }
