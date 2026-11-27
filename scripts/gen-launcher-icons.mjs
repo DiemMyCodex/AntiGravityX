@@ -29,11 +29,33 @@ function hasRsvgConvert() {
   return probe.status === 0;
 }
 
-function assertValidPng(filePath) {
+function getPngDimensions(filePath) {
   const buf = readFileSync(filePath);
   if (buf.length < 24 || !buf.subarray(0, 8).equals(PNG_MAGIC)) {
-    throw new Error(`Invalid PNG generated at ${filePath}`);
+    throw new Error(`Invalid PNG at ${filePath}`);
   }
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
+
+function verifyAdaptiveIcons() {
+  for (const { bucket, size } of DENSITIES) {
+    const outFile = join(RES_DIR, bucket, 'ic_launcher_foreground.png');
+    if (!existsSync(outFile)) {
+      return false;
+    }
+    try {
+      const { width, height } = getPngDimensions(outFile);
+      if (width !== size || height !== size) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function buildTransparentAdaptiveSvg(svgRaw) {
@@ -85,7 +107,10 @@ function main() {
         copyFileSync(PNG_FALLBACK, outFile);
       }
 
-      assertValidPng(outFile);
+      const dims = getPngDimensions(outFile);
+      if (useRsvg && (dims.width !== size || dims.height !== size)) {
+        throw new Error(`Unexpected PNG dimensions at ${outFile}: ${dims.width}x${dims.height} != ${size}x${size}`);
+      }
     }
 
     const mode = useRsvg ? 'rsvg-convert (transparent adaptive SVG)' : 'staged fallback (antigravity-logo.png)';
@@ -95,6 +120,10 @@ function main() {
       rmSync(tempDir, { recursive: true, force: true });
     }
   }
+}
+
+if (process.argv.includes('--check')) {
+  process.exit(verifyAdaptiveIcons() ? 0 : 1);
 }
 
 main();

@@ -31,15 +31,8 @@ jobs:
 
       - name: Ensure adaptive launcher icons
         run: |
-          MISSING=0
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            if [ ! -s "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" ]; then
-              MISSING=1
-              break
-            fi
-          done
-          if [ "${MISSING}" -eq 0 ]; then
-            echo "All adaptive launcher icons present; skipping regeneration."
+          if node scripts/gen-launcher-icons.mjs --check; then
+            echo "All adaptive launcher icons match expected dimensions; skipping regeneration."
             exit 0
           fi
           if ! command -v rsvg-convert >/dev/null 2>&1; then
@@ -47,6 +40,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends librsvg2-bin
           fi
           node scripts/gen-launcher-icons.mjs
+          node scripts/gen-launcher-icons.mjs --check
 
       - name: Cache Android SDK 36 platform
         id: cache-sdk36
