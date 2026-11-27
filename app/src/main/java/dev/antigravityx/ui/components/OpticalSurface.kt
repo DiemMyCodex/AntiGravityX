@@ -872,6 +872,7 @@ fun OpticalSurface(
     pressedScale: Float = 0.985f,
     frostedBackdrop: Boolean = false,
     animateColors: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalAgxColors.current
@@ -1075,6 +1076,7 @@ fun OpticalSurface(
 
         Box(
             modifier = Modifier.padding(contentPadding),
+            contentAlignment = contentAlignment,
             content = content,
         )
     }
@@ -1092,6 +1094,7 @@ fun OpticalPill(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
     onClick: (() -> Unit)? = null,
     pressedScale: Float = 0.96f,
+    contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalAgxColors.current
@@ -1159,6 +1162,7 @@ fun OpticalPill(
             .then(clickableModifier)
             .border(width = 1.dp, color = animatedBorder, shape = pillShape)
             .padding(contentPadding),
+        contentAlignment = contentAlignment,
         content = content,
     )
 }

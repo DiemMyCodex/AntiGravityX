@@ -49,6 +49,7 @@ import dev.antigravityx.runtime.RootfsInstaller
 import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.screens.StatsRange
+import dev.antigravityx.ui.screens.clearAttachmentBitmapCache
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -106,6 +107,7 @@ data class AgxUiState(
     val statusNotice: String? = null,
     val isSubmittingAuthCode: Boolean = false,
     val authErrorMessage: String? = null,
+    val canCancelAuth: Boolean = false,
     val pendingAttachments: ImmutableList<ImageAttachment> = persistentListOf(),
     val quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
     val isQuotaLoading: Boolean = false,
@@ -144,6 +146,7 @@ class AgxViewModel(
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
     private val initialSelectedModelId = prefs.getString(KEY_SELECTED_MODEL_ID, "").orEmpty().trim()
     private val initialSelectedEffort = EffortLevel.fromWireValue(prefs.getString(KEY_SELECTED_EFFORT, null))
+    private val initialActiveSessionId = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty().trim()
 
     private val bridgeClient = BridgeClient(
         token = initialToken,
@@ -169,11 +172,29 @@ class AgxViewModel(
     @Volatile
     private var isRefreshingModels: Boolean = false
 
+    @Volatile
+    private var isManualOAuthPending: Boolean = false
+
+    private var wasAuthenticatedBeforeOAuth: Boolean = false
+
+    @Volatile
+    private var hasBootstrapped: Boolean = false
+
+    @Volatile
+    private var pendingRestoreSessionId: String? = initialActiveSessionId.ifBlank { null }
+
     private fun persistSelectedModel(modelId: String, effort: EffortLevel) {
         prefs.edit()
             .putString(KEY_SELECTED_MODEL_ID, modelId.trim())
             .putString(KEY_SELECTED_EFFORT, effort.wireValue)
             .apply()
+    }
+
+    private fun persistActiveSessionId(sessionId: String?) {
+        val cleaned = sessionId?.trim().orEmpty()
+        prefs.edit().apply {
+            if (cleaned.isEmpty()) remove(KEY_ACTIVE_SESSION_ID) else putString(KEY_ACTIVE_SESSION_ID, cleaned)
+        }.apply()
     }
 
     private data class SessionSnapshot(
@@ -269,6 +290,7 @@ class AgxViewModel(
         viewModelScope.launch {
             AgxRuntimeService.daemonState.collect { daemon ->
                 var shouldDisconnect = false
+                var shouldReconnectWs = false
                 _uiState.update { state ->
                     val canSurfaceRuntimeError =
                         state.connectionState is ConnectionState.StartingRuntime ||
@@ -283,6 +305,13 @@ class AgxViewModel(
                             ConnectionState.Disconnected
                         else -> state.connectionState
                     }
+                    if (!externalBridgeOverride &&
+                        daemon is DaemonState.Running &&
+                        (nextConnection is ConnectionState.Disconnected ||
+                            (nextConnection is ConnectionState.Error && nextConnection.code != "unauthorized"))
+                    ) {
+                        shouldReconnectWs = true
+                    }
                     state.copy(
                         daemonState = daemon,
                         connectionState = nextConnection,
@@ -290,6 +319,8 @@ class AgxViewModel(
                 }
                 if (shouldDisconnect) {
                     bridgeClient.disconnect()
+                } else if (shouldReconnectWs && bridgeClient.connectionState.value !is ConnectionState.Ready) {
+                    bridgeClient.connectWebSocket()
                 }
             }
         }
@@ -678,6 +709,8 @@ class AgxViewModel(
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
+        pendingRestoreSessionId = null
+        persistActiveSessionId(null)
         _uiState.update {
             val next = it.copy(
                 activeSessionId = null,
@@ -712,6 +745,8 @@ class AgxViewModel(
         }
         pendingQueuedPrompts.clear()
         saveActiveSessionSnapshot(current)
+        pendingRestoreSessionId = null
+        persistActiveSessionId(session.sessionId)
         val cached = sessionSnapshots[session.sessionId]
         val reuseLiveOrCompleted = cached != null && (cached.turnState.isActive || cached.completedInBackground)
         _uiState.update {
@@ -770,6 +805,8 @@ class AgxViewModel(
         flushPendingDeltas()
         val current = _uiState.value
         saveActiveSessionSnapshot(current)
+        pendingRestoreSessionId = null
+        persistActiveSessionId(session.sessionId)
         val cached = sessionSnapshots[session.sessionId]
         if (cached != null && cached.turnState.isActive) {
             selectSession(session)
@@ -849,6 +886,10 @@ class AgxViewModel(
         pendingQueuedPrompts.clear()
         sessionSnapshots.remove(session.sessionId)
         val wasActive = _uiState.value.activeSessionId == session.sessionId
+        if (wasActive) {
+            pendingRestoreSessionId = null
+            persistActiveSessionId(null)
+        }
         _uiState.update { state ->
             val remaining = state.sessions.filterNot { it.sessionId == session.sessionId }.toImmutableList()
             val next = if (wasActive) {
@@ -943,6 +984,15 @@ class AgxViewModel(
     }
 
     fun bootstrapRuntime(context: Context) {
+        val currentState = _uiState.value
+        val daemonRunning = AgxRuntimeService.daemonState.value is DaemonState.Running
+        if (hasBootstrapped && isManualOAuthPending && currentState.connectionState is ConnectionState.AuthRequired) {
+            return
+        }
+        if (hasBootstrapped && daemonRunning && currentState.connectionState is ConnectionState.Ready && currentState.hasBridgeToken) {
+            return
+        }
+        hasBootstrapped = true
         val appContext = context.applicationContext
         externalBridgeOverride = false
         val embeddedPort = AgxRuntimeService.activePort.value
@@ -1032,9 +1082,11 @@ class AgxViewModel(
                     }
                 }
                 conn is ConnectionState.AuthRequired -> {
-                    val health = bridgeClient.fetchHealth().getOrNull()
-                    if (health?.authenticated == true) {
-                        bootstrapBridge()
+                    if (!isManualOAuthPending) {
+                        val health = bridgeClient.fetchHealth().getOrNull()
+                        if (health?.authenticated == true) {
+                            bootstrapBridge()
+                        }
                     }
                 }
             }
@@ -1062,6 +1114,7 @@ class AgxViewModel(
 
     fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            clearAttachmentBitmapCache()
             trimInactiveSnapshots(keepMaxInactive = if (isAppInBackground) 0 else 2)
         }
     }
@@ -1254,11 +1307,15 @@ class AgxViewModel(
     fun stopEmbeddedRuntime(context: Context) {
         val appContext = context.applicationContext
         runtimeBootstrapJob?.cancel()
+        isManualOAuthPending = false
+        wasAuthenticatedBeforeOAuth = false
         bridgeClient.disconnect()
         AgxRuntimeService.stopBridge(appContext)
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Disconnected,
+                canCancelAuth = false,
+                authErrorMessage = null,
                 statusNotice = "Embedded runtime stopped.",
             )
         }
@@ -1368,16 +1425,25 @@ class AgxViewModel(
 
     fun signInWithGoogle(context: Context, urlOverride: String? = null) {
         viewModelScope.launch {
+            isManualOAuthPending = true
+            val wasAuthed = wasAuthenticatedBeforeOAuth ||
+                (_uiState.value.healthStatus?.authenticated == true && _uiState.value.connectionState is ConnectionState.Ready)
+            wasAuthenticatedBeforeOAuth = wasAuthed
             _uiState.update { it.copy(authErrorMessage = null) }
-            val targetUrl = urlOverride?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
-                ?: run {
-                    val response = bridgeClient.startOAuthLogin().getOrNull()
-                    response?.url?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
-                }
+            val forceFreshLogin = urlOverride.isNullOrBlank()
+            val targetUrl = if (!forceFreshLogin) {
+                urlOverride?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
+            } else {
+                val response = bridgeClient.startOAuthLogin(force = true).getOrNull()
+                response?.url?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
+            } ?: urlOverride?.takeIf { OAuthTabHelper.isValidOAuthUrl(it) }
 
             if (targetUrl == null) {
+                isManualOAuthPending = false
+                wasAuthenticatedBeforeOAuth = false
                 _uiState.update {
                     it.copy(
+                        canCancelAuth = false,
                         statusNotice = "Could not obtain Google OAuth URL from local bridge. Confirm agy is installed and bridge token is set.",
                     )
                 }
@@ -1391,17 +1457,44 @@ class AgxViewModel(
                     _uiState.update {
                         it.copy(
                             connectionState = ConnectionState.AuthRequired(targetUrl),
-                            statusNotice = "Copy the code from Google, return here, and paste it below.",
+                            canCancelAuth = wasAuthed,
+                            statusNotice = "Copy the code from browser, return here, and paste it below.",
                         )
                     }
                 }
                 is OAuthTabHelper.OAuthLaunchResult.InvalidUrl -> {
-                    _uiState.update { it.copy(statusNotice = result.reason) }
+                    isManualOAuthPending = false
+                    wasAuthenticatedBeforeOAuth = false
+                    _uiState.update { it.copy(canCancelAuth = false, statusNotice = result.reason) }
                 }
                 is OAuthTabHelper.OAuthLaunchResult.Failed -> {
-                    _uiState.update { it.copy(statusNotice = result.reason) }
+                    isManualOAuthPending = false
+                    wasAuthenticatedBeforeOAuth = false
+                    _uiState.update { it.copy(canCancelAuth = false, statusNotice = result.reason) }
                 }
             }
+        }
+    }
+
+    fun cancelManualOAuth() {
+        val wasAuthed = wasAuthenticatedBeforeOAuth
+        isManualOAuthPending = false
+        wasAuthenticatedBeforeOAuth = false
+        viewModelScope.launch {
+            bridgeClient.cancelOAuthLogin()
+        }
+        _uiState.update { state ->
+            state.copy(
+                canCancelAuth = false,
+                authErrorMessage = null,
+                isSubmittingAuthCode = false,
+                connectionState = if (wasAuthed || state.healthStatus?.authenticated == true) {
+                    ConnectionState.Ready
+                } else {
+                    state.connectionState
+                },
+                statusNotice = "Re-authentication cancelled.",
+            )
         }
     }
 
@@ -1424,10 +1517,13 @@ class AgxViewModel(
             val result = bridgeClient.submitOAuthCode(cleaned)
             val response = result.getOrNull()
             if (response != null && response.ok) {
+                isManualOAuthPending = false
+                wasAuthenticatedBeforeOAuth = false
                 _uiState.update { state ->
                     state.copy(
                         isSubmittingAuthCode = false,
                         authErrorMessage = null,
+                        canCancelAuth = false,
                         healthStatus = (state.healthStatus ?: HealthStatus()).copy(
                             ok = true,
                             authenticated = true,
@@ -1716,12 +1812,12 @@ class AgxViewModel(
         viewModelScope.launch {
             bridgeClient.connectionState.collect { nextState ->
                 _uiState.update { current ->
-                    val effectiveState = if (
-                        nextState is ConnectionState.Ready &&
-                        current.healthStatus != null &&
-                        !current.healthStatus.authenticated &&
-                        current.connectionState is ConnectionState.AuthRequired
-                    ) {
+                    val keepAuthPrompt =
+                        current.connectionState is ConnectionState.AuthRequired &&
+                            nextState is ConnectionState.Ready &&
+                            (isManualOAuthPending ||
+                                (current.healthStatus != null && !current.healthStatus.authenticated))
+                    val effectiveState = if (keepAuthPrompt) {
                         current.connectionState
                     } else {
                         nextState
@@ -1730,6 +1826,24 @@ class AgxViewModel(
                 }
                 if (nextState is ConnectionState.Ready) {
                     val currentState = _uiState.value
+                    val restoreSid = pendingRestoreSessionId
+                    if (!restoreSid.isNullOrBlank() && currentState.activeSessionId.isNullOrBlank()) {
+                        pendingRestoreSessionId = null
+                        val lockedModel = if (userLockedModel) {
+                            currentState.selectedModel?.id ?: currentState.selectedModelId.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                        val lockedEffort = if (userLockedModel) currentState.selectedEffort else null
+                        launch {
+                            bridgeClient.loadSession(
+                                sessionId = restoreSid,
+                                cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() },
+                                modelId = lockedModel,
+                                effort = lockedEffort,
+                            )
+                        }
+                    }
                     launch {
                         bridgeClient.listSessions(cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() })
                     }
@@ -1921,6 +2035,7 @@ class AgxViewModel(
 
         when (event) {
             is BridgeEvent.StateSync -> {
+                var sessionToRebind: Pair<String, Boolean>? = null
                 _uiState.update { state ->
                     val updatedHealth = (state.healthStatus ?: HealthStatus()).copy(
                         ok = true,
@@ -1932,6 +2047,14 @@ class AgxViewModel(
                         event.sessionId
                     } else {
                         state.activeSessionId
+                    }
+                    if (!nextSessionId.isNullOrBlank()) {
+                        persistActiveSessionId(nextSessionId)
+                        pendingRestoreSessionId = null
+                    }
+                    val bridgeLostSession = !state.activeSessionId.isNullOrBlank() && event.sessionId.isNullOrBlank()
+                    if (bridgeLostSession && !state.turnState.isActive) {
+                        sessionToRebind = state.activeSessionId!! to state.messages.isEmpty()
                     }
                     val matchedTitle = nextSessions.firstOrNull { it.sessionId == nextSessionId }?.title
                     val lockedId = state.selectedModelId
@@ -1960,6 +2083,17 @@ class AgxViewModel(
                     } else {
                         state.orchestratorConfig
                     }
+                    val keepManualAuth = isManualOAuthPending && state.connectionState is ConnectionState.AuthRequired
+                    val nextConn = when {
+                        keepManualAuth -> state.connectionState
+                        event.authenticated -> ConnectionState.Ready
+                        else -> state.connectionState
+                    }
+                    val cleanedMessages = if (bridgeLostSession) {
+                        finishStreamingMessage(state.messages)
+                    } else {
+                        state.messages
+                    }
                     state.copy(
                         healthStatus = updatedHealth,
                         activeSessionId = nextSessionId,
@@ -1971,15 +2105,44 @@ class AgxViewModel(
                         sessions = nextSessions,
                         availableCommands = nextCommands,
                         sessionTitle = matchedTitle?.ifBlank { state.sessionTitle } ?: state.sessionTitle,
-                        connectionState = if (event.authenticated) ConnectionState.Ready else state.connectionState,
+                        connectionState = nextConn,
+                        messages = cleanedMessages,
                     )
                 }
-                if (!event.authenticated) {
+                val rebindTarget = sessionToRebind
+                if (rebindTarget != null) {
+                    val (rebindId, shouldReplay) = rebindTarget
+                    val current = _uiState.value
+                    val lockedModel = if (userLockedModel) {
+                        current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    val lockedEffort = if (userLockedModel) current.selectedEffort else null
+                    viewModelScope.launch {
+                        if (shouldReplay) {
+                            bridgeClient.loadSession(
+                                sessionId = rebindId,
+                                cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
+                                modelId = lockedModel,
+                                effort = lockedEffort,
+                            )
+                        } else {
+                            bridgeClient.resumeSession(
+                                sessionId = rebindId,
+                                cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
+                                modelId = lockedModel,
+                                effort = lockedEffort,
+                            )
+                        }
+                    }
+                }
+                if (!event.authenticated && !(isManualOAuthPending && _uiState.value.connectionState is ConnectionState.AuthRequired)) {
                     viewModelScope.launch {
                         val url = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
                         _uiState.update { it.copy(connectionState = ConnectionState.AuthRequired(url)) }
                     }
-                } else if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                } else if (event.authenticated && _uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
                     viewModelScope.launch {
                         refreshQuotaInternal()
                     }
@@ -2112,19 +2275,20 @@ class AgxViewModel(
             is BridgeEvent.ThoughtDelta, is BridgeEvent.TextDelta -> Unit
 
             is BridgeEvent.ToolCall -> {
+                val cappedItem = event.item.copy(output = capStoredToolOutput(event.item.output))
                 val activeId = _uiState.value.activeSessionId
                 val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
                 if (isBackground) {
                     updateBackgroundSession(event.sessionId) { snap ->
                         val nextMessages = mutateActiveAssistant(snap.messages, "") { msg ->
-                            msg.copy(toolCalls = upsertToolCall(msg.toolCalls, event.item), isStreaming = true)
+                            msg.copy(toolCalls = upsertToolCall(msg.toolCalls, cappedItem), isStreaming = true)
                         }
                         snap.copy(messages = nextMessages, turnState = TurnState.Thinking, completedInBackground = false)
                     }
                 } else {
                     _uiState.update { state ->
                         val nextMessages = mutateActiveAssistant(state.messages, "") { msg ->
-                            val updatedTools = upsertToolCall(msg.toolCalls, event.item)
+                            val updatedTools = upsertToolCall(msg.toolCalls, cappedItem)
                             msg.copy(toolCalls = updatedTools, isStreaming = true)
                         }
                         val next = state.copy(
@@ -2139,13 +2303,14 @@ class AgxViewModel(
             }
 
             is BridgeEvent.ToolResult -> {
+                val cappedOutput = capStoredToolOutput(event.output)
                 fun patchTools(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
                     mutateActiveAssistant(list, "") { msg ->
                         val index = msg.toolCalls.indexOfFirst { it.callId == event.callId }
                         val updatedTools = if (index >= 0) {
                             val existing = msg.toolCalls[index]
                             val patched = existing.copy(
-                                output = event.output.ifBlank { existing.output },
+                                output = cappedOutput.ifBlank { existing.output },
                                 diff = event.diff ?: existing.diff,
                                 status = event.status,
                                 isError = event.isError,
@@ -2156,7 +2321,7 @@ class AgxViewModel(
                                 msg.toolCalls + ToolCallItem(
                                     callId = event.callId.ifBlank { "tool-${UUID.randomUUID()}" },
                                     name = "tool",
-                                    output = event.output,
+                                    output = cappedOutput,
                                     diff = event.diff,
                                     status = event.status,
                                     isError = event.isError,
@@ -2340,6 +2505,32 @@ class AgxViewModel(
                         sessions = event.sessions,
                         sessionTitle = matchedTitle?.ifBlank { state.sessionTitle } ?: state.sessionTitle,
                     )
+                }
+            }
+
+            is BridgeEvent.AuthCompleted -> {
+                isManualOAuthPending = false
+                wasAuthenticatedBeforeOAuth = false
+                _uiState.update { state ->
+                    state.copy(
+                        isSubmittingAuthCode = false,
+                        authErrorMessage = null,
+                        canCancelAuth = false,
+                        healthStatus = (state.healthStatus ?: HealthStatus()).copy(
+                            ok = true,
+                            authenticated = event.authenticated,
+                        ),
+                        connectionState = if (event.authenticated) ConnectionState.Ready else state.connectionState,
+                        statusNotice = if (event.authenticated) "Google sign-in completed." else state.statusNotice,
+                    )
+                }
+                if (event.authenticated) {
+                    viewModelScope.launch {
+                        bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
+                    }
+                    viewModelScope.launch { refreshModelsInternal() }
+                    viewModelScope.launch { refreshStatsInternal(_uiState.value.selectedStatsRange) }
+                    viewModelScope.launch { refreshQuotaInternal(forceRefresh = true) }
                 }
             }
 
@@ -2678,6 +2869,12 @@ class AgxViewModel(
         }.getOrDefault(bitmap)
     }
 
+    private fun capStoredToolOutput(raw: String): String {
+        if (raw.length <= MAX_STORED_TOOL_OUTPUT_CHARS) return raw
+        val omitted = raw.length - MAX_STORED_TOOL_OUTPUT_CHARS
+        return raw.take(MAX_STORED_TOOL_OUTPUT_CHARS) + "\n...[truncated $omitted chars]"
+    }
+
     companion object {
         private const val PREFS_NAME = "agx_prefs"
         private const val KEY_THEME_PRESET = "theme_preset"
@@ -2686,6 +2883,8 @@ class AgxViewModel(
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
         private const val KEY_SELECTED_MODEL_ID = "selected_model_id"
         private const val KEY_SELECTED_EFFORT = "selected_effort"
+        private const val KEY_ACTIVE_SESSION_ID = "active_session_id"
+        private const val MAX_STORED_TOOL_OUTPUT_CHARS = 24_000
         private const val MAX_PENDING_ATTACHMENTS = 5
         private const val MAX_IMAGE_DIMENSION_PX = 1280
         private const val IMAGE_JPEG_QUALITY = 80

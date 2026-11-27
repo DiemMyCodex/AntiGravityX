@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -1036,12 +1037,14 @@ internal fun CodeBlock(
             .horizontalScroll(rememberScrollState())
             .padding(AgxSpacing.sm),
     ) {
-        Text(
-            text = text,
-            style = AgxTextStyles.codeBlock,
-            color = if (textColor == Color.Unspecified) colors.textPrimary else textColor,
-            softWrap = false,
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                style = AgxTextStyles.codeBlock,
+                color = if (textColor == Color.Unspecified) colors.textPrimary else textColor,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -1065,12 +1068,14 @@ internal fun DiffText(
             .horizontalScroll(rememberScrollState())
             .padding(AgxSpacing.sm),
     ) {
-        Text(
-            text = annotated,
-            style = AgxTextStyles.codeBlock,
-            color = colors.textPrimary,
-            softWrap = false,
-        )
+        SelectionContainer {
+            Text(
+                text = annotated,
+                style = AgxTextStyles.codeBlock,
+                color = colors.textPrimary,
+                softWrap = false,
+            )
+        }
     }
 }
 

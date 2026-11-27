@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -420,6 +422,7 @@ fun SwarmBoardSheet(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             color = textColor,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                         )
                     }
@@ -545,19 +548,23 @@ private fun SwarmOverviewTab(
                         color = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
                     )
                     if (swarm.goalTitle.isNotBlank()) {
-                        Text(
-                            text = swarm.goalTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary,
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = swarm.goalTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                            )
+                        }
                     }
                     if (swarm.goalLine.isNotBlank()) {
-                        Text(
-                            text = swarm.goalLine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = swarm.goalLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                 }
             }
@@ -645,6 +652,7 @@ private fun SwarmMemberCard(member: SwarmMember) {
                             .clip(RoundedCornerShape(AgxRadius.pill))
                             .background(colors.accentPrimary.copy(alpha = 0.16f))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Lead",
@@ -678,6 +686,7 @@ private fun SwarmMemberCard(member: SwarmMember) {
                 .clip(RoundedCornerShape(AgxRadius.pill))
                 .background(stateBg)
                 .padding(horizontal = 8.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = stateLabel,
@@ -732,6 +741,7 @@ private fun SwarmThreadCard(thread: SwarmThread) {
                             .background(colors.surfaceGlassElevated)
                             .border(1.dp, colors.borderHairline, RoundedCornerShape(AgxRadius.pill))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "@$workerName",
@@ -821,6 +831,7 @@ private fun SwarmMessagesTab(
                                     .clip(RoundedCornerShape(AgxRadius.pill))
                                     .background(colors.surfaceSubtle)
                                     .padding(horizontal = 6.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = msg.kind,
@@ -857,11 +868,13 @@ private fun SwarmMessagesTab(
                     }
                 }
 
-                Text(
-                    text = styled,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
+                SelectionContainer {
+                    Text(
+                        text = styled,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
             }
         }
     }

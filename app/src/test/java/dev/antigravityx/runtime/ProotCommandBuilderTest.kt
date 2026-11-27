@@ -66,6 +66,8 @@ class ProotCommandBuilderTest {
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "MALLOC_ARENA_MAX=2",
+            "UV_THREADPOOL_SIZE=4",
             "AGX_BRIDGE_PORT=47292",
             "AGX_CWD=/root/workspaces",
             "AGX_TOKEN_PATH=/root/.gemini/antigravityx/bridge.token",

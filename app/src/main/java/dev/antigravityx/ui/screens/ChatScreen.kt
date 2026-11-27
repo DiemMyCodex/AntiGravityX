@@ -68,6 +68,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -130,6 +131,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -240,7 +242,9 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     isSubmittingAuthCode: Boolean = false,
     authErrorMessage: String? = null,
+    canCancelAuth: Boolean = false,
     onSubmitAuthCode: (String) -> Unit = {},
+    onCancelAuth: () -> Unit = {},
     availableCommands: ImmutableList<SlashCommand> = DEFAULT_SLASH_COMMANDS,
     isStatsLoading: Boolean = false,
     wallpaperOpacity: Float = 1f,
@@ -431,7 +435,9 @@ fun ChatScreen(
                         onRetryConnection = onRetryConnection,
                         isSubmittingAuthCode = isSubmittingAuthCode,
                         authErrorMessage = authErrorMessage,
+                        canCancelAuth = canCancelAuth,
                         onSubmitAuthCode = onSubmitAuthCode,
+                        onCancelAuth = onCancelAuth,
                         modifier = Modifier.padding(
                             horizontal = AgxSpacing.md,
                             vertical = AgxSpacing.xs,
@@ -666,7 +672,9 @@ private fun ConnectionBanner(
     onRetryConnection: () -> Unit,
     isSubmittingAuthCode: Boolean = false,
     authErrorMessage: String? = null,
+    canCancelAuth: Boolean = false,
     onSubmitAuthCode: (String) -> Unit = {},
+    onCancelAuth: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
@@ -791,6 +799,7 @@ private fun ConnectionBanner(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textOnAccent,
                         maxLines = 1,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -831,19 +840,40 @@ private fun ConnectionBanner(
                 )
 
                 if (!authErrorMessage.isNullOrBlank()) {
-                    Text(
-                        text = authErrorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = authErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                 ) {
+                    if (canCancelAuth) {
+                        OpticalPill(
+                            modifier = Modifier.defaultMinSize(minHeight = AgxSpacing.minTapTarget),
+                            containerColor = colors.surfaceSubtle,
+                            borderColor = colors.borderHairline,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            onClick = {
+                                if (!isSubmittingAuthCode) onCancelAuth()
+                            },
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                     OpticalPill(
                         modifier = Modifier
                             .weight(1f)
@@ -907,6 +937,7 @@ private fun ConnectionBanner(
                             fontWeight = FontWeight.SemiBold,
                             color = if (canSubmit) colors.textOnAccent else colors.textMuted,
                             maxLines = 1,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -1509,6 +1540,7 @@ private fun ScrollToBottomPill(
         frostedBackdrop = true,
         containerColor = containerColor,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1581,11 +1613,13 @@ private fun UserMessageBubble(
                     }
                 }
                 if (text.isNotBlank()) {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textPrimary,
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textPrimary,
+                        )
+                    }
                 }
             }
         }
@@ -1834,6 +1868,10 @@ private val GREETING_EFFORT_PAREN_REGEX = Regex(
 
 private val AttachmentBitmapCache = LruCache<String, ImageBitmap>(32)
 
+internal fun clearAttachmentBitmapCache() {
+    AttachmentBitmapCache.evictAll()
+}
+
 private fun decodeAttachmentBitmapCached(
     attachmentId: String,
     base64Data: String,
@@ -1877,11 +1915,13 @@ private fun SystemMessageNotice(
             )
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isError) colors.error else colors.textSecondary,
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isError) colors.error else colors.textSecondary,
+            )
+        }
     }
 }
 
@@ -2040,16 +2080,18 @@ private fun CollapsibleThoughtBlock(
                 enter = enterTransition,
                 exit = exitTransition,
             ) {
-                Text(
-                    text = thought,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(
-                        start = AgxSpacing.md,
-                        end = AgxSpacing.md,
-                        bottom = AgxSpacing.md,
-                    ),
-                )
+                SelectionContainer {
+                    Text(
+                        text = thought,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(
+                            start = AgxSpacing.md,
+                            end = AgxSpacing.md,
+                            bottom = AgxSpacing.md,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2083,11 +2125,13 @@ private fun StreamingTextLeaf(
         elevation = 0.dp,
         contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
     ) {
-        MarkdownText(
-            text = text,
-            isError = isError,
-            isStreaming = isStreaming,
-        )
+        SelectionContainer {
+            MarkdownText(
+                text = text,
+                isError = isError,
+                isStreaming = isStreaming,
+            )
+        }
     }
 }
 

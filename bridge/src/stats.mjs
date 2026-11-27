@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 
 export const DEFAULT_BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
 export const TOKENS_PER_BOOK = 38_900;
@@ -194,80 +196,87 @@ export async function aggregateStats(options = {}) {
   const modelUsage = new Map();
 
   for (const filePath of files) {
-    let rawContent;
-    let fallbackDateStr = null;
+    let stat;
     try {
-      const [content, stat] = await Promise.all([
-        fs.readFile(filePath, 'utf8'),
-        fs.stat(filePath),
-      ]);
-      rawContent = content;
-      fallbackDateStr = formatUtcDate(stat.mtime);
+      stat = await fs.stat(filePath);
     } catch {
+      continue;
+    }
+    const fallbackDateStr = formatUtcDate(stat.mtime);
+    if (cutoffDateStr && fallbackDateStr < cutoffDateStr) {
       continue;
     }
 
     let conversationMatched = false;
-    const lines = rawContent.split('\n');
+    const rl = readline.createInterface({
+      input: createReadStream(filePath, { encoding: 'utf8' }),
+      crlfDelay: Infinity,
+    });
 
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
+    try {
+      for await (const rawLine of rl) {
+        const line = rawLine.trim();
+        if (!line) continue;
 
-      let rec;
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        continue;
+        let rec;
+        try {
+          rec = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (!rec || typeof rec !== 'object') continue;
+
+        const parsedDate = parseTimestamp(rec.created_at ?? rec.createdAt ?? rec.timestamp ?? rec.time);
+        const dateStr = parsedDate ? formatUtcDate(parsedDate) : fallbackDateStr;
+
+        if (cutoffDateStr && dateStr && dateStr < cutoffDateStr) {
+          continue;
+        }
+
+        const usage = rec.usage && typeof rec.usage === 'object' ? rec.usage : null;
+        const inputTokens = firstNumber(rec.input_tokens, rec.inputTokens, usage?.input_tokens, usage?.inputTokens);
+        const cacheReadTokens = firstNumber(
+          rec.cache_read_tokens,
+          rec.cacheReadTokens,
+          usage?.cache_read_tokens,
+          usage?.cacheReadTokens,
+        );
+        const outputTokens = firstNumber(rec.output_tokens, rec.outputTokens, usage?.output_tokens, usage?.outputTokens);
+        const explicitTotal = firstNumber(rec.total_tokens, rec.totalTokens, usage?.total_tokens, usage?.totalTokens);
+        const recordTokens = explicitTotal > 0 ? explicitTotal : inputTokens + cacheReadTokens + outputTokens;
+
+        const countsAsMessage = isMessageRecord(rec, recordTokens);
+        if (!countsAsMessage && recordTokens === 0) {
+          continue;
+        }
+
+        conversationMatched = true;
+        if (countsAsMessage) {
+          messages += 1;
+        }
+
+        totalInputTokens += inputTokens;
+        totalCacheReadTokens += cacheReadTokens;
+        totalOutputTokens += outputTokens;
+        totalTokens += recordTokens;
+
+        if (dateStr) {
+          dailyTokens.set(dateStr, (dailyTokens.get(dateStr) ?? 0) + recordTokens);
+          activeDaySet.add(dateStr);
+        }
+
+        const modelName = typeof rec.model === 'string' ? rec.model.trim() : '';
+        if (modelName) {
+          const entry = modelUsage.get(modelName) ?? { count: 0, tokens: 0 };
+          entry.count += 1;
+          entry.tokens += recordTokens;
+          modelUsage.set(modelName, entry);
+        }
       }
-      if (!rec || typeof rec !== 'object') continue;
-
-      const parsedDate = parseTimestamp(rec.created_at ?? rec.createdAt ?? rec.timestamp ?? rec.time);
-      const dateStr = parsedDate ? formatUtcDate(parsedDate) : fallbackDateStr;
-
-      if (cutoffDateStr && dateStr && dateStr < cutoffDateStr) {
-        continue;
-      }
-
-      const usage = rec.usage && typeof rec.usage === 'object' ? rec.usage : null;
-      const inputTokens = firstNumber(rec.input_tokens, rec.inputTokens, usage?.input_tokens, usage?.inputTokens);
-      const cacheReadTokens = firstNumber(
-        rec.cache_read_tokens,
-        rec.cacheReadTokens,
-        usage?.cache_read_tokens,
-        usage?.cacheReadTokens,
-      );
-      const outputTokens = firstNumber(rec.output_tokens, rec.outputTokens, usage?.output_tokens, usage?.outputTokens);
-      const explicitTotal = firstNumber(rec.total_tokens, rec.totalTokens, usage?.total_tokens, usage?.totalTokens);
-      const recordTokens = explicitTotal > 0 ? explicitTotal : inputTokens + cacheReadTokens + outputTokens;
-
-      const countsAsMessage = isMessageRecord(rec, recordTokens);
-      if (!countsAsMessage && recordTokens === 0) {
-        continue;
-      }
-
-      conversationMatched = true;
-      if (countsAsMessage) {
-        messages += 1;
-      }
-
-      totalInputTokens += inputTokens;
-      totalCacheReadTokens += cacheReadTokens;
-      totalOutputTokens += outputTokens;
-      totalTokens += recordTokens;
-
-      if (dateStr) {
-        dailyTokens.set(dateStr, (dailyTokens.get(dateStr) ?? 0) + recordTokens);
-        activeDaySet.add(dateStr);
-      }
-
-      const modelName = typeof rec.model === 'string' ? rec.model.trim() : '';
-      if (modelName) {
-        const entry = modelUsage.get(modelName) ?? { count: 0, tokens: 0 };
-        entry.count += 1;
-        entry.tokens += recordTokens;
-        modelUsage.set(modelName, entry);
-      }
+    } catch {
+      continue;
+    } finally {
+      rl.close();
     }
 
     if (conversationMatched) {

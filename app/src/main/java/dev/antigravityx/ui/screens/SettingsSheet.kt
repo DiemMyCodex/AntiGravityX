@@ -814,7 +814,7 @@ fun SettingsSheet(
                             icon = Icons.Rounded.Lock,
                             iconTint = colors.accentSecondary,
                             title = "Re-authenticate Google OAuth",
-                            subtitle = "Launch official agy acp --login in Chrome Custom Tabs",
+                            subtitle = "Launch official agy acp --login in external browser",
                             onClick = onReauthenticateOAuth,
                         )
 
@@ -1106,6 +1106,7 @@ private fun OpticalOpacitySliderRow(
                     .background(colors.accentPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.12f))
                     .border(1.dp, colors.accentPrimary.copy(alpha = 0.40f), badgeShape)
                     .padding(horizontal = 9.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "$percent%",

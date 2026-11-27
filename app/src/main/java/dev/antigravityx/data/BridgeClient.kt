@@ -299,6 +299,9 @@ object BridgeProtocol {
             "quota.updated" -> BridgeEvent.QuotaUpdated(
                 buckets = parseQuotaBuckets(body["buckets"] ?: root["buckets"]),
             )
+            "auth.completed" -> BridgeEvent.AuthCompleted(
+                authenticated = body.boolOf("authenticated") ?: true,
+            )
             "error" -> BridgeEvent.BridgeError(
                 code = body.stringOf("code") ?: root.stringOf("code") ?: "bridge_error",
                 message = redactSecrets(body.stringOf("message", "error") ?: root.stringOf("message") ?: "Unknown bridge error"),
@@ -776,10 +779,11 @@ class BridgeClient(
         parser = BridgeProtocol::parseSwarmResponse,
     )
 
-    suspend fun startOAuthLogin(): Result<AuthLoginResponse> = withContext(ioDispatcher) {
+    suspend fun startOAuthLogin(force: Boolean = false): Result<AuthLoginResponse> = withContext(ioDispatcher) {
         runCatching {
+            val payload = if (force) """{"force":true}""" else "{}"
             val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/login"))
-                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             baseHttpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
@@ -787,6 +791,19 @@ class BridgeClient(
                     throw IOException("Bridge HTTP ${response.code} on /auth/login")
                 }
                 BridgeProtocol.parseAuthLogin(body)
+            }
+        }.recoverCatching { throw sanitizeThrowable(it) }
+    }
+
+    suspend fun cancelOAuthLogin(): Result<Unit> = withContext(ioDispatcher) {
+        runCatching {
+            val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/cancel"))
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            baseHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful && response.code != 404) {
+                    throw IOException("Bridge HTTP ${response.code} on /auth/cancel")
+                }
             }
         }.recoverCatching { throw sanitizeThrowable(it) }
     }

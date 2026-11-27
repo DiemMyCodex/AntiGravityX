@@ -512,6 +512,11 @@ sealed interface BridgeEvent {
     ) : BridgeEvent
 
     @Immutable
+    data class AuthCompleted(
+        val authenticated: Boolean = true,
+    ) : BridgeEvent
+
+    @Immutable
     data class BridgeError(
         val code: String = "bridge_error",
         val message: String,

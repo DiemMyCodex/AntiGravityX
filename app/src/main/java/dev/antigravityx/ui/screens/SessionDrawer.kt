@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
@@ -924,12 +925,14 @@ private fun EmptySessionsPlaceholder(
             text = "No sessions yet",
             style = MaterialTheme.typography.titleSmall,
             color = colors.textPrimary,
+            textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(AgxSpacing.xs))
         Text(
             text = "Start a conversation or start the embedded runtime to load history.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
+            textAlign = TextAlign.Center,
         )
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -290,11 +291,13 @@ private fun MarkdownCodeFence(
                 maxLines = 1,
             )
 
-            CopyFeedbackChip(
-                textToCopy = code,
-                contentDescriptionCopy = "Copy code",
-                contentDescriptionCopied = "Copied code",
-            )
+            DisableSelection {
+                CopyFeedbackChip(
+                    textToCopy = code,
+                    contentDescriptionCopy = "Copy code",
+                    contentDescriptionCopied = "Copied code",
+                )
+            }
         }
 
         Box(
@@ -359,11 +362,13 @@ private fun MarkdownTableCard(
                 )
             }
 
-            CopyFeedbackChip(
-                textToCopy = table.rawMarkdown,
-                contentDescriptionCopy = "Copy table",
-                contentDescriptionCopied = "Copied table",
-            )
+            DisableSelection {
+                CopyFeedbackChip(
+                    textToCopy = table.rawMarkdown,
+                    contentDescriptionCopy = "Copy table",
+                    contentDescriptionCopied = "Copied table",
+                )
+            }
         }
 
         Box(

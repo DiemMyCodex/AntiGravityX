@@ -892,6 +892,18 @@ export class AcpClient extends EventEmitter {
    */
   _handleStdoutChunk(chunk) {
     this._stdoutBuffer += chunk;
+    if (this._stdoutBuffer.length > 8 * 1024 * 1024 && !this._stdoutBuffer.includes('\n')) {
+      const preview = redactSecrets(this._stdoutBuffer.slice(0, 512));
+      this._stdoutBuffer = '';
+      this._emitStructuredEvent({
+        type: 'unknown.event',
+        rawType: 'oversized_stdout_line',
+        sessionId: null,
+        payload: { preview },
+        raw: preview,
+      });
+      return;
+    }
     let newlineIndex = this._stdoutBuffer.indexOf('\n');
 
     while (newlineIndex !== -1) {

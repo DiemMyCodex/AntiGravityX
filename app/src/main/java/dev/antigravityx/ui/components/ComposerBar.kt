@@ -774,8 +774,9 @@ private fun InlineAttachBar(
                 onClick = onPickPhotos,
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PhotoLibrary,
@@ -802,8 +803,9 @@ private fun InlineAttachBar(
                 onClick = onPasteImage,
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentPaste,

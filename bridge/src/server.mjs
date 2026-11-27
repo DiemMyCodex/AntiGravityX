@@ -622,6 +622,17 @@ export function formatUnifiedDiff(diff) {
   return lines.join('\n');
 }
 
+const MAX_TOOL_OUTPUT_CHARS = 48_000;
+
+function capToolOutput(text) {
+  const str = String(text ?? '');
+  if (str.length <= MAX_TOOL_OUTPUT_CHARS) return str;
+  const head = str.slice(0, 20_000);
+  const tail = str.slice(-20_000);
+  const omitted = str.length - head.length - tail.length;
+  return `${head}\n... [${omitted} chars omitted] ...\n${tail}`;
+}
+
 /**
  * Convert ACP `rawOutput` and/or `content` blocks into a clean redacted display string.
  * @param {unknown} rawOutput
@@ -630,25 +641,25 @@ export function formatUnifiedDiff(diff) {
  */
 export function formatToolOutput(rawOutput, content) {
   if (typeof rawOutput === 'string' && rawOutput.length > 0) {
-    return redactSecrets(rawOutput);
+    return capToolOutput(redactSecrets(rawOutput));
   }
   if (rawOutput && typeof rawOutput === 'object') {
-    if (typeof rawOutput.output === 'string') return redactSecrets(rawOutput.output);
-    if (typeof rawOutput.text === 'string') return redactSecrets(rawOutput.text);
+    if (typeof rawOutput.output === 'string') return capToolOutput(redactSecrets(rawOutput.output));
+    if (typeof rawOutput.text === 'string') return capToolOutput(redactSecrets(rawOutput.text));
     if (typeof rawOutput.stdout === 'string' || typeof rawOutput.stderr === 'string') {
       const parts = [];
       if (rawOutput.stdout) parts.push(String(rawOutput.stdout));
       if (rawOutput.stderr) parts.push(String(rawOutput.stderr));
-      return redactSecrets(parts.join('\n').trim());
+      return capToolOutput(redactSecrets(parts.join('\n').trim()));
     }
     try {
-      return redactSecrets(JSON.stringify(rawOutput));
+      return capToolOutput(redactSecrets(JSON.stringify(rawOutput)));
     } catch {
       return '';
     }
   }
   if (typeof content === 'string') {
-    return redactSecrets(content);
+    return capToolOutput(redactSecrets(content));
   }
   if (Array.isArray(content)) {
     const texts = [];
@@ -657,7 +668,7 @@ export function formatToolOutput(rawOutput, content) {
       else if (block && typeof block.text === 'string') texts.push(block.text);
       else if (block && block.content && typeof block.content.text === 'string') texts.push(block.content.text);
     }
-    if (texts.length > 0) return redactSecrets(texts.join('\n'));
+    if (texts.length > 0) return capToolOutput(redactSecrets(texts.join('\n')));
   }
   return '';
 }
@@ -1240,6 +1251,13 @@ export function createBridgeServer(options = {}) {
   let modelsCacheExpiresAt = 0;
   let modelsInFlight = null;
   let healthInFlight = null;
+  let agyOneShotQueue = Promise.resolve();
+
+  function runAgyCliSerialized(fn) {
+    const next = agyOneShotQueue.then(() => fn(), () => fn());
+    agyOneShotQueue = next.catch(() => {});
+    return next;
+  }
 
   /** @type {{ ok: boolean, updatedAt: string, buckets: Array<Record<string, any>> } | null} */
   let quotaCache = null;
@@ -1249,7 +1267,7 @@ export function createBridgeServer(options = {}) {
   let quotaInFlight = null;
 
   function runAgyUsageCli() {
-    return new Promise((resolve, reject) => {
+    return runAgyCliSerialized(() => new Promise((resolve, reject) => {
       execFile(
         agyCommand,
         ['-p', '/usage'],
@@ -1268,7 +1286,7 @@ export function createBridgeServer(options = {}) {
           resolve(parseUsageOutput(stdout || ''));
         },
       );
-    });
+    }));
   }
 
   async function getQuotaSnapshot(forceRefresh = false) {
@@ -2037,7 +2055,7 @@ export function createBridgeServer(options = {}) {
     if (modelsInFlight) {
       return modelsInFlight;
     }
-    const currentFetch = (async () => {
+    const currentFetch = runAgyCliSerialized(async () => {
       const rawModels = await fetchModelsFn();
       const mapped = (Array.isArray(rawModels) ? rawModels : []).map((m) => ({
         id: m.id,
@@ -2051,7 +2069,7 @@ export function createBridgeServer(options = {}) {
         modelsCacheExpiresAt = Date.now() + MODELS_CACHE_TTL_MS;
       }
       return mapped;
-    })().finally(() => {
+    }).finally(() => {
       if (modelsInFlight === currentFetch) {
         modelsInFlight = null;
       }
@@ -2186,6 +2204,16 @@ export function createBridgeServer(options = {}) {
   };
   acpClient.on('event', onAcpEvent);
 
+  const onAcpExit = (info = {}) => {
+    resetAppliedConfig();
+    if (!info.sleeping && !stopped) {
+      if (state.modelId) pendingConfig.modelId = state.modelId;
+      if (state.effort) pendingConfig.effort = state.effort;
+      if (state.mode) pendingConfig.mode = state.mode;
+    }
+  };
+  acpClient.on('exit', onAcpExit);
+
   let pendingAuthComplete = null;
   async function completeOAuthLogin() {
     if (pendingAuthComplete) return pendingAuthComplete;
@@ -2213,6 +2241,7 @@ export function createBridgeServer(options = {}) {
   const onAuthComplete = (result) => {
     if (result?.ok) {
       state.authenticated = true;
+      broadcast({ type: 'auth.completed', authenticated: true });
       broadcast(buildStateSync());
       void completeOAuthLogin();
     }
@@ -2763,12 +2792,30 @@ export function createBridgeServer(options = {}) {
       }
 
       if (req.method === 'POST' && parsedUrl.pathname === '/auth/login') {
-        await readRequestBody(req);
-        const loginRes = await authManager.startLogin();
+        const rawBody = await readRequestBody(req);
+        let force = false;
+        if (rawBody.trim()) {
+          try {
+            const parsedBody = JSON.parse(rawBody);
+            force = Boolean(parsedBody?.force);
+          } catch {
+            // Ignore malformed optional body and proceed with default startLogin behavior.
+          }
+        }
+        const loginRes = await authManager.startLogin({ force });
         sendJsonResponse(res, 200, {
           status: loginRes.status ?? 'pending',
           url: loginRes.url ?? '',
         });
+        return;
+      }
+
+      if (req.method === 'POST' && parsedUrl.pathname === '/auth/cancel') {
+        await readRequestBody(req);
+        if (typeof authManager.cancel === 'function') {
+          authManager.cancel();
+        }
+        sendJsonResponse(res, 200, { ok: true });
         return;
       }
 
@@ -2891,6 +2938,10 @@ export function createBridgeServer(options = {}) {
 
     const ws = new WsConnection(socket, head);
     clients.add(ws);
+    backgroundEnteredAt = 0;
+    if (watchExternal) {
+      reschedulePollTimer();
+    }
 
     ws.on('message', (text) => {
       void handleWsMessage(ws, text);
@@ -2968,8 +3019,12 @@ export function createBridgeServer(options = {}) {
               broadcast(buildStateSync());
             }
           })
-          .catch(() => {});
-        void getCachedModels().catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            if (!stopped) {
+              void getCachedModels().catch(() => {});
+            }
+          });
       }
       return server.address();
     },
@@ -2985,6 +3040,7 @@ export function createBridgeServer(options = {}) {
         pollTimer = null;
       }
       acpClient.off('event', onAcpEvent);
+      acpClient.off('exit', onAcpExit);
       authManager.off('auth.complete', onAuthComplete);
 
       for (const ws of Array.from(clients)) {

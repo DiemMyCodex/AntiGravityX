@@ -861,4 +861,12 @@ class BridgeProtocolTest {
         assertEquals("sess-swarm", clearedEvt.sessionId)
         assertNull(clearedEvt.swarm)
     }
+
+    @Test
+    fun `parses auth completed event`() {
+        val event = BridgeProtocol.parseEvent(
+            """{"type":"auth.completed","authenticated":true}""",
+        ) as BridgeEvent.AuthCompleted
+        assertTrue(event.authenticated)
+    }
 }

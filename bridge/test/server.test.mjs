@@ -2257,4 +2257,91 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await acpClient.close();
     }
   });
+
+  test('supports POST /auth/login force reset, POST /auth/cancel, auth.completed WS event, and bounded formatToolOutput', async () => {
+    const oversized = `${'A'.repeat(90_000)}\nTAIL_END`;
+    const truncated = formatToolOutput({ stdout: oversized }, null);
+    assert.ok(truncated.length < 70_000);
+    assert.match(truncated, /chars omitted/);
+
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const authManager = new AuthManager({
+      command: process.execPath,
+      args: [mockInteractiveAuthPath],
+      urlTimeoutMs: 3000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      brainDir,
+      acpClient,
+      authManager,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const authHeaders = { 'X-AGX-Token': token, 'Content-Type': 'application/json' };
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      const firstLogin = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/login',
+        headers: authHeaders,
+        body: '{}',
+      });
+      assert.equal(firstLogin.statusCode, 200);
+      assert.ok(firstLogin.json.url.startsWith('https://accounts.google.com/'));
+
+      const cancelRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/cancel',
+        headers: authHeaders,
+        body: '{}',
+      });
+      assert.equal(cancelRes.statusCode, 200);
+      assert.equal(cancelRes.json.ok, true);
+
+      const forcedLogin = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/login',
+        headers: authHeaders,
+        body: JSON.stringify({ force: true }),
+      });
+      assert.equal(forcedLogin.statusCode, 200);
+      assert.equal(forcedLogin.json.status, 'pending');
+
+      const submitRes = await httpRequest({
+        port,
+        method: 'POST',
+        urlPath: '/auth/code',
+        headers: authHeaders,
+        body: JSON.stringify({ code: '4/valid-mock-code' }),
+      });
+      assert.equal(submitRes.statusCode, 200);
+      assert.equal(submitRes.json.ok, true);
+
+      let authEvt = await ws.nextMessage();
+      while (authEvt.type !== 'auth.completed') {
+        authEvt = await ws.nextMessage();
+      }
+      assert.equal(authEvt.type, 'auth.completed');
+      assert.equal(authEvt.authenticated, true);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+      authManager.close();
+    }
+  });
 });

@@ -84,6 +84,8 @@ object ProotCommandBuilder {
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "PATH=$GUEST_PATH",
+            "MALLOC_ARENA_MAX=2",
+            "UV_THREADPOOL_SIZE=4",
             "AGX_BRIDGE_PORT=$port",
             "AGX_CWD=$GUEST_WORKSPACES_DIR",
             "AGX_TOKEN_PATH=$GUEST_TOKEN_PATH",

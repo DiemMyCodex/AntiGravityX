@@ -331,7 +331,9 @@ private fun AntiGravityXApp(
                         onSignInWithGoogle = { url -> viewModel.signInWithGoogle(context, url) },
                         isSubmittingAuthCode = state.isSubmittingAuthCode,
                         authErrorMessage = state.authErrorMessage,
+                        canCancelAuth = state.canCancelAuth,
                         onSubmitAuthCode = viewModel::submitOAuthCode,
+                        onCancelAuth = viewModel::cancelManualOAuth,
                         onRetryConnection = {
                             if (!state.hasBridgeToken && state.connectionState is ConnectionState.Error) {
                                 showTokenDialog = true

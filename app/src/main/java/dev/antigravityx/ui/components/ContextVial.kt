@@ -1061,6 +1061,7 @@ private fun QuotaSection(
                         .clip(RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)))
                         .background(statusBg)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = statusLabel,
@@ -1307,7 +1308,7 @@ private fun PopoverActionPill(
             )
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
         if (showStatusDot) {
             Box(
@@ -1346,7 +1347,7 @@ private fun TelemetryMiniBadge(
             .border(width = 1.dp, color = colors.borderSubtle, shape = shape)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
         Box(
             modifier = Modifier

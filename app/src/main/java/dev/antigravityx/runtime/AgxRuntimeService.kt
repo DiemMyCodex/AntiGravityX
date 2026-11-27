@@ -625,7 +625,11 @@ class AgxRuntimeService : Service() {
                 val candidate = preferredStart + offset
                 if (candidate !in 1..65535) break
                 val available = runCatching {
-                    ServerSocket(candidate, 1, loopback).use { true }
+                    ServerSocket().use { socket ->
+                        socket.reuseAddress = true
+                        socket.bind(InetSocketAddress(loopback, candidate), 1)
+                        true
+                    }
                 }.getOrDefault(false)
                 if (available) {
                     return candidate

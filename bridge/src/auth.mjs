@@ -91,10 +91,15 @@ export class AuthManager extends EventEmitter {
 
   /**
    * Spawn `agy acp --login`, extract official Google OAuth URL, and emit `auth.complete` on exit.
+   * @param {{ force?: boolean }} [options]
    * @returns {Promise<{ status: string, url: string }>}
    */
-  async startLogin() {
-    if (this._child && this._child.exitCode === null && this._currentUrl) {
+  async startLogin(options = {}) {
+    const force = Boolean(options?.force);
+    if (force) {
+      this.cancel();
+    }
+    if (!force && this._child && this._child.exitCode === null && this._currentUrl) {
       return { status: 'pending', url: this._currentUrl };
     }
     if (this._pendingStart) {
@@ -165,9 +170,10 @@ export class AuthManager extends EventEmitter {
       child.stderr?.on('data', inspectChunk);
 
       child.on('error', (err) => {
+        if (this._child !== child) return;
         clearTimeout(urlTimer);
         this._clearLoginTimer();
-        if (this._child === child) this._child = null;
+        this._child = null;
         this._currentUrl = '';
         this._status = 'error';
         const safeErr = new Error(redactSecrets(`Failed to launch OAuth login: ${err.message}`));
@@ -180,11 +186,17 @@ export class AuthManager extends EventEmitter {
       });
 
       child.on('exit', (code, signal) => {
+        const isCurrentChild = this._child === child;
+        if (!isCurrentChild) {
+          if (!settled) {
+            settled = true;
+            reject(new Error('OAuth login superseded or cancelled.'));
+          }
+          return;
+        }
         clearTimeout(urlTimer);
         this._clearLoginTimer();
-        if (this._child === child) {
-          this._child = null;
-        }
+        this._child = null;
         this._currentUrl = '';
         const ok = code === 0;
         this._status = ok ? 'completed' : 'error';
