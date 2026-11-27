@@ -26,11 +26,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
@@ -118,9 +121,17 @@ class AgxRuntimeService : Service() {
                     return@launch
                 }
 
+                val chosenPort = findAvailableLoopbackPort()
+                _activePort.value = chosenPort
+                updateForegroundNotification(chosenPort)
+                appendLog("Starting PRoot bridge on 127.0.0.1:$chosenPort")
+
                 val startTimeMs = System.currentTimeMillis()
                 val process = runCatching {
-                    ProotCommandBuilder.buildBridgeProcessBuilder(this@AgxRuntimeService).start()
+                    ProotCommandBuilder.buildBridgeProcessBuilder(
+                        this@AgxRuntimeService,
+                        port = chosenPort,
+                    ).start()
                 }.getOrElse { err ->
                     appendLog("Failed to spawn PRoot bridge: ${err.message}")
                     null
@@ -129,7 +140,9 @@ class AgxRuntimeService : Service() {
                 if (process == null) {
                     consecutiveFailures++
                     if (consecutiveFailures >= MAX_RAPID_FAILURES) {
-                        _daemonState.value = DaemonState.Error("Failed to start PRoot runtime")
+                        val lastLine = readLastNonEmptyLogLine(this@AgxRuntimeService)
+                        val detail = if (lastLine.isNotEmpty()) ": $lastLine" else ""
+                        _daemonState.value = DaemonState.Error("Failed to start PRoot runtime$detail")
                         releaseLocks()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -140,16 +153,18 @@ class AgxRuntimeService : Service() {
                 }
 
                 activeProcess.set(process)
-                val logPumpJob = launch { pumpProcessOutput(process) }
+                val lastProcessLine = AtomicReference<String?>(null)
+                val logPumpJob = launch { pumpProcessOutput(process, lastProcessLine) }
 
-                val pid = awaitBridgeReadiness(process)
+                val pid = awaitBridgeReadiness(process, chosenPort)
                 if (!wantsToStop.get() && process.isAlive) {
                     _daemonState.value = DaemonState.Running(pid)
-                    appendLog("Bridge running (pid=${pid ?: "unknown"})")
+                    appendLog("Bridge running on 127.0.0.1:$chosenPort (pid=${pid ?: "unknown"})")
                 }
 
                 val exitCode = runCatching { process.waitFor() }.getOrDefault(-1)
                 activeProcess.compareAndSet(process, null)
+                withTimeoutOrNull(500L) { logPumpJob.join() }
                 logPumpJob.cancel()
 
                 if (wantsToStop.get() || !isActive) {
@@ -163,10 +178,18 @@ class AgxRuntimeService : Service() {
                     consecutiveFailures++
                 }
 
+                val lastLine = lastProcessLine.get()?.takeIf { it.isNotBlank() }
+                    ?: readLastNonEmptyLogLine(this@AgxRuntimeService)
+
                 appendLog("Bridge exited unexpectedly (code=$exitCode, uptimeMs=$uptimeMs, failures=$consecutiveFailures)")
 
                 if (consecutiveFailures >= MAX_RAPID_FAILURES) {
-                    _daemonState.value = DaemonState.Error("Bridge exited repeatedly (code $exitCode)")
+                    val errorMessage = if (lastLine.isNotBlank()) {
+                        "Bridge exited repeatedly (code $exitCode): $lastLine"
+                    } else {
+                        "Bridge exited repeatedly (code $exitCode)"
+                    }
+                    _daemonState.value = DaemonState.Error(errorMessage)
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -203,10 +226,10 @@ class AgxRuntimeService : Service() {
         return null
     }
 
-    private suspend fun awaitBridgeReadiness(process: Process): Long? {
+    private suspend fun awaitBridgeReadiness(process: Process, port: Int): Long? {
         val deadline = System.currentTimeMillis() + STARTUP_POLL_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline && process.isAlive && !wantsToStop.get()) {
-            if (isLoopbackPortOpen(ProotCommandBuilder.DEFAULT_BRIDGE_PORT)) {
+            if (isLoopbackPortOpen(port)) {
                 return resolveBridgePid(process)
             }
             delay(150L)
@@ -241,12 +264,20 @@ class AgxRuntimeService : Service() {
         }.getOrNull()
     }
 
-    private fun pumpProcessOutput(process: Process) {
+    private fun pumpProcessOutput(
+        process: Process,
+        lastOutputLine: AtomicReference<String?>,
+    ) {
         runCatching {
             BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
-                    appendLog(line)
+                    val sanitized = sanitizeLogLine(line)
+                    val trimmed = sanitized.trim()
+                    if (trimmed.isNotEmpty()) {
+                        lastOutputLine.set(trimmed.take(MAX_ERROR_TAIL_CHARS))
+                    }
+                    appendLog(sanitized)
                 }
             }
         }
@@ -337,7 +368,14 @@ class AgxRuntimeService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun updateForegroundNotification(port: Int) {
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            manager.notify(NOTIFICATION_ID, buildNotification(port))
+        }
+    }
+
+    private fun buildNotification(port: Int = _activePort.value): Notification {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -360,7 +398,7 @@ class AgxRuntimeService : Service() {
 
         return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle(NOTIFICATION_TITLE)
-            .setContentText(NOTIFICATION_TEXT)
+            .setContentText("Loopback bridge active on 127.0.0.1:$port")
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
@@ -386,9 +424,7 @@ class AgxRuntimeService : Service() {
                     logFile.renameTo(rotated)
                 }
                 val timestamp = logTimeFormat.format(Date())
-                val sanitizedLine = SECRET_REDACTION_REGEX.replace(line) { match ->
-                    "${match.groupValues[1]}${match.groupValues[2]}[REDACTED]"
-                }
+                val sanitizedLine = sanitizeLogLine(line)
                 FileOutputStream(logFile, true).use { out ->
                     out.write("[$timestamp] $sanitizedLine\n".toByteArray(StandardCharsets.UTF_8))
                 }
@@ -401,7 +437,6 @@ class AgxRuntimeService : Service() {
         private const val NOTIFICATION_CHANNEL_NAME = "AntiGravityX Runtime"
         private const val NOTIFICATION_ID = 47291
         private const val NOTIFICATION_TITLE = "AntiGravityX Runtime"
-        private const val NOTIFICATION_TEXT = "Loopback bridge active on 127.0.0.1:47291"
 
         private const val ACTION_START_BRIDGE = "dev.antigravityx.runtime.START_BRIDGE"
         private const val ACTION_RESTART_BRIDGE = "dev.antigravityx.runtime.RESTART_BRIDGE"
@@ -410,17 +445,21 @@ class AgxRuntimeService : Service() {
         private const val WAKE_LOCK_TAG = "antigravityx:runtime-wakelock"
         private const val WIFI_LOCK_TAG = "antigravityx:runtime-wifilock"
         private const val MAX_LOG_SIZE_BYTES = 2L * 1024L * 1024L
+        private const val MAX_ERROR_TAIL_CHARS = 240
         private const val STARTUP_POLL_TIMEOUT_MS = 8_000L
         private const val STABLE_UPTIME_THRESHOLD_MS = 30_000L
         private const val MAX_RAPID_FAILURES = 5
 
         private val SECRET_REDACTION_REGEX =
-            Regex("(?i)(token|x-agx-token|authorization|bearer)([=:\\s]+)([^\\s&\"']+)")
+            Regex("(?i)(token|x-agx-token|authorization|bearer)([=:\\s]+)(?:(?:bearer|basic)\\s+)?([^\\s&\"']+)")
         private val logLock = Any()
         private val logTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
         private val _daemonState = MutableStateFlow<DaemonState>(DaemonState.Stopped)
         val daemonState: StateFlow<DaemonState> = _daemonState.asStateFlow()
+
+        private val _activePort = MutableStateFlow(ProotCommandBuilder.DEFAULT_BRIDGE_PORT)
+        val activePort: StateFlow<Int> = _activePort.asStateFlow()
 
         fun startBridge(context: Context) {
             val intent = Intent(context, AgxRuntimeService::class.java).apply {
@@ -439,6 +478,65 @@ class AgxRuntimeService : Service() {
         fun stopBridge(context: Context) {
             context.stopService(Intent(context, AgxRuntimeService::class.java))
         }
+
+        fun findAvailableLoopbackPort(
+            preferredStart: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
+            maxCandidates: Int = 20,
+        ): Int {
+            val loopback = InetAddress.getByName("127.0.0.1")
+            val attempts = maxCandidates.coerceAtLeast(1)
+            for (offset in 0 until attempts) {
+                val candidate = preferredStart + offset
+                if (candidate !in 1..65535) break
+                val available = runCatching {
+                    ServerSocket(candidate, 1, loopback).use { true }
+                }.getOrDefault(false)
+                if (available) {
+                    return candidate
+                }
+            }
+            return runCatching {
+                ServerSocket(0, 1, loopback).use { it.localPort }
+            }.getOrDefault(preferredStart)
+        }
+
+        fun readRecentLogTail(context: Context, maxLines: Int = 60): String {
+            val limit = maxLines.coerceAtLeast(1)
+            return synchronized(logLock) {
+                runCatching {
+                    val logFile = AgxPaths.bridgeLogFile(context)
+                    if (!logFile.exists() || !logFile.isFile) {
+                        return@runCatching ""
+                    }
+                    val tail = ArrayDeque<String>(limit)
+                    logFile.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+                        lines.forEach { rawLine ->
+                            if (tail.size == limit) {
+                                tail.removeFirst()
+                            }
+                            tail.addLast(sanitizeLogLine(rawLine))
+                        }
+                    }
+                    tail.joinToString("\n")
+                }.getOrDefault("")
+            }
+        }
+
+        private fun readLastNonEmptyLogLine(context: Context): String {
+            val tail = readRecentLogTail(context, maxLines = 20)
+            if (tail.isBlank()) return ""
+            return tail.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .lastOrNull()
+                ?.take(MAX_ERROR_TAIL_CHARS)
+                .orEmpty()
+        }
+
+        internal fun sanitizeLogLine(line: String): String =
+            SECRET_REDACTION_REGEX.replace(line) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}[REDACTED]"
+            }
 
         internal fun computeBackoffMs(attempt: Int): Long {
             val shift = attempt.coerceIn(0, 5)

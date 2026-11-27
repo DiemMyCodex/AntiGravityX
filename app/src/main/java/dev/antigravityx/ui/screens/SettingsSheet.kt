@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -70,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -102,6 +104,7 @@ import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.runtime.DaemonState
+import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.ui.components.AgxFrostedBottomSheet
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
@@ -113,8 +116,10 @@ import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Obsidian-Prism frosted glass Control Studio for Agent Mode, Optical Theme gallery
@@ -140,6 +145,8 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     daemonState: DaemonState = DaemonState.Stopped,
+    activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
+    onReadRuntimeLog: (() -> String)? = null,
     workspacePath: String = "Documents/AntigravityX/workspaces",
     bridgeLogPath: String = "files/logs/bridge.log",
     agentMode: AgentMode = AgentMode.DEFAULT,
@@ -392,7 +399,7 @@ fun SettingsSheet(
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = "${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}",
+                                        text = "${BridgeProtocol.LOOPBACK_HOST}:$activeBridgePort",
                                         style = AgxTextStyles.codeInline.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.textPrimary,
                                         maxLines = 1,
@@ -593,6 +600,136 @@ fun SettingsSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                            }
+
+                            if (onReadRuntimeLog != null) {
+                                val logScope = rememberCoroutineScope()
+                                var isLogExpanded by remember { mutableStateOf(false) }
+                                var runtimeLogText by remember { mutableStateOf("") }
+                                var isLoadingLog by remember { mutableStateOf(false) }
+                                val logScrollState = rememberScrollState()
+
+                                fun reloadRuntimeLog() {
+                                    logScope.launch {
+                                        isLoadingLog = true
+                                        val tail = withContext(Dispatchers.IO) {
+                                            runCatching { onReadRuntimeLog() }
+                                                .getOrElse { err -> "Failed to read runtime log: ${err.message.orEmpty()}" }
+                                        }
+                                        runtimeLogText = tail
+                                        isLoadingLog = false
+                                    }
+                                }
+
+                                LaunchedEffect(isLogExpanded, daemonState) {
+                                    if (isLogExpanded) {
+                                        reloadRuntimeLog()
+                                    }
+                                }
+
+                                LaunchedEffect(runtimeLogText, isLogExpanded) {
+                                    if (isLogExpanded && runtimeLogText.isNotEmpty()) {
+                                        logScrollState.scrollTo(logScrollState.maxValue)
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OpticalPill(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = AgxSpacing.minTapTarget),
+                                        containerColor = if (isLogExpanded) {
+                                            colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.22f else 0.12f)
+                                        } else {
+                                            colors.surfaceGlass
+                                        },
+                                        borderColor = if (isLogExpanded) {
+                                            colors.accentPrismBlue.copy(alpha = 0.45f)
+                                        } else {
+                                            colors.borderHairline
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isLogExpanded = !isLogExpanded
+                                        },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Description,
+                                                contentDescription = null,
+                                                tint = colors.accentPrismBlue,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isLogExpanded) "Hide Runtime Log" else "View Runtime Log",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+
+                                    if (isLogExpanded) {
+                                        OpticalPill(
+                                            modifier = Modifier.defaultMinSize(
+                                                minWidth = AgxSpacing.minTapTarget,
+                                                minHeight = AgxSpacing.minTapTarget,
+                                            ),
+                                            containerColor = colors.surfaceGlass,
+                                            borderColor = colors.borderHairline,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                reloadRuntimeLog()
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = "Refresh runtime log",
+                                                tint = colors.accentPrismBlue,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = isLogExpanded) {
+                                    val logShape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 72.dp, max = 200.dp)
+                                            .clip(logShape)
+                                            .background(colors.surfaceGlass.copy(alpha = if (colors.isDark) 0.85f else 0.92f))
+                                            .border(1.dp, colors.borderHairline, logShape)
+                                            .verticalScroll(logScrollState)
+                                            .padding(AgxSpacing.sm),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = when {
+                                                    isLoadingLog && runtimeLogText.isEmpty() -> "Loading runtime log..."
+                                                    runtimeLogText.isBlank() -> "No runtime output logged yet."
+                                                    else -> runtimeLogText
+                                                },
+                                                style = AgxTextStyles.codeInline,
+                                                color = if (runtimeLogText.isBlank()) colors.textMuted else colors.textSecondary,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

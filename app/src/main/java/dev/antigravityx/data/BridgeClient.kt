@@ -632,7 +632,7 @@ object BridgeProtocol {
 
 class BridgeClient(
     token: String = "",
-    private val port: Int = BridgeProtocol.DEFAULT_PORT,
+    port: Int = BridgeProtocol.DEFAULT_PORT,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     httpClient: OkHttpClient? = null,
 ) : Closeable {
@@ -642,6 +642,7 @@ class BridgeClient(
     }
 
     private val tokenRef = AtomicReference(token.trim())
+    private val portRef = AtomicInteger(port)
     private val shouldReconnect = AtomicBoolean(false)
     private val isClosed = AtomicBoolean(false)
     private val reconnectAttempt = AtomicInteger(0)
@@ -676,12 +677,17 @@ class BridgeClient(
         tokenRef.set(newToken.trim())
     }
 
+    fun updatePort(newPort: Int) {
+        require(newPort in 1..65535) { "Bridge port must be between 1 and 65535" }
+        portRef.set(newPort)
+    }
+
     fun buildHttpUrl(path: String, queryParams: Map<String, String> = emptyMap()): String {
         val cleanPath = path.trimStart('/')
         val builder = HttpUrl.Builder()
             .scheme("http")
             .host(BridgeProtocol.LOOPBACK_HOST)
-            .port(port)
+            .port(portRef.get())
         if (cleanPath.isNotEmpty()) {
             builder.addPathSegments(cleanPath)
         }
@@ -693,7 +699,7 @@ class BridgeClient(
 
     fun buildWebSocketUrl(): String {
         val currentToken = tokenRef.get()
-        val base = "ws://${BridgeProtocol.LOOPBACK_HOST}:$port/ws"
+        val base = "ws://${BridgeProtocol.LOOPBACK_HOST}:${portRef.get()}/ws"
         return if (currentToken.isNotEmpty()) {
             val encoded = URLEncoder.encode(currentToken, StandardCharsets.UTF_8.name())
             "$base?${BridgeProtocol.TOKEN_QUERY_PARAM}=$encoded"

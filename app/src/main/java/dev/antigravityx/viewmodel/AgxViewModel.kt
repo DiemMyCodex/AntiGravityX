@@ -41,6 +41,7 @@ import dev.antigravityx.model.UnknownEventRecord
 import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.runtime.AgxRuntimeService
 import dev.antigravityx.runtime.DaemonState
+import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.runtime.RootfsInstaller
 import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
@@ -70,6 +71,7 @@ data class AgxUiState(
     val healthStatus: HealthStatus? = null,
     val runtimeInstallState: RuntimeInstallState = RuntimeInstallState.Checking,
     val daemonState: DaemonState = DaemonState.Stopped,
+    val activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
     val hasStoragePermission: Boolean = false,
     val hasLocalImportBundle: Boolean = false,
     val showSetupWizard: Boolean = false,
@@ -120,10 +122,14 @@ class AgxViewModel(
     private val initialReducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
 
-    private val bridgeClient = BridgeClient(token = initialToken)
+    private val bridgeClient = BridgeClient(
+        token = initialToken,
+        port = AgxRuntimeService.activePort.value,
+    )
 
     private val _uiState = MutableStateFlow(
         AgxUiState(
+            activeBridgePort = AgxRuntimeService.activePort.value,
             themePreset = initialPreset,
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
@@ -155,6 +161,7 @@ class AgxViewModel(
     private var deltaFlushJob: Job? = null
     private val pendingQueuedPrompts = ArrayDeque<PendingQueuedPrompt>()
     private var runtimeBootstrapJob: Job? = null
+    private var externalBridgeOverride: Boolean = false
 
     private fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
         val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
@@ -226,6 +233,16 @@ class AgxViewModel(
                         daemonState = daemon,
                         connectionState = nextConnection,
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            AgxRuntimeService.activePort.collect { port ->
+                if (!externalBridgeOverride) {
+                    bridgeClient.updatePort(port)
+                    _uiState.update { state ->
+                        if (state.activeBridgePort == port) state else state.copy(activeBridgePort = port)
+                    }
                 }
             }
         }
@@ -832,6 +849,10 @@ class AgxViewModel(
 
     fun bootstrapRuntime(context: Context) {
         val appContext = context.applicationContext
+        externalBridgeOverride = false
+        val embeddedPort = AgxRuntimeService.activePort.value
+        bridgeClient.updatePort(embeddedPort)
+        _uiState.update { it.copy(activeBridgePort = embeddedPort) }
         runtimeBootstrapJob?.cancel()
         runtimeBootstrapJob = viewModelScope.launch {
             val (storageOk, rootfsReady, localBundle) = withContext(Dispatchers.IO) {
@@ -977,6 +998,10 @@ class AgxViewModel(
 
     fun startEmbeddedRuntime(context: Context) {
         val appContext = context.applicationContext
+        externalBridgeOverride = false
+        val embeddedPort = AgxRuntimeService.activePort.value
+        bridgeClient.updatePort(embeddedPort)
+        _uiState.update { it.copy(activeBridgePort = embeddedPort) }
         runtimeBootstrapJob?.cancel()
         runtimeBootstrapJob = viewModelScope.launch {
             val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
@@ -1007,6 +1032,10 @@ class AgxViewModel(
 
     fun restartEmbeddedRuntime(context: Context) {
         val appContext = context.applicationContext
+        externalBridgeOverride = false
+        val embeddedPort = AgxRuntimeService.activePort.value
+        bridgeClient.updatePort(embeddedPort)
+        _uiState.update { it.copy(activeBridgePort = embeddedPort) }
         runtimeBootstrapJob?.cancel()
         runtimeBootstrapJob = viewModelScope.launch {
             val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
@@ -1078,15 +1107,37 @@ class AgxViewModel(
         if (restart) {
             bridgeClient.disconnect()
         }
-        _uiState.update { it.copy(connectionState = ConnectionState.StartingRuntime) }
+        val initialPort = AgxRuntimeService.activePort.value
+        bridgeClient.updatePort(initialPort)
+        _uiState.update {
+            it.copy(
+                activeBridgePort = initialPort,
+                connectionState = ConnectionState.StartingRuntime,
+            )
+        }
         if (restart) {
             AgxRuntimeService.restartBridge(appContext)
         } else {
             AgxRuntimeService.startBridge(appContext)
         }
+        bridgeClient.updatePort(AgxRuntimeService.activePort.value)
         repeat(20) {
-            if (AgxRuntimeService.daemonState.value is DaemonState.Error) {
+            val daemon = AgxRuntimeService.daemonState.value
+            if (daemon is DaemonState.Error) {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.Error(
+                            code = "runtime_error",
+                            message = daemon.message,
+                        ),
+                    )
+                }
                 return
+            }
+            val livePort = AgxRuntimeService.activePort.value
+            bridgeClient.updatePort(livePort)
+            if (_uiState.value.activeBridgePort != livePort) {
+                _uiState.update { it.copy(activeBridgePort = livePort) }
             }
             val health = bridgeClient.fetchHealth().getOrNull()
             if (health != null) {
@@ -1094,6 +1145,23 @@ class AgxViewModel(
                 return
             }
             delay(350L)
+        }
+        val finalDaemon = AgxRuntimeService.daemonState.value
+        if (finalDaemon is DaemonState.Error) {
+            _uiState.update {
+                it.copy(
+                    connectionState = ConnectionState.Error(
+                        code = "runtime_error",
+                        message = finalDaemon.message,
+                    ),
+                )
+            }
+            return
+        }
+        val finalPort = AgxRuntimeService.activePort.value
+        bridgeClient.updatePort(finalPort)
+        if (_uiState.value.activeBridgePort != finalPort) {
+            _uiState.update { it.copy(activeBridgePort = finalPort) }
         }
         bootstrapBridge()
     }
@@ -1165,8 +1233,21 @@ class AgxViewModel(
         val cleaned = extracted ?: rawToken.trim()
         prefs.edit().putString(KEY_BRIDGE_TOKEN, cleaned).apply()
         bridgeClient.updateToken(cleaned)
+        if (cleaned.isNotEmpty()) {
+            externalBridgeOverride = true
+            bridgeClient.updatePort(BridgeProtocol.DEFAULT_PORT)
+        } else {
+            externalBridgeOverride = false
+            bridgeClient.updatePort(AgxRuntimeService.activePort.value)
+        }
+        val activePort = if (externalBridgeOverride) {
+            BridgeProtocol.DEFAULT_PORT
+        } else {
+            AgxRuntimeService.activePort.value
+        }
         _uiState.update {
             it.copy(
+                activeBridgePort = activePort,
                 hasBridgeToken = cleaned.isNotEmpty(),
                 statusNotice = if (cleaned.isNotEmpty()) {
                     "Local bridge token saved. Reconnecting..."
@@ -1178,6 +1259,9 @@ class AgxViewModel(
         bridgeClient.disconnect()
         bootstrapBridge()
     }
+
+    fun readRuntimeLogTail(context: Context): String =
+        AgxRuntimeService.readRecentLogTail(context)
 
     fun pairFromUri(uri: Uri?): Boolean {
         val token = BridgeProtocol.extractPairingToken(uri?.toString()) ?: return false
@@ -1217,7 +1301,7 @@ class AgxViewModel(
                 }
             } else {
                 _uiState.update {
-                    it.copy(statusNotice = "Bridge unreachable on ${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}. Start embedded runtime first.")
+                    it.copy(statusNotice = "Bridge unreachable on ${BridgeProtocol.LOOPBACK_HOST}:${it.activeBridgePort}. Start embedded runtime first.")
                 }
             }
         }

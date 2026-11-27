@@ -407,6 +407,8 @@ private fun AntiGravityXApp(
                         connectionState = state.connectionState,
                         healthStatus = state.healthStatus,
                         daemonState = state.daemonState,
+                        activeBridgePort = state.activeBridgePort,
+                        onReadRuntimeLog = { viewModel.readRuntimeLogTail(context) },
                         workspacePath = AgxPaths.workspacesDir().absolutePath,
                         bridgeLogPath = AgxPaths.bridgeLogFile(context).absolutePath,
                         onReauthenticateOAuth = {

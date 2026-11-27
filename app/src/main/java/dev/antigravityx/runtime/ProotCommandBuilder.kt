@@ -10,7 +10,7 @@ data class ProotLaunchSpec(
 )
 
 object ProotCommandBuilder {
-    const val DEFAULT_BRIDGE_PORT: Int = 47291
+    const val DEFAULT_BRIDGE_PORT: Int = 47292
     const val GUEST_WORKSPACES_DIR: String = "/root/workspaces"
     const val GUEST_BRIDGE_DIR: String = "/opt/agx-bridge"
     const val GUEST_NODE_BINARY: String = "/usr/bin/node"
@@ -52,17 +52,24 @@ object ProotCommandBuilder {
         )
 
         // `-0` emulates root UID/GID; `-l` (--link2symlink) is required on Android for hardlinks.
-        // `-b /dev` exposes host `/dev/null` and `/dev/urandom` inside the PRoot container.
+        // `-L`, `--kill-on-exit`, `--sysvipc`, `--ashmem-memfd`, and `/dev/urandom:/dev/random`
+        // stabilize PRoot on Android kernels and prevent orphan processes or entropy stalls.
         val command = listOf(
             prootBinary,
             "-0",
             "-l",
+            "-L",
+            "--kill-on-exit",
+            "--sysvipc",
+            "--ashmem-memfd",
             "-r",
             rootfsDir.absolutePath,
             "-w",
             GUEST_WORKSPACES_DIR,
             "-b",
             "/dev",
+            "-b",
+            "/dev/urandom:/dev/random",
             "-b",
             "/proc",
             "-b",

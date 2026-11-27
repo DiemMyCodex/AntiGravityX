@@ -2,10 +2,13 @@ package dev.antigravityx.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 
 class ProotCommandBuilderTest {
 
@@ -16,6 +19,8 @@ class ProotCommandBuilderTest {
         val workspacesDir = File("/storage/emulated/0/Documents/AntigravityX/workspaces")
         val bridgeDir = File("/data/user/0/dev.antigravityx/files/bridge")
         val prootTmpDir = File("/data/user/0/dev.antigravityx/files/tmp")
+
+        assertEquals(47292, ProotCommandBuilder.DEFAULT_BRIDGE_PORT)
 
         val spec = ProotCommandBuilder.buildBridgeSpec(
             nativeLibDir = nativeLibDir,
@@ -35,12 +40,18 @@ class ProotCommandBuilderTest {
             "$nativeLibDir/libproot.so",
             "-0",
             "-l",
+            "-L",
+            "--kill-on-exit",
+            "--sysvipc",
+            "--ashmem-memfd",
             "-r",
             rootfsDir.absolutePath,
             "-w",
             "/root/workspaces",
             "-b",
             "/dev",
+            "-b",
+            "/dev/urandom:/dev/random",
             "-b",
             "/proc",
             "-b",
@@ -55,7 +66,7 @@ class ProotCommandBuilderTest {
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "AGX_BRIDGE_PORT=47291",
+            "AGX_BRIDGE_PORT=47292",
             "AGX_CWD=/root/workspaces",
             "AGX_TOKEN_PATH=/root/.gemini/antigravityx/bridge.token",
             "AGX_PID_PATH=/root/.gemini/antigravityx/bridge.pid",
@@ -85,6 +96,11 @@ class ProotCommandBuilderTest {
         assertTrue(spec.command.contains("AGX_BRIDGE_PORT=48123"))
         assertTrue(spec.command.contains("-l"))
         assertTrue(spec.command.contains("-0"))
+        assertTrue(spec.command.contains("-L"))
+        assertTrue(spec.command.contains("--kill-on-exit"))
+        assertTrue(spec.command.contains("--sysvipc"))
+        assertTrue(spec.command.contains("--ashmem-memfd"))
+        assertTrue(spec.command.contains("/dev/urandom:/dev/random"))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -130,5 +146,31 @@ class ProotCommandBuilderTest {
         assertEquals(16_000L, AgxRuntimeService.computeBackoffMs(4))
         assertEquals(30_000L, AgxRuntimeService.computeBackoffMs(10))
         assertFalse(AgxRuntimeService.computeBackoffMs(0) <= 0L)
+    }
+
+    @Test
+    fun runtimeService_findAvailableLoopbackPortSkipsOccupiedPort() {
+        assertEquals(ProotCommandBuilder.DEFAULT_BRIDGE_PORT, AgxRuntimeService.activePort.value)
+
+        val loopback = InetAddress.getByName("127.0.0.1")
+        ServerSocket(0, 1, loopback).use { occupied ->
+            val busyPort = occupied.localPort
+            val chosen = AgxRuntimeService.findAvailableLoopbackPort(
+                preferredStart = busyPort,
+                maxCandidates = 20,
+            )
+            assertNotEquals(busyPort, chosen)
+            assertTrue(chosen in 1..65535)
+        }
+    }
+
+    @Test
+    fun runtimeService_sanitizeLogLineRedactsSecrets() {
+        val raw = "GET /events?token=secret123 x-agx-token: abcdef Authorization: Bearer xyz789"
+        val sanitized = AgxRuntimeService.sanitizeLogLine(raw)
+        assertFalse(sanitized.contains("secret123"))
+        assertFalse(sanitized.contains("abcdef"))
+        assertFalse(sanitized.contains("xyz789"))
+        assertTrue(sanitized.contains("[REDACTED]"))
     }
 }
