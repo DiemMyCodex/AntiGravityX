@@ -14,13 +14,17 @@ android {
     defaultConfig {
         applicationId = "dev.antigravityx"
         minSdk = 31
-        targetSdk = 36
-        versionCode = 9
-        versionName = "0.3.9"
+        // targetSdk 28 is required for SELinux untrusted_app_27 app_data_file execute/mmap in PRoot (matching NeoTerm)
+        targetSdk = 28
+        versionCode = 10
+        versionName = "0.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            abiFilters += "arm64-v8a"
         }
     }
 
@@ -53,10 +57,25 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+val syncBridgeAssets by tasks.registering(Sync::class) {
+    from(layout.projectDirectory.dir("../bridge")) {
+        include("package.json", "bin/**", "src/**")
+        exclude("**/node_modules/**", "**/test/**", "node_modules/**", "test/**")
+    }
+    into(layout.projectDirectory.dir("src/main/assets/bridge"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncBridgeAssets)
 }
 
 kotlin {

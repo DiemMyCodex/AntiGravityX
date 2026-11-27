@@ -12,7 +12,8 @@ const val DEFAULT_MAX_CONTEXT_TOKENS: Long = 512_000L
 @Immutable
 sealed interface ConnectionState {
     data object Disconnected : ConnectionState
-    data object WakingTermux : ConnectionState
+    data object SetupRequired : ConnectionState
+    data object StartingRuntime : ConnectionState
     data object Connecting : ConnectionState
 
     @Immutable

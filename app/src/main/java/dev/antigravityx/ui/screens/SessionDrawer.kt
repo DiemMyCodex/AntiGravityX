@@ -927,7 +927,7 @@ private fun EmptySessionsPlaceholder(
         )
         Spacer(modifier = Modifier.height(AgxSpacing.xs))
         Text(
-            text = "Start a conversation or wake the local Termux bridge to load history.",
+            text = "Start a conversation or start the embedded runtime to load history.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
         )
@@ -1015,7 +1015,8 @@ private fun connectionDotColor(state: ConnectionState): Color {
     val colors = AgxTheme.colors
     return when (state) {
         ConnectionState.Ready -> colors.success
-        ConnectionState.Connecting, ConnectionState.WakingTermux -> colors.warning
+        ConnectionState.Connecting, ConnectionState.StartingRuntime -> colors.warning
+        ConnectionState.SetupRequired -> colors.accentPrimary
         is ConnectionState.AuthRequired -> colors.accentPrismBlue
         is ConnectionState.Error -> colors.error
         ConnectionState.Disconnected -> colors.textMuted
@@ -1023,12 +1024,13 @@ private fun connectionDotColor(state: ConnectionState): Color {
 }
 
 private fun connectionShortLabel(state: ConnectionState): String = when (state) {
-    ConnectionState.Ready -> "Local bridge ready"
+    ConnectionState.Ready -> "Embedded runtime ready"
     ConnectionState.Connecting -> "Connecting loopback..."
-    ConnectionState.WakingTermux -> "Waking Termux..."
+    ConnectionState.StartingRuntime -> "Starting PRoot runtime..."
+    ConnectionState.SetupRequired -> "Runtime setup required"
     is ConnectionState.AuthRequired -> "Google sign-in required"
     is ConnectionState.Error -> "Bridge error (${state.code})"
-    ConnectionState.Disconnected -> "Bridge offline"
+    ConnectionState.Disconnected -> "Embedded runtime stopped"
 }
 
 private fun buildWorkspaceGroups(sessions: ImmutableList<SessionSummary>): ImmutableList<WorkspaceSessionGroup> {

@@ -754,6 +754,22 @@ class BridgeClient(
         }.recoverCatching { throw sanitizeThrowable(it) }
     }
 
+    suspend fun refreshAuthAndQuota(): Result<Unit> = withContext(ioDispatcher) {
+        runCatching {
+            val request = newAuthorizedRequestBuilder(buildHttpUrl("auth/refresh"))
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            baseHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    if (response.code == 409) {
+                        throw IOException("Turn currently active; wait for turn completion before syncing auth.")
+                    }
+                    throw IOException("Bridge HTTP ${response.code} on /auth/refresh")
+                }
+            }
+        }.recoverCatching { throw sanitizeThrowable(it) }
+    }
+
     fun connectWebSocket() {
         if (isClosed.get()) return
         shouldReconnect.set(true)

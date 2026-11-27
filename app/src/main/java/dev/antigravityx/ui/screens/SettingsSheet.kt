@@ -45,18 +45,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.HorizontalDivider
@@ -98,6 +101,7 @@ import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
+import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.ui.components.AgxFrostedBottomSheet
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
@@ -115,7 +119,7 @@ import kotlinx.coroutines.launch
 /**
  * Obsidian-Prism frosted glass Control Studio for Agent Mode, Optical Theme gallery
  * with live mini-UI previews, custom Backdrop Opacity slider, Motion toggle, and
- * zero-friction Termux / Bridge pairing actions.
+ * Standalone Runtime Studio controls.
  */
 @Composable
 fun SettingsSheet(
@@ -126,15 +130,21 @@ fun SettingsSheet(
     connectionState: ConnectionState,
     healthStatus: HealthStatus?,
     onReauthenticateOAuth: () -> Unit,
-    onWakeTermuxBridge: () -> Unit,
+    onStartRuntime: () -> Unit,
+    onRestartRuntime: () -> Unit,
+    onStopRuntime: () -> Unit,
+    onSyncAccountAndQuota: () -> Unit,
+    onOpenSetupWizard: () -> Unit,
+    onShareOrCopyBridgeLogPath: () -> Unit,
     onCheckCliUpdate: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    daemonState: DaemonState = DaemonState.Stopped,
+    workspacePath: String = "Documents/AntigravityX/workspaces",
+    bridgeLogPath: String = "files/logs/bridge.log",
     agentMode: AgentMode = AgentMode.DEFAULT,
     onSelectAgentMode: (AgentMode) -> Unit = {},
     hasBridgeToken: Boolean = false,
-    onAutoPairAndWake: (() -> Unit)? = null,
-    onCopySetupCommand: (() -> Unit)? = null,
     onOpenTokenPairing: (() -> Unit)? = null,
     wallpaperOpacity: Float = 1f,
     onWallpaperOpacityChange: ((Float) -> Unit)? = null,
@@ -325,12 +335,32 @@ fun SettingsSheet(
                 }
             }
 
-            // 4. Local Bridge & Quick Termux Pairing Hub
+            // 4. Standalone Runtime Studio
             StaggeredSectionReveal(index = 3, reducedMotion = reducedMotion) {
+                val isDaemonRunningOrStarting = daemonState is DaemonState.Running || daemonState is DaemonState.Starting
+                val daemonLabel = when (daemonState) {
+                    is DaemonState.Running -> daemonState.pid?.let { "Running (PID $it)" } ?: "Running"
+                    DaemonState.Starting -> "Starting"
+                    DaemonState.Stopped -> "Stopped"
+                    is DaemonState.Error -> "Error"
+                }
+                val daemonPillColor = when (daemonState) {
+                    is DaemonState.Running -> colors.success
+                    DaemonState.Starting -> colors.accentPrismBlue
+                    DaemonState.Stopped -> colors.textSecondary
+                    is DaemonState.Error -> colors.error
+                }
+                val daemonPillBg = when (daemonState) {
+                    is DaemonState.Running -> colors.successSurface
+                    DaemonState.Starting -> colors.warningSurface
+                    DaemonState.Stopped -> colors.surfaceGlass
+                    is DaemonState.Error -> colors.errorSurface
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
                     SectionHeader(
-                        title = "Local Bridge & Pairing",
-                        subtitle = if (hasBridgeToken) "Token saved" else "Pair required",
+                        title = "Standalone Runtime Studio",
+                        subtitle = daemonLabel,
                     )
                     SettingsCardContainer {
                         Column(
@@ -351,11 +381,12 @@ fun SettingsSheet(
                                 ) {
                                     OndaOrbitalPulse(
                                         isActive = connectionState is ConnectionState.Connecting ||
-                                            connectionState is ConnectionState.WakingTermux,
+                                            connectionState is ConnectionState.StartingRuntime ||
+                                            daemonState is DaemonState.Starting,
                                         color = when (connectionState) {
                                             ConnectionState.Ready -> colors.success
                                             is ConnectionState.Error -> colors.error
-                                            is ConnectionState.AuthRequired -> colors.warning
+                                            is ConnectionState.AuthRequired, ConnectionState.SetupRequired -> colors.warning
                                             else -> colors.accentPrismBlue
                                         },
                                         modifier = Modifier.size(14.dp),
@@ -368,18 +399,57 @@ fun SettingsSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                OpticalPill(
-                                    containerColor = colors.surfaceGlass,
-                                    borderColor = colors.borderHairline,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                                 ) {
-                                    Text(
-                                        text = if (hasBridgeToken) "0600 Token" else "No Token",
-                                        style = AgxTextStyles.badge,
-                                        color = if (hasBridgeToken) colors.success else colors.warning,
-                                    )
+                                    OpticalPill(
+                                        containerColor = daemonPillBg,
+                                        borderColor = daemonPillColor.copy(alpha = 0.40f),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = when (daemonState) {
+                                                is DaemonState.Running -> "Running"
+                                                DaemonState.Starting -> "Starting"
+                                                DaemonState.Stopped -> "Stopped"
+                                                is DaemonState.Error -> "Error"
+                                            },
+                                            style = AgxTextStyles.badge,
+                                            color = daemonPillColor,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    OpticalPill(
+                                        containerColor = colors.surfaceGlass,
+                                        borderColor = colors.borderHairline,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = if (hasBridgeToken) "0600 Token" else "No Token",
+                                            style = AgxTextStyles.badge,
+                                            color = if (hasBridgeToken) colors.success else colors.warning,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
+
+                            if (daemonState is DaemonState.Error) {
+                                Text(
+                                    text = daemonState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            KeyValueChip(
+                                label = "Workspaces",
+                                value = workspacePath,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -406,19 +476,25 @@ fun SettingsSheet(
                                 )
                             }
 
-                            // 1-Tap Quick Pairing & Termux Action Bar
+                            // Primary runtime control row (>= 44.dp touch target)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                             ) {
                                 OpticalPill(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = AgxSpacing.minTapTarget),
                                     containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
                                     borderColor = colors.accentPrimary.copy(alpha = 0.50f),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        (onAutoPairAndWake ?: onWakeTermuxBridge).invoke()
+                                        if (isDaemonRunningOrStarting) {
+                                            onRestartRuntime()
+                                        } else {
+                                            onStartRuntime()
+                                        }
                                     },
                                 ) {
                                     Row(
@@ -427,14 +503,18 @@ fun SettingsSheet(
                                         horizontalArrangement = Arrangement.Center,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.RocketLaunch,
+                                            imageVector = if (isDaemonRunningOrStarting) {
+                                                Icons.Rounded.Refresh
+                                            } else {
+                                                Icons.Rounded.PlayArrow
+                                            },
                                             contentDescription = null,
                                             tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Auto-Pair & Wake",
+                                            text = if (isDaemonRunningOrStarting) "Restart Runtime" else "Start Runtime",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.textPrimary,
@@ -444,55 +524,100 @@ fun SettingsSheet(
                                     }
                                 }
 
-                                if (onCopySetupCommand != null) {
+                                if (isDaemonRunningOrStarting) {
                                     OpticalPill(
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = AgxSpacing.minTapTarget,
+                                            minHeight = AgxSpacing.minTapTarget,
+                                        ),
                                         containerColor = colors.surfaceGlass,
                                         borderColor = colors.borderHairline,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onCopySetupCommand()
+                                            onStopRuntime()
                                         },
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.ContentCopy,
-                                                contentDescription = null,
-                                                tint = colors.textSecondary,
-                                                modifier = Modifier.size(15.dp),
+                                                imageVector = Icons.Rounded.Stop,
+                                                contentDescription = "Stop runtime",
+                                                tint = colors.error,
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Copy 1-Line Setup",
+                                                text = "Stop",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Medium,
                                                 color = colors.textPrimary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
+                                }
+                            }
+
+                            OpticalPill(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = AgxSpacing.minTapTarget),
+                                containerColor = colors.surfaceGlass,
+                                borderColor = colors.borderHairline,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSyncAccountAndQuota()
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = null,
+                                        tint = colors.accentPrismBlue,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Sync Account & Quota",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
 
                         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
-                        if (onOpenTokenPairing != null) {
-                            SettingsActionRow(
-                                icon = Icons.Rounded.Key,
-                                iconTint = colors.accentPrismBlue,
-                                title = "Bridge Pairing & Token",
-                                subtitle = "Paste pairing link, configure token, or open Termux",
-                                onClick = onOpenTokenPairing,
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-                        }
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Archive,
+                            iconTint = colors.accentPrimary,
+                            title = "Setup / Re-import Rootfs",
+                            subtitle = "Grant Documents storage, import bundle, or download clean Ubuntu",
+                            onClick = onOpenSetupWizard,
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Description,
+                            iconTint = colors.accentPrismBlue,
+                            title = "Share / Copy Bridge Log Path",
+                            subtitle = bridgeLogPath,
+                            onClick = onShareOrCopyBridgeLogPath,
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
                         SettingsActionRow(
                             icon = Icons.Rounded.Lock,
@@ -505,22 +630,23 @@ fun SettingsSheet(
                         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
                         SettingsActionRow(
-                            icon = Icons.Rounded.Terminal,
-                            iconTint = colors.success,
-                            title = "Wake Termux Bridge",
-                            subtitle = "Dispatch RUN_COMMAND to start loopback bridge in proot",
-                            onClick = onWakeTermuxBridge,
-                        )
-
-                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-
-                        SettingsActionRow(
                             icon = Icons.Rounded.Update,
                             iconTint = colors.warning,
-                            title = "Check CLI Update",
+                            title = "Check CLI Status",
                             subtitle = buildUpdateSubtitle(healthStatus),
                             onClick = onCheckCliUpdate,
                         )
+
+                        if (onOpenTokenPairing != null) {
+                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Key,
+                                iconTint = colors.textSecondary,
+                                title = "External Bridge Token Pairing",
+                                subtitle = "Optional manual token override for external bridge mode",
+                                onClick = onOpenTokenPairing,
+                            )
+                        }
                     }
                 }
             }
@@ -1179,10 +1305,11 @@ private fun BridgeStatusBadge(connectionState: ConnectionState) {
     val (label, bg, fg) = when (connectionState) {
         ConnectionState.Ready -> Triple("Connected", colors.successSurface, colors.success)
         ConnectionState.Connecting -> Triple("Connecting", colors.warningSurface, colors.warning)
-        ConnectionState.WakingTermux -> Triple("Waking", colors.warningSurface, colors.warning)
+        ConnectionState.StartingRuntime -> Triple("Starting", colors.warningSurface, colors.warning)
+        ConnectionState.SetupRequired -> Triple("Setup", colors.warningSurface, colors.warning)
         is ConnectionState.AuthRequired -> Triple("Auth", colors.warningSurface, colors.warning)
         is ConnectionState.Error -> Triple("Error", colors.errorSurface, colors.error)
-        ConnectionState.Disconnected -> Triple("Offline", colors.surfaceHover, colors.textSecondary)
+        ConnectionState.Disconnected -> Triple("Stopped", colors.surfaceHover, colors.textSecondary)
     }
 
     OpticalPill(
@@ -1327,8 +1454,8 @@ private fun SettingsActionRow(
 private fun buildUpdateSubtitle(healthStatus: HealthStatus?): String {
     val version = healthStatus?.agyVersion?.takeIf { it.isNotBlank() }
     return if (version != null) {
-        "Current agy $version - run agy update in Termux proot"
+        "Current agy $version - embedded PRoot bridge"
     } else {
-        "Verify installed agy version and check for newer CLI releases"
+        "Verify installed agy version in embedded PRoot runtime"
     }
 }

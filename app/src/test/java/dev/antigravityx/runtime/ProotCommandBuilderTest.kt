@@ -1,0 +1,134 @@
+package dev.antigravityx.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class ProotCommandBuilderTest {
+
+    @Test
+    fun buildBridgeSpec_setsExpectedHostEnvAndProotCommand() {
+        val nativeLibDir = "/data/app/~~abc/dev.antigravityx/lib/arm64"
+        val rootfsDir = File("/data/user/0/dev.antigravityx/files/rootfs")
+        val workspacesDir = File("/storage/emulated/0/Documents/AntigravityX/workspaces")
+        val bridgeDir = File("/data/user/0/dev.antigravityx/files/bridge")
+        val prootTmpDir = File("/data/user/0/dev.antigravityx/files/tmp")
+
+        val spec = ProotCommandBuilder.buildBridgeSpec(
+            nativeLibDir = nativeLibDir,
+            rootfsDir = rootfsDir,
+            workspacesDir = workspacesDir,
+            bridgeDir = bridgeDir,
+            prootTmpDir = prootTmpDir,
+        )
+
+        assertEquals(nativeLibDir, spec.environment["LD_LIBRARY_PATH"])
+        assertEquals("$nativeLibDir/libproot_loader.so", spec.environment["PROOT_LOADER"])
+        assertEquals(prootTmpDir.absolutePath, spec.environment["PROOT_TMP_DIR"])
+        assertEquals("1", spec.environment["PROOT_NO_SECCOMP"])
+        assertEquals(prootTmpDir, spec.workingDirectory)
+
+        val expectedCommand = listOf(
+            "$nativeLibDir/libproot.so",
+            "-0",
+            "-l",
+            "-r",
+            rootfsDir.absolutePath,
+            "-w",
+            "/root/workspaces",
+            "-b",
+            "/dev",
+            "-b",
+            "/proc",
+            "-b",
+            "/sys",
+            "-b",
+            "${workspacesDir.absolutePath}:/root/workspaces",
+            "-b",
+            "${bridgeDir.absolutePath}:/opt/agx-bridge",
+            "/usr/bin/env",
+            "-i",
+            "HOME=/root",
+            "TERM=xterm-256color",
+            "LANG=C.UTF-8",
+            "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "AGX_BRIDGE_PORT=47291",
+            "AGX_CWD=/root/workspaces",
+            "AGX_TOKEN_PATH=/root/.gemini/antigravityx/bridge.token",
+            "AGX_PID_PATH=/root/.gemini/antigravityx/bridge.pid",
+            "AGX_META_PATH=/root/.gemini/antigravityx/session-meta.json",
+            "AGX_AGY_HOME_DIR=/root/.gemini/antigravity-cli",
+            "/usr/bin/node",
+            "/opt/agx-bridge/bin/agx-bridge.mjs",
+        )
+
+        assertEquals(expectedCommand, spec.command)
+    }
+
+    @Test
+    fun buildBridgeSpec_supportsCustomPortAndPreservesTrailingSlashNormalization() {
+        val spec = ProotCommandBuilder.buildBridgeSpec(
+            nativeLibDir = "/data/app/lib/arm64/",
+            rootfsDir = File("/data/files/rootfs"),
+            workspacesDir = File("/sdcard/Documents/AntigravityX/workspaces"),
+            bridgeDir = File("/data/files/bridge"),
+            prootTmpDir = File("/data/files/tmp"),
+            port = 48123,
+        )
+
+        assertEquals("/data/app/lib/arm64", spec.environment["LD_LIBRARY_PATH"])
+        assertEquals("/data/app/lib/arm64/libproot_loader.so", spec.environment["PROOT_LOADER"])
+        assertEquals("/data/app/lib/arm64/libproot.so", spec.command.first())
+        assertTrue(spec.command.contains("AGX_BRIDGE_PORT=48123"))
+        assertTrue(spec.command.contains("-l"))
+        assertTrue(spec.command.contains("-0"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun buildBridgeSpec_rejectsInvalidPort() {
+        ProotCommandBuilder.buildBridgeSpec(
+            nativeLibDir = "/data/app/lib/arm64",
+            rootfsDir = File("/data/files/rootfs"),
+            workspacesDir = File("/sdcard/Documents/AntigravityX/workspaces"),
+            bridgeDir = File("/data/files/bridge"),
+            prootTmpDir = File("/data/files/tmp"),
+            port = 0,
+        )
+    }
+
+    @Test
+    fun tarGzExtractor_sanitizesPathsAndRejectsTraversal() {
+        assertEquals("usr/bin/node", TarGzExtractor.sanitizeRelativePath("./usr/bin/node"))
+        assertEquals("bin/sh", TarGzExtractor.sanitizeRelativePath("/bin/sh"))
+        assertNull(TarGzExtractor.sanitizeRelativePath("./"))
+        assertEquals("bin/node", TarGzExtractor.sanitizeRelativePath("node-v22.14.0-linux-arm64/bin/node", stripComponents = 1))
+        assertNull(TarGzExtractor.sanitizeRelativePath("node-v22.14.0-linux-arm64/", stripComponents = 1))
+
+        val traversalRejected = runCatching {
+            TarGzExtractor.sanitizeRelativePath("usr/../../etc/passwd")
+        }.isFailure
+        assertTrue(traversalRejected)
+    }
+
+    @Test
+    fun tarGzExtractor_parsesPaxExtendedRecords() {
+        val paxPayload = "31 path=usr/lib/very/long/file\n22 linkpath=../target\n"
+        val parsed = TarGzExtractor.parsePaxRecords(paxPayload)
+        assertEquals("usr/lib/very/long/file", parsed["path"])
+        assertEquals("../target", parsed["linkpath"])
+    }
+
+    @Test
+    fun runtimeService_backoffComputesBoundedExponentialDelays() {
+        assertEquals(1_000L, AgxRuntimeService.computeBackoffMs(0))
+        assertEquals(2_000L, AgxRuntimeService.computeBackoffMs(1))
+        assertEquals(4_000L, AgxRuntimeService.computeBackoffMs(2))
+        assertEquals(8_000L, AgxRuntimeService.computeBackoffMs(3))
+        assertEquals(16_000L, AgxRuntimeService.computeBackoffMs(4))
+        assertEquals(30_000L, AgxRuntimeService.computeBackoffMs(10))
+        assertFalse(AgxRuntimeService.computeBackoffMs(0) <= 0L)
+    }
+}

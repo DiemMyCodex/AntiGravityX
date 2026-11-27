@@ -16,7 +16,6 @@ import androidx.lifecycle.viewModelScope
 import dev.antigravityx.data.BridgeClient
 import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.data.OAuthTabHelper
-import dev.antigravityx.data.TermuxLauncher
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.BridgeEvent
 import dev.antigravityx.model.ChatMessage
@@ -39,6 +38,11 @@ import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.model.UnknownEventRecord
+import dev.antigravityx.runtime.AgxPaths
+import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.DaemonState
+import dev.antigravityx.runtime.RootfsInstaller
+import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
@@ -55,7 +59,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.security.SecureRandom
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -65,6 +68,11 @@ data class AgxUiState(
     val connectionState: ConnectionState = ConnectionState.Disconnected,
     val turnState: TurnState = TurnState.Idle,
     val healthStatus: HealthStatus? = null,
+    val runtimeInstallState: RuntimeInstallState = RuntimeInstallState.Checking,
+    val daemonState: DaemonState = DaemonState.Stopped,
+    val hasStoragePermission: Boolean = false,
+    val hasLocalImportBundle: Boolean = false,
+    val showSetupWizard: Boolean = false,
     val models: ImmutableList<ModelInfo> = persistentListOf(),
     val selectedModelId: String = "",
     val selectedEffort: EffortLevel = EffortLevel.MEDIUM,
@@ -145,6 +153,7 @@ class AgxViewModel(
     private var pendingDeltaMessageId: String = ""
     private var deltaFlushJob: Job? = null
     private var pendingSwarmInstruction: PendingSwarmInstruction? = null
+    private var runtimeBootstrapJob: Job? = null
 
     private fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
         val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
@@ -185,9 +194,40 @@ class AgxViewModel(
     }
 
     init {
+        observeRuntimeState()
         observeBridgeConnection()
         observeBridgeEvents()
-        bootstrapBridge()
+    }
+
+    private fun observeRuntimeState() {
+        viewModelScope.launch {
+            RootfsInstaller.installState.collect { install ->
+                val localBundle = withContext(Dispatchers.IO) { RootfsInstaller.hasLocalImportBundle() }
+                _uiState.update { state ->
+                    state.copy(
+                        runtimeInstallState = install,
+                        hasLocalImportBundle = localBundle,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            AgxRuntimeService.daemonState.collect { daemon ->
+                _uiState.update { state ->
+                    val nextConnection = when {
+                        daemon is DaemonState.Error && state.connectionState is ConnectionState.StartingRuntime ->
+                            ConnectionState.Error(code = "runtime_error", message = daemon.message)
+                        daemon is DaemonState.Stopped && state.connectionState is ConnectionState.StartingRuntime ->
+                            ConnectionState.Disconnected
+                        else -> state.connectionState
+                    }
+                    state.copy(
+                        daemonState = daemon,
+                        connectionState = nextConnection,
+                    )
+                }
+            }
+        }
     }
 
     fun updateComposerText(text: String) {
@@ -389,7 +429,7 @@ class AgxViewModel(
                 attachments = attachments,
             )
             if (!sent) {
-                markActiveAssistantError("Bridge WebSocket is not connected. Wake Termux or retry connection.")
+                markActiveAssistantError("Bridge WebSocket is not connected. Start embedded runtime or retry connection.")
             }
         }
     }
@@ -714,49 +754,293 @@ class AgxViewModel(
         }
     }
 
-    fun wakeTermuxBridge(context: Context) {
-        _uiState.update { it.copy(connectionState = ConnectionState.WakingTermux) }
-        when (val result = TermuxLauncher.wakeBridge(context)) {
-            TermuxLauncher.LaunchResult.Launched -> {
-                _uiState.update {
-                    it.copy(statusNotice = "Termux wake command dispatched. Waiting for loopback bridge...")
-                }
-                viewModelScope.launch {
-                    delay(1_800L)
-                    bootstrapBridge()
-                }
+    fun openSetupWizard() {
+        viewModelScope.launch {
+            val (storageOk, localBundle) = withContext(Dispatchers.IO) {
+                AgxPaths.ensureDirectoriesExist(getApplication())
+                RootfsInstaller.refreshState(getApplication())
+                AgxPaths.hasExternalStoragePermission() to RootfsInstaller.hasLocalImportBundle()
             }
-            TermuxLauncher.LaunchResult.TermuxNotInstalled -> {
+            _uiState.update {
+                it.copy(
+                    hasStoragePermission = storageOk,
+                    hasLocalImportBundle = localBundle,
+                    showSetupWizard = true,
+                )
+            }
+        }
+    }
+
+    fun dismissSetupWizard() {
+        _uiState.update { it.copy(showSetupWizard = false) }
+    }
+
+    fun bootstrapRuntime(context: Context) {
+        val appContext = context.applicationContext
+        runtimeBootstrapJob?.cancel()
+        runtimeBootstrapJob = viewModelScope.launch {
+            val (storageOk, rootfsReady, localBundle) = withContext(Dispatchers.IO) {
+                AgxPaths.ensureDirectoriesExist(appContext)
+                RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
+                RootfsInstaller.refreshState(appContext)
+                Triple(
+                    AgxPaths.hasExternalStoragePermission(),
+                    RootfsInstaller.isRootfsReady(appContext),
+                    RootfsInstaller.hasLocalImportBundle(),
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    hasStoragePermission = storageOk,
+                    hasLocalImportBundle = localBundle,
+                )
+            }
+            if (!storageOk || !rootfsReady) {
                 _uiState.update {
                     it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_missing",
-                            message = "Termux is not installed or RUN_COMMAND service is unavailable.",
-                        ),
+                        connectionState = ConnectionState.SetupRequired,
+                        showSetupWizard = true,
                     )
                 }
+                return@launch
             }
-            is TermuxLauncher.LaunchResult.PermissionDenied -> {
-                _uiState.update {
-                    it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_permission",
-                            message = result.reason,
-                        ),
-                    )
+            val token = withContext(Dispatchers.IO) {
+                RootfsInstaller.ensureBridgeToken(appContext)
+            }
+            if (token.isNotBlank()) {
+                prefs.edit().putString(KEY_BRIDGE_TOKEN, token).apply()
+                bridgeClient.updateToken(token)
+            }
+            _uiState.update {
+                it.copy(
+                    hasBridgeToken = token.isNotBlank() || it.hasBridgeToken,
+                    showSetupWizard = false,
+                )
+            }
+            launchAndAwaitEmbeddedBridge(appContext, restart = false)
+        }
+    }
+
+    fun onResumeCheck(context: Context) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val (storageOk, rootfsReady, localBundle) = withContext(Dispatchers.IO) {
+                AgxPaths.ensureDirectoriesExist(appContext)
+                RootfsInstaller.refreshState(appContext)
+                Triple(
+                    AgxPaths.hasExternalStoragePermission(),
+                    RootfsInstaller.isRootfsReady(appContext),
+                    RootfsInstaller.hasLocalImportBundle(),
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    hasStoragePermission = storageOk,
+                    hasLocalImportBundle = localBundle,
+                )
+            }
+            val conn = _uiState.value.connectionState
+            if (!storageOk || !rootfsReady) {
+                if (conn !is ConnectionState.SetupRequired) {
+                    _uiState.update { it.copy(connectionState = ConnectionState.SetupRequired) }
                 }
+                return@launch
             }
-            is TermuxLauncher.LaunchResult.Failed -> {
-                _uiState.update {
-                    it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_launch_failed",
-                            message = result.reason,
-                        ),
-                    )
+            when {
+                conn is ConnectionState.SetupRequired -> bootstrapRuntime(appContext)
+                conn is ConnectionState.Disconnected || (conn is ConnectionState.Error && conn.code != "unauthorized") -> {
+                    val daemon = AgxRuntimeService.daemonState.value
+                    if (daemon is DaemonState.Stopped || daemon is DaemonState.Error) {
+                        startEmbeddedRuntime(appContext)
+                    } else {
+                        retryConnection()
+                    }
+                }
+                conn is ConnectionState.AuthRequired -> {
+                    val health = bridgeClient.fetchHealth().getOrNull()
+                    if (health?.authenticated == true) {
+                        bootstrapBridge()
+                    }
                 }
             }
         }
+    }
+
+    fun installFromLocalBundle(context: Context) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = RootfsInstaller.installFromLocalBundle(appContext)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusNotice = "Local runtime bundle installed. Starting bridge...") }
+                    bootstrapRuntime(appContext)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.message ?: "Failed to import local bundle.")
+                    }
+                },
+            )
+        }
+    }
+
+    fun installFromUri(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = RootfsInstaller.installFromUri(appContext, uri)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusNotice = "Runtime bundle imported. Starting bridge...") }
+                    bootstrapRuntime(appContext)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.message ?: "Failed to import selected archive.")
+                    }
+                },
+            )
+        }
+    }
+
+    fun downloadCleanRootfs(context: Context) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = RootfsInstaller.downloadAndInstallCleanUbuntu(appContext)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusNotice = "Clean Ubuntu rootfs ready. Starting bridge...") }
+                    bootstrapRuntime(appContext)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.message ?: "Failed to download Ubuntu rootfs.")
+                    }
+                },
+            )
+        }
+    }
+
+    fun startEmbeddedRuntime(context: Context) {
+        val appContext = context.applicationContext
+        runtimeBootstrapJob?.cancel()
+        runtimeBootstrapJob = viewModelScope.launch {
+            val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
+                AgxPaths.ensureDirectoriesExist(appContext)
+                RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
+                RootfsInstaller.refreshState(appContext)
+                AgxPaths.hasExternalStoragePermission() to RootfsInstaller.isRootfsReady(appContext)
+            }
+            if (!storageOk || !rootfsReady) {
+                _uiState.update {
+                    it.copy(
+                        hasStoragePermission = storageOk,
+                        connectionState = ConnectionState.SetupRequired,
+                        showSetupWizard = true,
+                    )
+                }
+                return@launch
+            }
+            val token = withContext(Dispatchers.IO) { RootfsInstaller.ensureBridgeToken(appContext) }
+            if (token.isNotBlank()) {
+                prefs.edit().putString(KEY_BRIDGE_TOKEN, token).apply()
+                bridgeClient.updateToken(token)
+                _uiState.update { it.copy(hasBridgeToken = true) }
+            }
+            launchAndAwaitEmbeddedBridge(appContext, restart = false)
+        }
+    }
+
+    fun restartEmbeddedRuntime(context: Context) {
+        val appContext = context.applicationContext
+        runtimeBootstrapJob?.cancel()
+        runtimeBootstrapJob = viewModelScope.launch {
+            val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
+                AgxPaths.ensureDirectoriesExist(appContext)
+                RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
+                AgxPaths.hasExternalStoragePermission() to RootfsInstaller.isRootfsReady(appContext)
+            }
+            if (!storageOk || !rootfsReady) {
+                _uiState.update {
+                    it.copy(
+                        hasStoragePermission = storageOk,
+                        connectionState = ConnectionState.SetupRequired,
+                        showSetupWizard = true,
+                    )
+                }
+                return@launch
+            }
+            val token = withContext(Dispatchers.IO) { RootfsInstaller.ensureBridgeToken(appContext) }
+            if (token.isNotBlank()) {
+                prefs.edit().putString(KEY_BRIDGE_TOKEN, token).apply()
+                bridgeClient.updateToken(token)
+                _uiState.update { it.copy(hasBridgeToken = true) }
+            }
+            launchAndAwaitEmbeddedBridge(appContext, restart = true)
+        }
+    }
+
+    fun stopEmbeddedRuntime(context: Context) {
+        val appContext = context.applicationContext
+        runtimeBootstrapJob?.cancel()
+        bridgeClient.disconnect()
+        AgxRuntimeService.stopBridge(appContext)
+        _uiState.update {
+            it.copy(
+                connectionState = ConnectionState.Disconnected,
+                statusNotice = "Embedded runtime stopped.",
+            )
+        }
+    }
+
+    fun syncAccountAndQuota() {
+        viewModelScope.launch {
+            val refreshRes = bridgeClient.refreshAuthAndQuota()
+            val buckets = refreshQuotaInternal(forceRefresh = true)
+            val health = bridgeClient.fetchHealth().getOrNull()
+            _uiState.update { state ->
+                val nextConn = when {
+                    health != null && health.authenticated && state.connectionState is ConnectionState.AuthRequired ->
+                        ConnectionState.Ready
+                    health != null && !health.authenticated ->
+                        ConnectionState.AuthRequired("")
+                    else -> state.connectionState
+                }
+                val notice = when {
+                    refreshRes.isFailure -> refreshRes.exceptionOrNull()?.message ?: "Auth sync failed."
+                    buckets == null -> state.quotaError ?: "Account refreshed; quota unavailable."
+                    else -> "Account and quota synced."
+                }
+                state.copy(
+                    healthStatus = health ?: state.healthStatus,
+                    connectionState = nextConn,
+                    statusNotice = notice,
+                )
+            }
+        }
+    }
+
+    private suspend fun launchAndAwaitEmbeddedBridge(appContext: Context, restart: Boolean) {
+        if (restart) {
+            bridgeClient.disconnect()
+        }
+        _uiState.update { it.copy(connectionState = ConnectionState.StartingRuntime) }
+        if (restart) {
+            AgxRuntimeService.restartBridge(appContext)
+        } else {
+            AgxRuntimeService.startBridge(appContext)
+        }
+        repeat(20) {
+            if (AgxRuntimeService.daemonState.value is DaemonState.Error) {
+                return
+            }
+            val health = bridgeClient.fetchHealth().getOrNull()
+            if (health != null) {
+                bootstrapBridge()
+                return
+            }
+            delay(350L)
+        }
+        bootstrapBridge()
     }
 
     fun signInWithGoogle(context: Context, urlOverride: String? = null) {
@@ -843,7 +1127,7 @@ class AgxViewModel(
     fun pairFromUri(uri: Uri?): Boolean {
         val token = BridgeProtocol.extractPairingToken(uri?.toString()) ?: return false
         setBridgeToken(token)
-        _uiState.update { it.copy(statusNotice = "Paired with local Termux bridge. Connecting...") }
+        _uiState.update { it.copy(statusNotice = "Paired external bridge token. Connecting...") }
         return true
     }
 
@@ -866,66 +1150,6 @@ class AgxViewModel(
         return false
     }
 
-    fun autoGenerateTokenAndWakeTermux(context: Context) {
-        val existingToken = prefs.getString(KEY_BRIDGE_TOKEN, "").orEmpty().trim()
-        val activeToken = existingToken.ifEmpty {
-            val bytes = ByteArray(32)
-            SecureRandom().nextBytes(bytes)
-            bytes.joinToString("") { "%02x".format(it) }.also { generated ->
-                prefs.edit().putString(KEY_BRIDGE_TOKEN, generated).apply()
-                bridgeClient.updateToken(generated)
-                _uiState.update { it.copy(hasBridgeToken = true) }
-            }
-        }
-
-        _uiState.update { it.copy(connectionState = ConnectionState.WakingTermux) }
-        val args = if (existingToken.isEmpty()) listOf("--pair-token", activeToken) else emptyList()
-        when (val result = TermuxLauncher.wakeBridge(context, arguments = args)) {
-            TermuxLauncher.LaunchResult.Launched -> {
-                _uiState.update {
-                    it.copy(statusNotice = "Termux auto-pair dispatched. Connecting...")
-                }
-                viewModelScope.launch {
-                    for (waitMs in longArrayOf(1_400L, 1_800L, 2_200L)) {
-                        delay(waitMs)
-                        if (_uiState.value.connectionState is ConnectionState.Ready) break
-                        bootstrapBridge()
-                    }
-                }
-            }
-            TermuxLauncher.LaunchResult.TermuxNotInstalled -> {
-                _uiState.update {
-                    it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_missing",
-                            message = "Termux is not installed or RUN_COMMAND service is unavailable.",
-                        ),
-                    )
-                }
-            }
-            is TermuxLauncher.LaunchResult.PermissionDenied -> {
-                _uiState.update {
-                    it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_permission",
-                            message = result.reason,
-                        ),
-                    )
-                }
-            }
-            is TermuxLauncher.LaunchResult.Failed -> {
-                _uiState.update {
-                    it.copy(
-                        connectionState = ConnectionState.Error(
-                            code = "termux_launch_failed",
-                            message = result.reason,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
     fun checkCliUpdate() {
         viewModelScope.launch {
             val health = bridgeClient.fetchHealth().getOrNull()
@@ -933,12 +1157,12 @@ class AgxViewModel(
                 _uiState.update {
                     it.copy(
                         healthStatus = health,
-                        statusNotice = "Running agy ${health.agyVersion.ifBlank { "unknown" }} (ACP v${health.protocolVersion}). Run 'agy update' in Termux proot to check for updates.",
+                        statusNotice = "Running agy ${health.agyVersion.ifBlank { "unknown" }} (ACP v${health.protocolVersion}) in embedded PRoot.",
                     )
                 }
             } else {
                 _uiState.update {
-                    it.copy(statusNotice = "Bridge unreachable on ${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}. Wake Termux first.")
+                    it.copy(statusNotice = "Bridge unreachable on ${BridgeProtocol.LOOPBACK_HOST}:${BridgeProtocol.DEFAULT_PORT}. Start embedded runtime first.")
                 }
             }
         }

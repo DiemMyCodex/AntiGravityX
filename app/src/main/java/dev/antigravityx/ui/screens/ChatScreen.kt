@@ -222,7 +222,8 @@ fun ChatScreen(
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onCycleAgentMode: () -> Unit,
-    onWakeTermux: () -> Unit,
+    onStartRuntime: () -> Unit,
+    onOpenSetupWizard: () -> Unit,
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
     modifier: Modifier = Modifier,
@@ -410,7 +411,8 @@ fun ChatScreen(
                 ) {
                     ConnectionBanner(
                         state = lastNonReadyState,
-                        onWakeTermux = onWakeTermux,
+                        onStartRuntime = onStartRuntime,
+                        onOpenSetupWizard = onOpenSetupWizard,
                         onSignInWithGoogle = onSignInWithGoogle,
                         onRetryConnection = onRetryConnection,
                         modifier = Modifier.padding(
@@ -511,7 +513,7 @@ private fun ChatTopBar(
     val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd) }
     val (dotColor, statusText) = connectionPillSpec(connectionState, colors)
     val isPulseActive = connectionState is ConnectionState.Connecting ||
-        connectionState is ConnectionState.WakingTermux ||
+        connectionState is ConnectionState.StartingRuntime ||
         turnState.isActive
     val menuInteraction = remember { MutableInteractionSource() }
     val menuPressed by menuInteraction.collectIsPressedAsState()
@@ -641,7 +643,8 @@ private fun ChatTopBar(
 @Composable
 private fun ConnectionBanner(
     state: ConnectionState,
-    onWakeTermux: () -> Unit,
+    onStartRuntime: () -> Unit,
+    onOpenSetupWizard: () -> Unit,
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
     modifier: Modifier = Modifier,
@@ -657,15 +660,22 @@ private fun ConnectionBanner(
 
     when (state) {
         ConnectionState.Disconnected -> {
-            title = "Local bridge offline"
-            subtitle = "Start agx-bridge in Termux on 127.0.0.1:47291."
-            actionLabel = "Wake Termux"
-            onAction = onWakeTermux
+            title = "Embedded runtime stopped"
+            subtitle = "Start the Ubuntu PRoot bridge on 127.0.0.1:47291."
+            actionLabel = "Start Runtime"
+            onAction = onStartRuntime
             accent = colors.warning
         }
-        ConnectionState.WakingTermux -> {
-            title = "Waking Termux bridge"
-            subtitle = "Launching Ubuntu proot bridge on 127.0.0.1..."
+        ConnectionState.SetupRequired -> {
+            title = "Runtime setup required"
+            subtitle = "Grant Documents storage access and import or install the Ubuntu rootfs."
+            actionLabel = "Setup Runtime"
+            onAction = onOpenSetupWizard
+            accent = colors.accentPrimary
+        }
+        ConnectionState.StartingRuntime -> {
+            title = "Starting Ubuntu PRoot runtime..."
+            subtitle = "Launching embedded bridge on 127.0.0.1:47291..."
             actionLabel = null
             onAction = null
             accent = colors.accentPrismBlue
@@ -947,9 +957,10 @@ private fun WorkspaceContextPill(
     val colors = AgxTheme.colors
     val (dotColor, statusText) = when (connectionState) {
         ConnectionState.Ready -> colors.success to "Live"
-        ConnectionState.Connecting, ConnectionState.WakingTermux -> colors.accentPrismBlue to "Syncing"
+        ConnectionState.Connecting, ConnectionState.StartingRuntime -> colors.accentPrismBlue to "Starting"
+        ConnectionState.SetupRequired -> colors.warning to "Setup"
         is ConnectionState.AuthRequired -> colors.warning to "Sign in"
-        ConnectionState.Disconnected -> colors.textMuted to "Offline"
+        ConnectionState.Disconnected -> colors.textMuted to "Stopped"
         is ConnectionState.Error -> colors.error to "Error"
     }
 
@@ -2050,9 +2061,10 @@ private fun AgxShimmerLabel(
 private fun connectionPillSpec(state: ConnectionState, colors: AgxColors): Pair<Color, String> = when (state) {
     ConnectionState.Ready -> colors.success to "Ready"
     ConnectionState.Connecting -> colors.accentPrismBlue to "Connecting"
-    ConnectionState.WakingTermux -> colors.accentPrismBlue to "Waking"
+    ConnectionState.StartingRuntime -> colors.accentPrismBlue to "Starting"
+    ConnectionState.SetupRequired -> colors.warning to "Setup"
     is ConnectionState.AuthRequired -> colors.warning to "Sign in"
-    ConnectionState.Disconnected -> colors.textMuted to "Offline"
+    ConnectionState.Disconnected -> colors.textMuted to "Stopped"
     is ConnectionState.Error -> colors.error to "Error"
 }
 

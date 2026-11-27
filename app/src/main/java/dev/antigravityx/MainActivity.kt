@@ -1,13 +1,18 @@
 package dev.antigravityx
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,8 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -47,7 +51,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,22 +66,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.antigravityx.data.TermuxLauncher
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
+import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.PermissionDialog
+import dev.antigravityx.ui.components.SetupWizardSheet
 import dev.antigravityx.ui.components.SwarmBoardSheet
 import dev.antigravityx.ui.components.enableDialogWindowBlur
 import dev.antigravityx.ui.components.rememberAgxBackdropState
@@ -128,7 +132,6 @@ private fun AntiGravityXApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentConnectionState by rememberUpdatedState(state.connectionState)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -140,15 +143,30 @@ private fun AntiGravityXApp(
     var showTokenDialog by rememberSaveable { mutableStateOf(false) }
     var showSwarmBoard by rememberSaveable { mutableStateOf(false) }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {}
+
+    LaunchedEffect(Unit) {
+        viewModel.bootstrapRuntime(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val prefs = context.getSharedPreferences("agx_prefs", Context.MODE_PRIVATE)
+            val alreadyPrompted = prefs.getBoolean("asked_post_notifications", false)
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!alreadyPrompted && !granted) {
+                prefs.edit().putBoolean("asked_post_notifications", true).apply()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val conn = currentConnectionState
-                val shouldRetry = conn is ConnectionState.Disconnected ||
-                    (conn is ConnectionState.Error && conn.code != "unauthorized")
-                if (shouldRetry) {
-                    viewModel.retryConnection()
-                }
+                viewModel.onResumeCheck(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -184,8 +202,8 @@ private fun AntiGravityXApp(
         }
     }
 
-    LaunchedEffect(showModelPicker, showSettingsSheet, showSwarmBoard) {
-        if (showModelPicker || showSettingsSheet || showSwarmBoard) {
+    LaunchedEffect(showModelPicker, showSettingsSheet, showSwarmBoard, state.showSetupWizard) {
+        if (showModelPicker || showSettingsSheet || showSwarmBoard || state.showSetupWizard) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -199,6 +217,7 @@ private fun AntiGravityXApp(
         val isOverlayOpen = showModelPicker ||
             showSettingsSheet ||
             showSwarmBoard ||
+            state.showSetupWizard ||
             state.pendingPermission != null ||
             drawerState.isOpen ||
             showTokenDialog
@@ -280,13 +299,14 @@ private fun AntiGravityXApp(
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenModelPicker = { showModelPicker = true },
                         onCycleAgentMode = viewModel::cycleAgentMode,
-                        onWakeTermux = { viewModel.autoGenerateTokenAndWakeTermux(context) },
+                        onStartRuntime = { viewModel.startEmbeddedRuntime(context) },
+                        onOpenSetupWizard = { viewModel.openSetupWizard() },
                         onSignInWithGoogle = { url -> viewModel.signInWithGoogle(context, url) },
                         onRetryConnection = {
                             if (!state.hasBridgeToken && state.connectionState is ConnectionState.Error) {
                                 showTokenDialog = true
                             } else {
-                                viewModel.retryConnection()
+                                viewModel.startEmbeddedRuntime(context)
                             }
                         },
                         availableCommands = state.availableCommands,
@@ -386,12 +406,41 @@ private fun AntiGravityXApp(
                         onToggleReducedMotion = viewModel::setReducedMotion,
                         connectionState = state.connectionState,
                         healthStatus = state.healthStatus,
+                        daemonState = state.daemonState,
+                        workspacePath = AgxPaths.workspacesDir().absolutePath,
+                        bridgeLogPath = AgxPaths.bridgeLogFile(context).absolutePath,
                         onReauthenticateOAuth = {
                             showSettingsSheet = false
                             viewModel.signInWithGoogle(context)
                         },
-                        onWakeTermuxBridge = {
-                            viewModel.wakeTermuxBridge(context)
+                        onStartRuntime = {
+                            viewModel.startEmbeddedRuntime(context)
+                        },
+                        onRestartRuntime = {
+                            viewModel.restartEmbeddedRuntime(context)
+                        },
+                        onStopRuntime = {
+                            viewModel.stopEmbeddedRuntime(context)
+                        },
+                        onSyncAccountAndQuota = {
+                            viewModel.syncAccountAndQuota()
+                        },
+                        onOpenSetupWizard = {
+                            showSettingsSheet = false
+                            viewModel.openSetupWizard()
+                        },
+                        onShareOrCopyBridgeLogPath = {
+                            val logPath = AgxPaths.bridgeLogFile(context).absolutePath
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Bridge Log Path", logPath))
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "AntiGravityX Bridge Log Path")
+                                putExtra(Intent.EXTRA_TEXT, logPath)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share bridge log path"))
+                            }
                         },
                         onCheckCliUpdate = {
                             viewModel.checkCliUpdate()
@@ -400,18 +449,26 @@ private fun AntiGravityXApp(
                         agentMode = state.agentMode,
                         onSelectAgentMode = viewModel::selectAgentMode,
                         hasBridgeToken = state.hasBridgeToken,
-                        onAutoPairAndWake = {
-                            viewModel.autoGenerateTokenAndWakeTermux(context)
-                        },
-                        onCopySetupCommand = {
-                            copySetupCommandToClipboard(context)
-                        },
                         onOpenTokenPairing = {
                             showSettingsSheet = false
                             showTokenDialog = true
                         },
                         wallpaperOpacity = state.wallpaperOpacity,
                         onWallpaperOpacityChange = viewModel::setWallpaperOpacity,
+                    )
+                }
+
+                if (state.showSetupWizard) {
+                    SetupWizardSheet(
+                        installState = state.runtimeInstallState,
+                        hasStoragePermission = state.hasStoragePermission,
+                        hasLocalImportBundle = state.hasLocalImportBundle,
+                        onImportLocalBundle = { viewModel.installFromLocalBundle(context) },
+                        onImportUri = { uri -> viewModel.installFromUri(context, uri) },
+                        onDownloadCleanRootfs = { viewModel.downloadCleanRootfs(context) },
+                        onRetryCheck = { viewModel.bootstrapRuntime(context) },
+                        onStartRuntime = { viewModel.startEmbeddedRuntime(context) },
+                        onDismissRequest = { viewModel.dismissSetupWizard() },
                     )
                 }
 
@@ -441,14 +498,6 @@ private fun AntiGravityXApp(
 
             if (showTokenDialog) {
                 BridgeTokenDialog(
-                    onAutoPairWake = {
-                        showTokenDialog = false
-                        viewModel.autoGenerateTokenAndWakeTermux(context)
-                    },
-                    onCopySetup = {
-                        copySetupCommandToClipboard(context)
-                        TermuxLauncher.openTermuxApp(context)
-                    },
                     onPasteFromClipboard = {
                         if (viewModel.pasteBridgeTokenFromClipboard(context)) {
                             showTokenDialog = false
@@ -465,17 +514,8 @@ private fun AntiGravityXApp(
     }
 }
 
-private fun copySetupCommandToClipboard(context: Context) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(
-        ClipData.newPlainText("AntiGravityX Setup", TermuxLauncher.DEFAULT_SETUP_COMMAND),
-    )
-}
-
 @Composable
 private fun BridgeTokenDialog(
-    onAutoPairWake: () -> Unit,
-    onCopySetup: () -> Unit,
     onPasteFromClipboard: () -> Unit,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -530,23 +570,25 @@ private fun BridgeTokenDialog(
                 enableDialogWindowBlur((view.parent as? DialogWindowProvider)?.window)
             }
             Text(
-                text = "Pair Local Bridge",
+                text = "External Bridge Pairing",
                 style = MaterialTheme.typography.titleMedium,
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
                 Text(
-                    text = "Connect without typing manual tokens: tap Auto-Pair & Wake, or copy the 1-line setup into Termux once (token persists across restarts).",
+                    text = "Optional external mode: paste a local bridge token or antigravityx://pair link to override the embedded runtime token.",
                     style = MaterialTheme.typography.bodySmall,
                 )
 
                 OpticalPill(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
-                    borderColor = colors.accentPrimary.copy(alpha = 0.50f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = AgxSpacing.minTapTarget),
+                    containerColor = colors.surfaceSubtle,
+                    borderColor = colors.borderHairline,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    onClick = { dismissWithMotion(onAutoPairWake) },
+                    onClick = { dismissWithMotion(onPasteFromClipboard) },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -554,79 +596,18 @@ private fun BridgeTokenDialog(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RocketLaunch,
+                            imageVector = Icons.Rounded.ContentPaste,
                             contentDescription = null,
-                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                            tint = colors.textSecondary,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "1-Tap Auto-Pair & Wake Termux",
+                            text = "Smart Paste Token",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
+                            maxLines = 1,
                         )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-                ) {
-                    OpticalPill(
-                        modifier = Modifier.weight(1f),
-                        containerColor = colors.surfaceSubtle,
-                        borderColor = colors.borderHairline,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        onClick = onCopySetup,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Terminal,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Setup & Termux",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    OpticalPill(
-                        modifier = Modifier.weight(1f),
-                        containerColor = colors.surfaceSubtle,
-                        borderColor = colors.borderHairline,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        onClick = { dismissWithMotion(onPasteFromClipboard) },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Smart Paste",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                            )
-                        }
                     }
                 }
 
@@ -635,7 +616,7 @@ private fun BridgeTokenDialog(
                     onValueChange = { draftToken = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Or paste hex token / antigravityx://pair") },
+                    placeholder = { Text("Paste hex token / antigravityx://pair") },
                 )
             }
         },

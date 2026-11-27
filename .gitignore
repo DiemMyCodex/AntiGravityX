@@ -23,3 +23,6 @@ bridge.token
 # Node
 node_modules/
 npm-debug.log*
+
+# Synced bridge assets (copied from ../bridge during preBuild)
+app/src/main/assets/bridge/
