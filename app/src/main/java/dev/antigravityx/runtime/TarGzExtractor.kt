@@ -154,7 +154,7 @@ object TarGzExtractor {
                         if (outFile.exists() || isSymlink(outFile)) {
                             outFile.deleteRecursively()
                         }
-                        safeHardlink(existingTarget, outFile)
+                        safeHardlink(existingTarget, outFile, mode)
                         skipExact(tarStream, entrySize)
                     }
                     '3', '4', '6', 'S' -> {
@@ -265,16 +265,46 @@ object TarGzExtractor {
         Os.symlink(target, linkFile.absolutePath)
     }
 
-    private fun safeHardlink(existingTarget: File, newLink: File) {
+    private fun safeHardlink(existingTarget: File, newLink: File, mode: Int) {
         try {
             Os.link(existingTarget.absolutePath, newLink.absolutePath)
+            return
         } catch (_: Throwable) {
-            if (existingTarget.exists() && existingTarget.isFile) {
-                existingTarget.copyTo(newLink, overwrite = true)
-            } else {
-                throw IOException("Failed to create hardlink from ${existingTarget.absolutePath} to ${newLink.absolutePath}")
-            }
+            // Android untrusted_app SELinux policy blocks link(2) on app_data_file; fall back below.
         }
+        val linkParent = newLink.parentFile
+        if ((existingTarget.exists() || isSymlink(existingTarget)) && linkParent != null) {
+            val relTarget = computeRelativeSymlinkTarget(linkParent, existingTarget)
+            val linked = runCatching {
+                Os.symlink(relTarget, newLink.absolutePath)
+            }.isSuccess
+            if (linked) return
+        }
+        if (existingTarget.exists() && existingTarget.isFile) {
+            existingTarget.copyTo(newLink, overwrite = true)
+            safeChmod(newLink, if (mode > 0) mode else 0b111_101_101)
+        } else {
+            throw IOException("Failed to create hardlink from ${existingTarget.absolutePath} to ${newLink.absolutePath}")
+        }
+    }
+
+    internal fun computeRelativeSymlinkTarget(linkParentDir: File, targetFile: File): String {
+        val fromParts = linkParentDir.toPath().normalize().toString()
+            .split('/').filter { it.isNotEmpty() }
+        val toParts = targetFile.toPath().normalize().toString()
+            .split('/').filter { it.isNotEmpty() }
+        var common = 0
+        val minLen = minOf(fromParts.size, toParts.size)
+        while (common < minLen && fromParts[common] == toParts[common]) {
+            common++
+        }
+        val upCount = fromParts.size - common
+        val result = ArrayList<String>(upCount + (toParts.size - common))
+        repeat(upCount) { result.add("..") }
+        for (i in common until toParts.size) {
+            result.add(toParts[i])
+        }
+        return if (result.isEmpty()) "." else result.joinToString("/")
     }
 
     private fun parseNameField(header: ByteArray): String {

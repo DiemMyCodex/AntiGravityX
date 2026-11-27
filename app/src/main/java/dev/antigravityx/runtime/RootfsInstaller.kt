@@ -336,6 +336,71 @@ object RootfsInstaller {
 
         val tmpDir = File(rootfs, "tmp").apply { mkdirs() }
         runCatching { Os.chmod(tmpDir.absolutePath, 0b001_111_111_111) }
+
+        repairExecutablePermissions(rootfs)
+        runCatching { File(rootfs, PERM_REPAIR_MARKER).writeText("2\n") }
+    }
+
+    private const val PERM_REPAIR_MARKER = ".agx_perm_v2"
+
+    fun ensureExecutablePermissions(context: Context): Int {
+        val rootfs = AgxPaths.rootfsDir(context)
+        if (!rootfs.exists()) return 0
+        val marker = File(rootfs, PERM_REPAIR_MARKER)
+        if (marker.exists()) return 0
+        val fixed = repairExecutablePermissions(rootfs)
+        runCatching { marker.writeText("2\n") }
+        return fixed
+    }
+
+    internal fun repairExecutablePermissions(rootfs: File): Int {
+        var fixed = 0
+        val execMode = 0b111_101_101 // 0755
+        val execDirs = listOf(
+            "usr/bin",
+            "usr/sbin",
+            "usr/lib/cargo/bin/coreutils",
+            "usr/lib/git-core",
+            "usr/libexec/git-core",
+            "root/.local/bin",
+        )
+        for (relDir in execDirs) {
+            val dir = File(rootfs, relDir)
+            if (!dir.exists() || !dir.isDirectory) continue
+            dir.walkTopDown().maxDepth(4).forEach { file ->
+                if (!file.isFile || isSymlink(file)) return@forEach
+                val mode = runCatching { Os.lstat(file.absolutePath).st_mode }.getOrNull() ?: return@forEach
+                if ((mode and 0b001_000_000) == 0) {
+                    if (runCatching { Os.chmod(file.absolutePath, execMode) }.isSuccess) {
+                        fixed++
+                    }
+                }
+            }
+        }
+
+        val rootfsCanonical = runCatching { rootfs.canonicalPath }.getOrDefault(rootfs.absolutePath)
+        val criticalExecutables = listOf(
+            "usr/bin/coreutils",
+            "usr/bin/env",
+            "usr/bin/node",
+            "usr/bin/sh",
+            "usr/bin/bash",
+            "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+        )
+        for (relPath in criticalExecutables) {
+            val target = File(rootfs, relPath)
+            if (!target.exists()) continue
+            val stMode = runCatching { Os.stat(target.absolutePath).st_mode }.getOrNull() ?: continue
+            if ((stMode and 0b001_000_000) == 0) {
+                val resolved = runCatching { target.canonicalFile }.getOrDefault(target)
+                val resolvedPath = runCatching { resolved.canonicalPath }.getOrDefault(resolved.absolutePath)
+                if (!resolvedPath.startsWith("$rootfsCanonical${File.separator}")) continue
+                if (runCatching { Os.chmod(resolved.absolutePath, execMode) }.isSuccess) {
+                    fixed++
+                }
+            }
+        }
+        return fixed
     }
 
     private fun downloadToFile(

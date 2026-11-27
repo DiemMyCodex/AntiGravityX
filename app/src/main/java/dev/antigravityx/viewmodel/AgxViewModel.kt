@@ -221,10 +221,17 @@ class AgxViewModel(
         }
         viewModelScope.launch {
             AgxRuntimeService.daemonState.collect { daemon ->
+                var shouldDisconnect = false
                 _uiState.update { state ->
+                    val canSurfaceRuntimeError =
+                        state.connectionState is ConnectionState.StartingRuntime ||
+                            state.connectionState is ConnectionState.Connecting ||
+                            (state.connectionState is ConnectionState.Error && state.connectionState.code == "ws_failure")
                     val nextConnection = when {
-                        daemon is DaemonState.Error && state.connectionState is ConnectionState.StartingRuntime ->
+                        daemon is DaemonState.Error && canSurfaceRuntimeError -> {
+                            shouldDisconnect = true
                             ConnectionState.Error(code = "runtime_error", message = daemon.message)
+                        }
                         daemon is DaemonState.Stopped && state.connectionState is ConnectionState.StartingRuntime ->
                             ConnectionState.Disconnected
                         else -> state.connectionState
@@ -233,6 +240,9 @@ class AgxViewModel(
                         daemonState = daemon,
                         connectionState = nextConnection,
                     )
+                }
+                if (shouldDisconnect) {
+                    bridgeClient.disconnect()
                 }
             }
         }

@@ -212,6 +212,10 @@ class AgxRuntimeService : Service() {
         if (!RootfsInstaller.isRootfsReady(this)) {
             return "Ubuntu rootfs is not installed"
         }
+        val repaired = RootfsInstaller.ensureExecutablePermissions(this)
+        if (repaired > 0) {
+            appendLog("Repaired execute permissions on $repaired rootfs binaries")
+        }
         RootfsInstaller.ensureBridgeToken(this)
 
         val libDir = File(applicationInfo.nativeLibraryDir)

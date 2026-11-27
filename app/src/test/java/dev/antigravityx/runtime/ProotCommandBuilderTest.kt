@@ -165,6 +165,23 @@ class ProotCommandBuilderTest {
     }
 
     @Test
+    fun tarGzExtractor_computesRelativeSymlinkTargetForHardlinkFallback() {
+        val coreutilsEnvParent = File("/data/user/0/dev.antigravityx/files/rootfs-staging/usr/lib/cargo/bin/coreutils")
+        val coreutilsBin = File("/data/user/0/dev.antigravityx/files/rootfs-staging/usr/bin/coreutils")
+        assertEquals(
+            "../../../../bin/coreutils",
+            TarGzExtractor.computeRelativeSymlinkTarget(coreutilsEnvParent, coreutilsBin),
+        )
+
+        val certDir = File("/data/rootfs/etc/ssl/certs")
+        val certFile = File("/data/rootfs/etc/ssl/certs/ca.pem")
+        assertEquals(
+            "ca.pem",
+            TarGzExtractor.computeRelativeSymlinkTarget(certDir, certFile),
+        )
+    }
+
+    @Test
     fun runtimeService_sanitizeLogLineRedactsSecrets() {
         val raw = "GET /events?token=secret123 x-agx-token: abcdef Authorization: Bearer xyz789"
         val sanitized = AgxRuntimeService.sanitizeLogLine(raw)
