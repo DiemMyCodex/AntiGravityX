@@ -22,10 +22,12 @@ log() {
 }
 
 mkdir -p "$DEST_WORKSPACES" "$DEST_IMPORT" "$DEST_EXPORTS"
+touch "${DEST_ROOT}/.nomedia" "${DEST_WORKSPACES}/.nomedia" "${DEST_IMPORT}/.nomedia" "${DEST_EXPORTS}/.nomedia"
 
 log "Syncing /root/workspaces -> ${DEST_WORKSPACES} (excluding build/cache/symlinks)..."
 if command -v rsync >/dev/null 2>&1; then
   rsync -rt --delete --no-links \
+    --exclude='.nomedia' \
     --exclude='.gradle/' --exclude='build/' --exclude='node_modules/' \
     --exclude='.kotlin/' --exclude='__pycache__/' --exclude='.pytest_cache/' \
     --exclude='.mypy_cache/' --exclude='.ruff_cache/' \

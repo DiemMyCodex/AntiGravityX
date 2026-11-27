@@ -57,10 +57,25 @@ object AgxPaths {
         logsDir(context).mkdirs()
 
         if (hasExternalStoragePermission()) {
-            mainExternalDir().mkdirs()
-            workspacesDir().mkdirs()
-            importDir().mkdirs()
-            exportsDir().mkdirs()
+            val externalDirs = listOf(
+                mainExternalDir(),
+                workspacesDir(),
+                importDir(),
+                exportsDir()
+            )
+            externalDirs.forEach { dir ->
+                dir.mkdirs()
+                ensureNomediaFile(dir)
+            }
+        }
+    }
+
+    private fun ensureNomediaFile(dir: File) {
+        runCatching {
+            val nomedia = File(dir, ".nomedia")
+            if (!nomedia.exists()) {
+                nomedia.createNewFile()
+            }
         }
     }
 }
