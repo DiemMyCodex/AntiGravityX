@@ -79,6 +79,7 @@ import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.ResponseNotificationHelper
+import dev.antigravityx.ui.components.ContextWindowSheet
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelPickerSheet
 import dev.antigravityx.ui.components.OpticalPill
@@ -151,6 +152,7 @@ private fun AntiGravityXApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var showContextSheet by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showTokenDialog by rememberSaveable { mutableStateOf(false) }
     var showSwarmBoard by rememberSaveable { mutableStateOf(false) }
@@ -229,8 +231,8 @@ private fun AntiGravityXApp(
         }
     }
 
-    LaunchedEffect(showModelPicker, showSettingsSheet, showSwarmBoard, state.showSetupWizard) {
-        if (showModelPicker || showSettingsSheet || showSwarmBoard || state.showSetupWizard) {
+    LaunchedEffect(showModelPicker, showContextSheet, showSettingsSheet, showSwarmBoard, state.showSetupWizard) {
+        if (showModelPicker || showContextSheet || showSettingsSheet || showSwarmBoard || state.showSetupWizard) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -242,6 +244,7 @@ private fun AntiGravityXApp(
     ) {
         val backdropState = rememberAgxBackdropState()
         val isOverlayOpen = showModelPicker ||
+            showContextSheet ||
             showSettingsSheet ||
             showSwarmBoard ||
             state.showSetupWizard ||
@@ -357,6 +360,13 @@ private fun AntiGravityXApp(
                             viewModel.sendPrompt()
                         },
                         isModelPickerOpen = showModelPicker,
+                        isContextSheetOpen = showContextSheet,
+                        onOpenContextSheet = {
+                            showContextSheet = true
+                            if (state.quotaBuckets.isEmpty() && !state.isQuotaLoading) {
+                                viewModel.refreshQuota()
+                            }
+                        },
                         isOverlayOpen = isOverlayOpen,
                         swarmSnapshot = state.swarmSnapshot,
                         isSwarmStripDismissed = state.isSwarmStripDismissed,
@@ -423,10 +433,35 @@ private fun AntiGravityXApp(
                         onUpdateOrchestratorConfig = viewModel::updateOrchestratorConfig,
                         onViewUsage = {
                             showModelPicker = false
-                            viewModel.newConversation()
+                            showContextSheet = true
                             viewModel.refreshQuota(forceRefresh = true)
                         },
                         onDismissRequest = { showModelPicker = false },
+                    )
+                }
+
+                if (showContextSheet) {
+                    val activeCleanModel = state.selectedModel?.let { model ->
+                        model.label.ifBlank { model.id }
+                    } ?: ""
+                    ContextWindowSheet(
+                        usage = state.contextUsage,
+                        isActive = state.turnState.isActive,
+                        modelLabel = activeCleanModel,
+                        tps = null,
+                        ttftSeconds = null,
+                        activeSubagents = state.swarmSnapshot?.members?.count {
+                            it.state.equals("working", ignoreCase = true)
+                        } ?: 0,
+                        quotaBuckets = state.quotaBuckets,
+                        isQuotaLoading = state.isQuotaLoading,
+                        onRefreshQuota = { viewModel.refreshQuota(forceRefresh = true) },
+                        onQuickCompact = {
+                            showContextSheet = false
+                            viewModel.updateComposerText("/compact")
+                            viewModel.sendPrompt()
+                        },
+                        onDismiss = { showContextSheet = false },
                     )
                 }
 

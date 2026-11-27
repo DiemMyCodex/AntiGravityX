@@ -1,0 +1,475 @@
+package dev.antigravityx.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.antigravityx.model.ChatMessage
+import dev.antigravityx.ui.components.MarkdownText
+import dev.antigravityx.ui.components.OndaWaveLoader
+import dev.antigravityx.ui.components.OpticalSurface
+import dev.antigravityx.ui.components.ToolGroupBar
+import dev.antigravityx.ui.components.UnknownEventCard
+import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxColors
+import dev.antigravityx.ui.theme.AgxRadius
+import dev.antigravityx.ui.theme.AgxSpacing
+import dev.antigravityx.ui.theme.AgxTheme
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlinx.coroutines.isActive
+
+internal fun AssistantMessageBlock(
+    message: ChatMessage,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+    ) {
+        if (message.thought.isNotBlank()) {
+            CollapsibleThoughtBlock(
+                messageId = message.id,
+                thought = message.thought,
+                isComplete = message.isThoughtComplete,
+            )
+        }
+
+        if (message.toolCalls.isNotEmpty()) {
+            ToolGroupBar(tools = message.toolCalls)
+        }
+
+        if (message.unknownEvents.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs)) {
+                message.unknownEvents.forEach { record ->
+                    key(record.rawType, record.payload.hashCode()) {
+                        UnknownEventCard(record = record)
+                    }
+                }
+            }
+        }
+
+        if (message.text.isNotEmpty() || message.isStreaming) {
+            StreamingTextLeaf(
+                text = message.text,
+                isStreaming = message.isStreaming,
+                isError = message.isError,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleThoughtBlock(
+    messageId: String,
+    thought: String,
+    isComplete: Boolean,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    var expanded by remember(messageId) { mutableStateOf(!isComplete) }
+    val headerInteraction = remember(messageId) { MutableInteractionSource() }
+    val headerPressed by headerInteraction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = headerPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.985f,
+    )
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        label = "agx_thought_chevron_rotation",
+    )
+    val enterTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+            ) + expandVertically(
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+            )
+        }
+    }
+    val exitTransition = remember(reducedMotion) {
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+            ) + shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+            )
+        }
+    }
+
+    OpticalSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+        cornerRadius = AgxRadius.md,
+        blurRadius = 0.dp,
+        elevation = 0.dp,
+        containerColor = colors.surfaceSubtle,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+                    .clickable(
+                        interactionSource = headerInteraction,
+                        indication = null,
+                        role = Role.Button,
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+                AnimatedContent(
+                    targetState = isComplete,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(AgxMotion.snappySpec(false)) + scaleIn(AgxMotion.ondaSpec(false), initialScale = 0.85f)) togetherWith
+                                (fadeOut(AgxMotion.snappySpec(false)) + scaleOut(AgxMotion.snappySpec(false), targetScale = 0.85f))
+                        }
+                    },
+                    label = "thought_header_status_icon",
+                ) { done ->
+                    if (!done) {
+                        OndaWaveLoader(
+                            isActive = true,
+                            barCount = 3,
+                            accentColor = accent,
+                            modifier = Modifier.size(width = 18.dp, height = 16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+                if (isComplete || reducedMotion) {
+                    Text(
+                        text = if (isComplete) "Thought process" else "Thinking...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    AgxShimmerLabel(
+                        label = "Thinking",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse thoughts" else "Expand thoughts",
+                    tint = colors.textMuted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer {
+                            rotationZ = chevronRotation
+                        },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = enterTransition,
+                exit = exitTransition,
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = thought,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(
+                            start = AgxSpacing.md,
+                            end = AgxSpacing.md,
+                            bottom = AgxSpacing.md,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamingTextLeaf(
+    text: String,
+    isStreaming: Boolean,
+    isError: Boolean,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+
+    if (text.isEmpty() && isStreaming) {
+        AgxThinkingBanner(
+            reducedMotion = reducedMotion,
+            colors = colors,
+        )
+        return
+    }
+
+    OpticalSurface(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = AgxRadius.lg,
+        blurRadius = 0.dp,
+        elevation = 0.dp,
+        contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.md),
+    ) {
+        SelectionContainer {
+            MarkdownText(
+                text = text,
+                isError = isError,
+                isStreaming = isStreaming,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgxThinkingBanner(
+    reducedMotion: Boolean,
+    colors: AgxColors,
+) {
+    val sweepState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            sweepState.floatValue = 0.5f
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (this@LaunchedEffect.isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    sweepState.floatValue = (sweepState.floatValue + dt * 0.52f) % 1f
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+    val sweep = sweepState.floatValue
+
+    val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+
+    OpticalSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (!reducedMotion && size.width > 0f && size.height > 0f) {
+                    val bandWidth = size.width * 0.42f
+                    val startX = -bandWidth + (size.width + bandWidth * 2f) * sweep
+                    val shimmerBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            accent.copy(alpha = if (colors.isDark) 0.10f else 0.08f),
+                            Color.Transparent,
+                        ),
+                        start = Offset(startX, 0f),
+                        end = Offset(startX + bandWidth, size.height),
+                    )
+                    val cornerPx = AgxRadius.lg.toPx()
+                    drawRoundRect(
+                        brush = shimmerBrush,
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(28.dp.toPx(), size.height * 0.5f),
+                            radius = 34.dp.toPx(),
+                        ),
+                        radius = 34.dp.toPx(),
+                        center = Offset(28.dp.toPx(), size.height * 0.5f),
+                    )
+                }
+            },
+        cornerRadius = AgxRadius.lg,
+        blurRadius = 0.dp,
+        elevation = 0.dp,
+        borderColor = colors.borderHairline,
+        contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        ) {
+            OndaWaveLoader(
+                isActive = true,
+                barCount = 5,
+                accentColor = accent,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (reducedMotion) {
+                    Text(
+                        text = "Thinking...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                    )
+                } else {
+                    AgxShimmerLabel(label = "Thinking")
+                }
+                Text(
+                    text = "Reasoning through workspace context",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgxShimmerLabel(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val progressState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
+        var lastNanos = 0L
+        while (this@LaunchedEffect.isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    progressState.floatValue = (progressState.floatValue + dt / 1.65f) % 1f
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+    val progress = progressState.floatValue
+
+    val sheenHighlight = if (colors.isDark) Color.White else colors.accentPrimary
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            colors.textSecondary,
+            colors.textPrimary,
+            sheenHighlight,
+            colors.textPrimary,
+            colors.textSecondary,
+        ),
+        start = Offset(-120f + 420f * progress, 0f),
+        end = Offset(60f + 420f * progress, 40f),
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                brush = shimmerBrush,
+            ),
+            maxLines = 1,
+        )
+        for (dotIdx in 0 until 3) {
+            val phase = (progress * 2f * PI.toFloat()) - dotIdx * 0.85f
+            val lift = (sin(phase.toDouble()).toFloat().coerceAtLeast(0f)) * 3.0f
+            val dotAlpha = 0.35f + 0.65f * ((sin(phase.toDouble()).toFloat() + 1f) * 0.5f)
+            Text(
+                text = ".",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textSecondary.copy(alpha = dotAlpha),
+                modifier = Modifier.graphicsLayer {
+                    translationY = -lift
+                },
+            )
+        }
+    }
+}

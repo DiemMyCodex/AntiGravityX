@@ -4,14 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -47,11 +40,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,74 +56,21 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
-import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
-@Immutable
-private enum class TableAlign {
-    START,
-    CENTER,
-    END,
-}
-
-@Immutable
-private data class TableData(
-    val headers: List<AnnotatedString>,
-    val alignments: List<TableAlign>,
-    val rows: List<List<AnnotatedString>>,
-    val rawMarkdown: String,
-)
-
-@Immutable
-private sealed interface MarkdownBlock {
-    @Immutable
-    data class Heading(val level: Int, val content: AnnotatedString) : MarkdownBlock
-
-    @Immutable
-    data class CodeFence(val language: String, val code: String) : MarkdownBlock
-
-    @Immutable
-    data class Table(val data: TableData) : MarkdownBlock
-
-    @Immutable
-    data class ListItem(val marker: String, val content: AnnotatedString) : MarkdownBlock
-
-    @Immutable
-    data class BlockQuote(val content: AnnotatedString) : MarkdownBlock
-
-    @Immutable
-    data object HorizontalRule : MarkdownBlock
-
-    @Immutable
-    data class Paragraph(val content: AnnotatedString) : MarkdownBlock
-}
-
-/**
- * Zero-dependency Markdown renderer for chat messages.
- * Caches block + inline parsing via remember(text, colors, isError).
- * Renders a subtle pulsing pill cursor ONLY while isStreaming is true (0fps when idle).
- */
 @Composable
 fun MarkdownText(
     text: String,
@@ -383,7 +324,6 @@ private fun MarkdownTableCard(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
         ) {
-            // Header row
             Row(
                 modifier = Modifier
                     .height(IntrinsicSize.Min)
@@ -426,7 +366,6 @@ private fun MarkdownTableCard(
                     .background(colors.borderHairline),
             )
 
-            // Body rows
             table.rows.forEachIndexed { rowIndex, row ->
                 val zebraBg = if (rowIndex % 2 == 1) {
                     colors.surfaceSubtle.copy(alpha = 0.36f)
@@ -626,18 +565,25 @@ private fun StreamingCursorPill(
     val reducedMotion = AgxTheme.reducedMotion
     val shouldAnimate = isActive && !reducedMotion
 
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) {
+            phaseState.floatValue = 0f
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (this@LaunchedEffect.isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    phaseState.floatValue = (phaseState.floatValue + dt * 4.6f) % (2f * PI.toFloat())
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
     val pulseAlpha: Float = if (shouldAnimate) {
-        val transition = rememberInfiniteTransition(label = "md_streaming_cursor")
-        val alpha by transition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 0.95f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 680, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "md_cursor_alpha",
-        )
-        alpha
+        0.25f + 0.70f * ((sin(phaseState.floatValue.toDouble()).toFloat() + 1f) * 0.5f)
     } else {
         0.75f
     }
@@ -650,415 +596,4 @@ private fun StreamingCursorPill(
             .clip(RoundedCornerShape(AgxRadius.pill))
             .background(color),
     )
-}
-
-private val NUMBERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
-private val HORIZONTAL_RULE_REGEX = Regex("^([-*_])\\1{2,}\\s*$")
-
-private fun parseMarkdownBlocks(
-    text: String,
-    colors: AgxColors,
-    isError: Boolean,
-): List<MarkdownBlock> {
-    if (text.isEmpty()) return emptyList()
-
-    val lines = text.replace("\r\n", "\n").split('\n')
-    val blocks = ArrayList<MarkdownBlock>()
-    val paragraphBuffer = StringBuilder()
-
-    fun flushParagraph() {
-        if (paragraphBuffer.isNotEmpty()) {
-            val content = parseInlineMarkdown(
-                raw = paragraphBuffer.toString(),
-                colors = colors,
-                isError = isError,
-            )
-            blocks.add(MarkdownBlock.Paragraph(content))
-            paragraphBuffer.setLength(0)
-        }
-    }
-
-    var index = 0
-    while (index < lines.size) {
-        val rawLine = lines[index]
-        val trimmed = rawLine.trim()
-
-        // Blank line terminates current paragraph.
-        if (trimmed.isEmpty()) {
-            flushParagraph()
-            index++
-            continue
-        }
-
-        // Fenced code block (```lang ... ```). Handles unclosed fence gracefully during streaming.
-        if (trimmed.startsWith("```")) {
-            flushParagraph()
-            val language = trimmed.removePrefix("```").trim()
-            val codeBuilder = StringBuilder()
-            index++
-            while (index < lines.size) {
-                val codeLine = lines[index]
-                if (codeLine.trim().startsWith("```")) {
-                    index++
-                    break
-                }
-                if (codeBuilder.isNotEmpty()) codeBuilder.append('\n')
-                codeBuilder.append(codeLine)
-                index++
-            }
-            blocks.add(
-                MarkdownBlock.CodeFence(
-                    language = language,
-                    code = codeBuilder.toString(),
-                ),
-            )
-            continue
-        }
-
-        // GFM Pipe Table (header row followed by |---|---| alignment row)
-        if ('|' in trimmed && index + 1 < lines.size) {
-            val nextTrimmed = lines[index + 1].trim()
-            val alignments = parseTableAlignments(nextTrimmed)
-            if (alignments != null) {
-                val rawHeaderCells = splitTableRow(trimmed)
-                if (rawHeaderCells.isNotEmpty() &&
-                    (rawHeaderCells.size == alignments.size ||
-                        (rawHeaderCells.size >= 2 && alignments.size >= 2))
-                ) {
-                    flushParagraph()
-                    val colCount = rawHeaderCells.size
-                    val normalizedAlignments = List(colCount) { col ->
-                        alignments.getOrElse(col) { TableAlign.START }
-                    }
-                    val headerAnnotated = rawHeaderCells.map { cell ->
-                        parseInlineMarkdown(cell, colors, isError)
-                    }
-                    val rawLines = ArrayList<String>()
-                    rawLines.add(rawLine)
-                    rawLines.add(lines[index + 1])
-                    index += 2
-
-                    val parsedRows = ArrayList<List<AnnotatedString>>()
-                    while (index < lines.size) {
-                        val rowRaw = lines[index]
-                        val rowTrimmed = rowRaw.trim()
-                        if (rowTrimmed.isEmpty() || rowTrimmed.startsWith("```") || '|' !in rowTrimmed) {
-                            break
-                        }
-                        if (parseTableAlignments(rowTrimmed) != null) {
-                            index++
-                            continue
-                        }
-                        rawLines.add(rowRaw)
-                        val rawCells = splitTableRow(rowTrimmed)
-                        val normalizedCells = List(colCount) { col ->
-                            val rawCell = rawCells.getOrNull(col).orEmpty()
-                            parseInlineMarkdown(rawCell, colors, isError)
-                        }
-                        parsedRows.add(normalizedCells)
-                        index++
-                    }
-
-                    blocks.add(
-                        MarkdownBlock.Table(
-                            TableData(
-                                headers = headerAnnotated,
-                                alignments = normalizedAlignments,
-                                rows = parsedRows,
-                                rawMarkdown = rawLines.joinToString("\n"),
-                            ),
-                        ),
-                    )
-                    continue
-                }
-            }
-        }
-
-        // Horizontal rule (---, ***, ___).
-        if (HORIZONTAL_RULE_REGEX.matches(trimmed)) {
-            flushParagraph()
-            blocks.add(MarkdownBlock.HorizontalRule)
-            index++
-            continue
-        }
-
-        // Headings (#, ##, ###).
-        val headingLevel = countHeadingPrefix(trimmed)
-        if (headingLevel > 0) {
-            flushParagraph()
-            val headingText = trimmed.substring(headingLevel).trimStart()
-            blocks.add(
-                MarkdownBlock.Heading(
-                    level = headingLevel.coerceIn(1, 3),
-                    content = parseInlineMarkdown(headingText, colors, isError),
-                ),
-            )
-            index++
-            continue
-        }
-
-        // Blockquote (> ...). Merges consecutive > lines.
-        if (trimmed.startsWith(">")) {
-            flushParagraph()
-            val quoteBuilder = StringBuilder()
-            while (index < lines.size) {
-                val qTrim = lines[index].trim()
-                if (!qTrim.startsWith(">")) break
-                val stripped = qTrim.removePrefix(">").trimStart()
-                if (quoteBuilder.isNotEmpty()) quoteBuilder.append('\n')
-                quoteBuilder.append(stripped)
-                index++
-            }
-            blocks.add(
-                MarkdownBlock.BlockQuote(
-                    content = parseInlineMarkdown(quoteBuilder.toString(), colors, isError),
-                ),
-            )
-            continue
-        }
-
-        // Unordered bullet list (- , * , + ).
-        if ((trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ")) &&
-            trimmed.length > 2
-        ) {
-            flushParagraph()
-            val itemText = trimmed.substring(2).trimStart()
-            blocks.add(
-                MarkdownBlock.ListItem(
-                    marker = "-",
-                    content = parseInlineMarkdown(itemText, colors, isError),
-                ),
-            )
-            index++
-            continue
-        }
-
-        // Numbered list (1. , 2. , ...).
-        val numberedMatch = NUMBERED_LIST_REGEX.matchEntire(trimmed)
-        if (numberedMatch != null) {
-            flushParagraph()
-            blocks.add(
-                MarkdownBlock.ListItem(
-                    marker = numberedMatch.groupValues[1],
-                    content = parseInlineMarkdown(numberedMatch.groupValues[2], colors, isError),
-                ),
-            )
-            index++
-            continue
-        }
-
-        // Plain paragraph line.
-        if (paragraphBuffer.isNotEmpty()) {
-            paragraphBuffer.append('\n')
-        }
-        paragraphBuffer.append(rawLine)
-        index++
-    }
-
-    flushParagraph()
-    return blocks
-}
-
-private val TABLE_ALIGN_CELL_REGEX = Regex("^:?-{1,}:?$")
-
-private fun parseTableAlignments(trimmedLine: String): List<TableAlign>? {
-    if ('|' !in trimmedLine) return null
-    val cells = splitTableRow(trimmedLine)
-    if (cells.isEmpty()) return null
-    val alignments = ArrayList<TableAlign>(cells.size)
-    for (cell in cells) {
-        if (!TABLE_ALIGN_CELL_REGEX.matches(cell)) return null
-        val startsColon = cell.startsWith(':')
-        val endsColon = cell.endsWith(':')
-        alignments.add(
-            when {
-                startsColon && endsColon -> TableAlign.CENTER
-                endsColon -> TableAlign.END
-                else -> TableAlign.START
-            },
-        )
-    }
-    return alignments
-}
-
-private fun splitTableRow(trimmedLine: String): List<String> {
-    val cells = ArrayList<String>()
-    val current = StringBuilder()
-    var i = 0
-    val n = trimmedLine.length
-    var hasLeadingPipe = false
-    var endsWithUnescapedPipe = false
-
-    while (i < n) {
-        val ch = trimmedLine[i]
-        if (ch == '\\' && i + 1 < n && trimmedLine[i + 1] == '|') {
-            current.append('|')
-            i += 2
-            continue
-        }
-        if (ch == '|') {
-            if (i == 0) {
-                hasLeadingPipe = true
-            } else {
-                cells.add(current.toString().trim())
-                current.setLength(0)
-            }
-            if (i == n - 1) {
-                endsWithUnescapedPipe = true
-            }
-            i++
-            continue
-        }
-        current.append(ch)
-        i++
-    }
-
-    val trailing = current.toString().trim()
-    if (!endsWithUnescapedPipe || trailing.isNotEmpty() || !hasLeadingPipe) {
-        if (trailing.isNotEmpty() || !endsWithUnescapedPipe) {
-            cells.add(trailing)
-        }
-    }
-    return cells
-}
-
-private fun countHeadingPrefix(trimmedLine: String): Int {
-    var hashes = 0
-    while (hashes < trimmedLine.length && hashes < 6 && trimmedLine[hashes] == '#') {
-        hashes++
-    }
-    return if (hashes > 0 && hashes < trimmedLine.length && trimmedLine[hashes] == ' ') {
-        hashes
-    } else {
-        0
-    }
-}
-
-private fun parseInlineMarkdown(
-    raw: String,
-    colors: AgxColors,
-    isError: Boolean,
-): AnnotatedString {
-    val codeSpanStyle = SpanStyle(
-        fontFamily = FontFamily.Monospace,
-        fontSize = 13.sp,
-        color = if (isError) colors.error else colors.textPrimary,
-        background = colors.surfaceHover.copy(alpha = if (colors.isDark) 0.85f else 0.90f),
-    )
-    val boldStyle = SpanStyle(fontWeight = FontWeight.SemiBold)
-    val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
-    val linkColor = when {
-        isError -> colors.error
-        colors.isDark -> colors.accentPrismBlue
-        else -> colors.accentPrimary
-    }
-    val linkStyle = SpanStyle(
-        color = linkColor,
-        fontWeight = FontWeight.Medium,
-        textDecoration = TextDecoration.Underline,
-    )
-
-    return buildAnnotatedString {
-        var i = 0
-        val n = raw.length
-        while (i < n) {
-            val ch = raw[i]
-
-            // Inline code: `code`
-            if (ch == '`') {
-                val close = raw.indexOf('`', startIndex = i + 1)
-                if (close > i + 1) {
-                    withStyle(codeSpanStyle) {
-                        append(' ')
-                        append(raw.substring(i + 1, close))
-                        append(' ')
-                    }
-                    i = close + 1
-                    continue
-                }
-            }
-
-            // Markdown link: [label](url) -> render clean styled label, stripping raw URL clutter.
-            if (ch == '[') {
-                val closeBracket = raw.indexOf(']', startIndex = i + 1)
-                if (closeBracket > i && closeBracket + 1 < n && raw[closeBracket + 1] == '(') {
-                    val closeParen = raw.indexOf(')', startIndex = closeBracket + 2)
-                    if (closeParen > closeBracket + 2) {
-                        val label = raw.substring(i + 1, closeBracket)
-                        val url = raw.substring(closeBracket + 2, closeParen)
-                        val display = label.ifBlank { cleanLinkFallback(url) }
-                        val safeUrl = url.trim()
-                        if (safeUrl.startsWith("https://", ignoreCase = true) ||
-                            safeUrl.startsWith("http://", ignoreCase = true)
-                        ) {
-                            withLink(
-                                LinkAnnotation.Url(
-                                    url = safeUrl,
-                                    styles = TextLinkStyles(style = linkStyle),
-                                ),
-                            ) {
-                                append(display)
-                            }
-                        } else {
-                            withStyle(linkStyle) {
-                                append(display)
-                            }
-                        }
-                        i = closeParen + 1
-                        continue
-                    }
-                }
-            }
-
-            // Bold + italic: ***text***
-            if (ch == '*' && i + 2 < n && raw[i + 1] == '*' && raw[i + 2] == '*') {
-                val close = raw.indexOf("***", startIndex = i + 3)
-                if (close > i + 3) {
-                    withStyle(boldStyle.merge(italicStyle)) {
-                        append(raw.substring(i + 3, close))
-                    }
-                    i = close + 3
-                    continue
-                }
-            }
-
-            // Bold: **text**
-            if (ch == '*' && i + 1 < n && raw[i + 1] == '*') {
-                val close = raw.indexOf("**", startIndex = i + 2)
-                if (close > i + 2) {
-                    withStyle(boldStyle) {
-                        append(parseInlineMarkdown(raw.substring(i + 2, close), colors, isError))
-                    }
-                    i = close + 2
-                    continue
-                }
-            }
-
-            // Italic: *text* (only when not followed by space so math/bullets stay intact)
-            if (ch == '*' && i + 1 < n && raw[i + 1] != ' ' && raw[i + 1] != '*') {
-                val close = raw.indexOf('*', startIndex = i + 1)
-                if (close > i + 1 && raw[close - 1] != ' ') {
-                    withStyle(italicStyle) {
-                        append(raw.substring(i + 1, close))
-                    }
-                    i = close + 1
-                    continue
-                }
-            }
-
-            append(ch)
-            i++
-        }
-    }
-}
-
-private fun cleanLinkFallback(url: String): String {
-    val trimmed = url.trim()
-    val withoutFilePrefix = if (trimmed.startsWith("file://")) {
-        trimmed.removePrefix("file://").substringBefore('#')
-    } else {
-        trimmed
-    }
-    val tail = withoutFilePrefix.substringAfterLast('/')
-    return tail.ifBlank { withoutFilePrefix }
 }

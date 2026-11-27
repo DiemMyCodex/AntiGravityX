@@ -9,23 +9,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import android.content.Context
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import dev.antigravityx.ui.theme.AgxTheme
 
 /**
@@ -192,37 +181,8 @@ fun <T> ondaSpec(
     visibilityThreshold = visibilityThreshold,
 )
 
-/**
- * Observes Android's system-level Animator Duration Scale and merges with the
- * user's in-app reduced-motion override. Returns true when animations should snap.
- */
 @Composable
-fun rememberIsReducedMotion(override: Boolean = false): Boolean {
-    val context = LocalContext.current
-    var systemReduced by remember(context) {
-        mutableStateOf(readSystemReducedMotion(context))
-    }
-
-    DisposableEffect(context) {
-        val resolver = context.contentResolver
-        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                systemReduced = readSystemReducedMotion(context)
-            }
-        }
-        runCatching {
-            resolver.registerContentObserver(uri, false, observer)
-        }
-        onDispose {
-            runCatching {
-                resolver.unregisterContentObserver(observer)
-            }
-        }
-    }
-
-    return override || systemReduced
-}
+fun rememberIsReducedMotion(override: Boolean = false): Boolean = override
 
 /**
  * Returns a GPU-friendly scale State to be read inside Modifier.graphicsLayer { }.
@@ -288,12 +248,3 @@ fun Modifier.agxPressScale(
         reducedMotion = reducedMotion,
     )
 }
-
-private fun readSystemReducedMotion(context: Context): Boolean = runCatching {
-    val scale = Settings.Global.getFloat(
-        context.contentResolver,
-        Settings.Global.ANIMATOR_DURATION_SCALE,
-        1f,
-    )
-    scale <= 0f
-}.getOrDefault(false)

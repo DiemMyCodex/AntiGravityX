@@ -270,6 +270,23 @@ rl.on('line', (line) => {
         });
         break;
       }
+      if (msg.params?.configId === 'model' && msg.params?.value === 'emit-midbatch-bounce') {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: msg.params?.sessionId ?? 'sess-created',
+            update: {
+              sessionUpdate: 'config_option_update',
+              configOptions: [
+                { id: 'model', currentValue: 'emit-midbatch-bounce' },
+                { id: 'thought_level', currentValue: 'medium' },
+                { id: 'mode', currentValue: 'default' },
+              ],
+            },
+          },
+        });
+      }
       send({
         jsonrpc: '2.0',
         id: msg.id,
@@ -2342,6 +2359,50 @@ describe('server.mjs security, HTTP routes, WS RFC 6455 framing, and 1:1 BridgeC
       await bridge.stop();
       await acpClient.close();
       authManager.close();
+    }
+  });
+
+  test('suppresses intermediate config.updated echoes during session.config batch so effort does not bounce', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.type, 'state.sync');
+      assert.equal(syncNew.effort, 'medium');
+
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'emit-midbatch-bounce-low',
+        effort: 'high',
+        mode: 'accept_edits',
+      });
+      const firstAfterBatch = await ws.nextMessage();
+      assert.equal(firstAfterBatch.type, 'state.sync');
+      assert.equal(firstAfterBatch.effort, 'high');
+      assert.equal(firstAfterBatch.mode, 'accept-edits');
+      assert.equal(bridge.getBridgeState().effort, 'high');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
     }
   });
 });

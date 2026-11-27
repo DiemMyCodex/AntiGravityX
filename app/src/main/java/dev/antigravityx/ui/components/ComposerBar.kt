@@ -1,19 +1,13 @@
 package dev.antigravityx.ui.components
 
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,19 +16,14 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,61 +31,39 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,29 +78,16 @@ import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.motion.AgxMotion
-import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxElevation
-import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
-import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import remember
+import rememberUpdatedState
 
-private val EFFORT_SUFFIX_REGEX = Regex(
-    "\\s*\\((low|medium|high|xhigh|ultra|max)\\)\\s*$",
-    RegexOption.IGNORE_CASE,
-)
-
-private const val MAX_ATTACHMENTS = 5
-
-/**
- * Floating optical glass chat composer integrating SlashCommandPopup, PixelMascotBar perched on
- * the top rim, multi-image attachment strip + IME contentReceiver paste, compact 1-line expanding
- * prompt input, attach (+) & slash (/) pills, single-line Model chip with animated chevron,
- * inline ContextVial pill, animated AgentMode pill, and morphing Send/Stop button.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ComposerBar(
@@ -154,6 +108,7 @@ fun ComposerBar(
     onContextVialClick: (() -> Unit)? = null,
     onQuickCompact: (() -> Unit)? = null,
     isModelPickerOpen: Boolean = false,
+    isContextOpen: Boolean = false,
     tps: Float? = null,
     ttftSeconds: Float? = null,
     activeSubagents: Int = 0,
@@ -336,7 +291,6 @@ fun ComposerBar(
                 .graphicsLayer { clip = false }
                 .onSizeChanged { onDockHeightChanged?.invoke(it.height) },
         ) {
-            // Pixel mascots perched flush on the top edge without extra dead vertical height or clipping.
             PixelMascotBar(
                 turnState = turnState,
                 isTyping = isTyping,
@@ -345,8 +299,48 @@ fun ComposerBar(
                     .graphicsLayer { clip = false },
             )
 
+            val activeGlint = remember { mutableFloatStateOf(0f) }
+            val animateComposerRim = turnState.isActive && !reducedMotion
+            LaunchedEffect(animateComposerRim) {
+                if (!animateComposerRim) {
+                    activeGlint.floatValue = 0f
+                    return@LaunchedEffect
+                }
+                var lastNanos = 0L
+                while (this@LaunchedEffect.isActive) {
+                    withFrameNanos { frameNanos ->
+                        if (lastNanos != 0L) {
+                            val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                            activeGlint.floatValue = (activeGlint.floatValue + dt * 0.45f) % 1f
+                        }
+                        lastNanos = frameNanos
+                    }
+                }
+            }
+
             OpticalSurface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (animateComposerRim && size.width > 0f) {
+                            val prog = activeGlint.floatValue
+                            val bandW = size.width * 0.30f
+                            val startX = -bandW + (size.width + bandW * 2f) * prog
+                            val radiusPx = cardCorner.toPx()
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        colors.accentPrimary.copy(alpha = if (colors.isDark) 0.10f else 0.07f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(startX, 0f),
+                                    end = Offset(startX + bandW, size.height),
+                                ),
+                                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            )
+                        }
+                    },
                 cornerRadius = cardCorner,
                 blurRadius = 22.dp,
                 elevation = AgxElevation.floating,
@@ -393,7 +387,6 @@ fun ComposerBar(
                         )
                     }
 
-                // Sleek 1-line initial input growing smoothly on multiline text + IME image paste
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -443,7 +436,6 @@ fun ComposerBar(
 
                 Spacer(modifier = Modifier.height(AgxSpacing.xxs))
 
-                // Single slim bottom action row calibrated for 360dp-390dp width (slash & mode buttons removed)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -481,6 +473,7 @@ fun ComposerBar(
                         quotaBuckets = quotaBuckets,
                         isQuotaLoading = isQuotaLoading,
                         onRefreshQuota = onRefreshQuota,
+                        isPopoverOpen = isContextOpen,
                     )
 
                     if (turnState.isActive && canSend) {
@@ -506,627 +499,4 @@ fun ComposerBar(
         }
     }
     }
-}
-
-@Composable
-private fun PendingAttachmentStrip(
-    attachments: ImmutableList<ImageAttachment>,
-    onRemoveAttachment: (String) -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val badgeShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = AgxSpacing.xs, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 4.dp),
-        ) {
-            items(
-                items = attachments,
-                key = { it.id },
-            ) { attachment ->
-                AttachmentThumbnailItem(
-                    attachment = attachment,
-                    onRemove = { onRemoveAttachment(attachment.id) },
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(badgeShape)
-                .background(colors.surfaceSubtle)
-                .border(width = 1.dp, color = colors.borderHairline, shape = badgeShape)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "${attachments.size}/$MAX_ATTACHMENTS",
-                style = AgxTextStyles.badge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = if (attachments.size >= MAX_ATTACHMENTS) {
-                    colors.warning
-                } else {
-                    colors.textSecondary
-                },
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AttachmentThumbnailItem(
-    attachment: ImageAttachment,
-    onRemove: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val removeInteraction = remember { MutableInteractionSource() }
-    val removePressed by removeInteraction.collectIsPressedAsState()
-    val removeScale = rememberPressScaleState(
-        pressed = removePressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.86f,
-    )
-    val decodedBitmap = remember(attachment.id, attachment.base64Data) {
-        decodeAttachmentBitmap(attachment.base64Data)
-    }
-    val thumbShape = remember { RoundedCornerShape(12.dp) }
-
-    Box(
-        modifier = Modifier.size(56.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .size(52.dp)
-                .clip(thumbShape)
-                .background(colors.surfaceSubtle)
-                .border(width = 1.dp, color = colors.borderHairline, shape = thumbShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (decodedBitmap != null) {
-                Image(
-                    bitmap = decodedBitmap,
-                    contentDescription = attachment.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = attachment.displayName,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(26.dp)
-                .graphicsLayer {
-                    scaleX = removeScale.value
-                    scaleY = removeScale.value
-                }
-                .clickable(
-                    interactionSource = removeInteraction,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onRemove()
-                    },
-                )
-                .semantics {
-                    contentDescription = "Remove ${attachment.displayName}"
-                },
-            contentAlignment = Alignment.TopEnd,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceGlassElevated)
-                    .border(width = 1.dp, color = colors.borderHairline, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = null,
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AttachTriggerPill(
-    isMenuOpen: Boolean,
-    attachmentCount: Int,
-    onToggleMenu: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.90f,
-    )
-    val iconRotation by animateFloatAsState(
-        targetValue = if (isMenuOpen) 45f else 0f,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_attach_plus_rotation",
-    )
-
-    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-    val hasAttachments = attachmentCount > 0
-
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isMenuOpen || hasAttachments -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
-            else -> colors.surfaceSubtle
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_attach_bg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isMenuOpen || hasAttachments -> colors.accentPrimary.copy(alpha = 0.55f)
-            else -> colors.borderHairline
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_attach_border",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (isMenuOpen || hasAttachments) {
-            if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-        } else {
-            colors.textSecondary
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_attach_tint",
-    )
-
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 36.dp, minHeight = 44.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleMenu()
-                },
-            )
-            .semantics {
-                contentDescription = if (isMenuOpen) "Close attachment menu" else "Attach or paste image"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(shape)
-                .background(bgColor)
-                .border(width = 1.dp, color = borderColor, shape = shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier
-                    .size(18.dp)
-                    .graphicsLayer {
-                        rotationZ = iconRotation
-                    },
-            )
-        }
-    }
-}
-
-@Composable
-private fun InlineAttachBar(
-    attachmentCount: Int,
-    onPickPhotos: () -> Unit,
-    onPasteImage: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AgxSpacing.xs, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OpticalPill(
-                modifier = Modifier.weight(1f),
-                containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
-                borderColor = accent.copy(alpha = 0.42f),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                onClick = onPickPhotos,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Photos ($attachmentCount/$MAX_ATTACHMENTS)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            OpticalPill(
-                modifier = Modifier.weight(1f),
-                containerColor = colors.surfaceSubtle,
-                borderColor = colors.borderHairline,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                onClick = onPasteImage,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Paste Image",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = AgxSpacing.xs),
-            color = colors.borderSubtle,
-            thickness = 1.dp,
-        )
-    }
-}
-
-@Composable
-private fun ModelChip(
-    model: ModelInfo?,
-    baseName: String,
-    isPickerOpen: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.96f,
-    )
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isPickerOpen) 180f else 0f,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_model_chevron_rotation",
-    )
-    val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
-
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            )
-            .semantics {
-                contentDescription = "Model $baseName"
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .clip(shape)
-                .background(colors.surfaceSubtle)
-                .border(width = 1.dp, color = colors.borderHairline, shape = shape)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ModelFamilyGlyph(
-                family = model?.family.orEmpty(),
-                modelId = model?.id.orEmpty(),
-                isSelected = true,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            AnimatedContent(
-                targetState = baseName,
-                transitionSpec = {
-                    if (reducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(AgxMotion.snappySpring()) + slideInVertically(AgxMotion.snappySpring()) { it / 3 }) togetherWith
-                            (fadeOut(AgxMotion.snappySpring()) + slideOutVertically(AgxMotion.snappySpring()) { -it / 3 })
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                label = "agx_model_chip_name",
-            ) { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp,
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "Choose model",
-                tint = colors.textMuted,
-                modifier = Modifier
-                    .size(15.dp)
-                    .graphicsLayer {
-                        rotationZ = chevronRotation
-                    },
-            )
-        }
-    }
-}
-
-@Composable
-private fun QueueSendButton(
-    onClick: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.88f,
-    )
-
-    Box(
-        modifier = Modifier
-            .size(width = 38.dp, height = 44.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            )
-            .semantics {
-                contentDescription = "Queue next message"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(colors.accentPrimary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowUpward,
-                contentDescription = null,
-                tint = colors.textOnAccent,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SendStopButton(
-    isActive: Boolean,
-    canSend: Boolean,
-    onSend: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = rememberPressScaleState(
-        pressed = pressed,
-        reducedMotion = reducedMotion,
-        pressedScale = 0.88f,
-    )
-    val buttonScale by animateFloatAsState(
-        targetValue = if (isActive || canSend) 1f else 0.94f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
-        label = "agx_send_stop_ready_scale",
-    )
-    val iconRotation by animateFloatAsState(
-        targetValue = if (isActive) 90f else 0f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
-        label = "agx_send_stop_icon_rotation",
-    )
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            isActive -> colors.error
-            canSend -> colors.accentPrimary
-            else -> colors.surfaceSubtle
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_send_stop_container_color",
-    )
-    val iconColor by animateColorAsState(
-        targetValue = when {
-            isActive || canSend -> colors.textOnAccent
-            else -> colors.textMuted
-        },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
-        label = "agx_send_stop_icon_color",
-    )
-    val enabled = isActive || canSend
-
-    Box(
-        modifier = Modifier
-            .size(width = 38.dp, height = 44.dp)
-            .graphicsLayer {
-                val combined = scale.value * buttonScale
-                scaleX = combined
-                scaleY = combined
-            }
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (isActive) onCancel() else onSend()
-                },
-            )
-            .semantics {
-                contentDescription = if (isActive) "Stop response" else "Send message"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (isActive) {
-            OndaOrbitalPulse(
-                isActive = true,
-                color = colors.error,
-                modifier = Modifier.size(38.dp),
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(containerColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(
-                targetState = isActive,
-                transitionSpec = {
-                    if (reducedMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-                        ) + scaleIn(
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-                            initialScale = 0.62f,
-                        )) togetherWith (fadeOut(
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
-                        ) + scaleOut(
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
-                            targetScale = 0.62f,
-                        ))
-                    }
-                },
-                label = "agx_send_stop_icon_morph",
-            ) { active ->
-                Icon(
-                    imageVector = if (active) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier
-                        .size(19.dp)
-                        .graphicsLayer {
-                            rotationZ = iconRotation
-                        },
-                )
-            }
-        }
-    }
-}
-
-private fun stripEffortSuffix(rawLabel: String): String {
-    val trimmed = rawLabel.trim()
-    if (trimmed.isEmpty()) return "Models"
-    val cleaned = EFFORT_SUFFIX_REGEX.replace(trimmed, "").trim()
-    return cleaned.ifEmpty { trimmed }
-}
-
-private fun decodeAttachmentBitmap(base64Data: String): ImageBitmap? {
-    if (base64Data.isBlank()) return null
-    return runCatching {
-        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sampleSize = 1
-        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-        while (maxDim / sampleSize > 256) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
-    }.getOrNull()
 }
