@@ -143,7 +143,7 @@ fun ModelPickerSheet(
     AgxFrostedBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-    ) {
+    ) { dismiss ->
         ModelPickerSheetContent(
             models = models,
             selectedModelId = selectedModelId,
@@ -153,8 +153,11 @@ fun ModelPickerSheet(
             onEffortChange = onEffortChange,
             onSelectModelWithEffort = onSelectModelWithEffort,
             onUpdateOrchestratorConfig = onUpdateOrchestratorConfig,
-            onViewUsage = onViewUsage,
-            onDone = onDismissRequest,
+            onViewUsage = {
+                dismiss()
+                onViewUsage()
+            },
+            onDone = dismiss,
             animateSliderOnMount = true,
         )
     }

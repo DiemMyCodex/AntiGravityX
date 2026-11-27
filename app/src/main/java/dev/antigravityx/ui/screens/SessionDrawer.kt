@@ -82,6 +82,7 @@ import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.ui.components.AgxSampledGlassBackdrop
 import dev.antigravityx.ui.components.LocalAgxBackdropState
+import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.enableDialogWindowBlur
 import dev.antigravityx.ui.motion.AgxMotion
@@ -91,6 +92,7 @@ import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 
 @Immutable
@@ -110,6 +112,7 @@ fun SessionDrawer(
     modifier: Modifier = Modifier,
     connectionState: ConnectionState = ConnectionState.Disconnected,
     onRefreshSessions: (() -> Unit)? = null,
+    runningSessionIds: ImmutableList<String> = persistentListOf(),
     onResumeSession: (SessionSummary) -> Unit = onSelectSession,
     onRenameSession: (SessionSummary, String) -> Unit = { _, _ -> },
     onDeleteSession: (SessionSummary) -> Unit = {},
@@ -225,6 +228,7 @@ fun SessionDrawer(
                             SessionHistoryRow(
                                 session = session,
                                 isActive = session.sessionId == activeSessionId,
+                                isRunning = session.sessionId in runningSessionIds,
                                 isActionsExpanded = expandedActionSessionId == session.sessionId,
                                 reducedMotion = reducedMotion,
                                 onClick = {
@@ -498,6 +502,7 @@ private fun WorkspaceGroupHeader(
 private fun SessionHistoryRow(
     session: SessionSummary,
     isActive: Boolean,
+    isRunning: Boolean,
     isActionsExpanded: Boolean,
     reducedMotion: Boolean,
     onClick: () -> Unit,
@@ -649,6 +654,14 @@ private fun SessionHistoryRow(
                         )
                     }
                 }
+            }
+            if (isRunning) {
+                Spacer(modifier = Modifier.width(AgxSpacing.xs))
+                OndaOrbitalPulse(
+                    isActive = true,
+                    color = colors.accentPrismBlue,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
 

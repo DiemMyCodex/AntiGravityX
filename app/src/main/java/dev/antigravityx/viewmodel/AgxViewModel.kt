@@ -90,6 +90,7 @@ data class AgxUiState(
     val quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
     val isQuotaLoading: Boolean = false,
     val quotaError: String? = null,
+    val runningSessionIds: ImmutableList<String> = persistentListOf(),
 ) {
     val selectedModel: ModelInfo?
         get() = models.firstOrNull { it.id == selectedModelId } ?: models.firstOrNull()
@@ -119,11 +120,59 @@ class AgxViewModel(
     )
     val uiState: StateFlow<AgxUiState> = _uiState.asStateFlow()
 
+    private data class SessionSnapshot(
+        val messages: ImmutableList<ChatMessage> = persistentListOf(),
+        val turnState: TurnState = TurnState.Idle,
+        val contextUsage: ContextUsage = ContextUsage(),
+        val pendingPermission: PermissionRequest? = null,
+        val sessionTitle: String = "AntiGravityX",
+        val completedInBackground: Boolean = false,
+    )
+
+    private val sessionSnapshots = mutableMapOf<String, SessionSnapshot>()
     private val pendingThoughtBuffer = StringBuilder()
     private val pendingTextBuffer = StringBuilder()
     private var pendingDeltaSessionId: String = ""
     private var pendingDeltaMessageId: String = ""
     private var deltaFlushJob: Job? = null
+
+    private fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
+        val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
+        sessionSnapshots[sid] = SessionSnapshot(
+            messages = state.messages,
+            turnState = state.turnState,
+            contextUsage = state.contextUsage,
+            pendingPermission = state.pendingPermission,
+            sessionTitle = state.sessionTitle,
+            completedInBackground = false,
+        )
+    }
+
+    private fun computeRunningSessionIds(state: AgxUiState): ImmutableList<String> {
+        val ids = LinkedHashSet<String>()
+        state.activeSessionId?.takeIf { it.isNotBlank() && state.turnState.isActive }?.let { ids.add(it) }
+        for ((sid, snap) in sessionSnapshots) {
+            if (sid != state.activeSessionId && snap.turnState.isActive) {
+                ids.add(sid)
+            }
+        }
+        return ids.toImmutableList()
+    }
+
+    private fun updateBackgroundSession(
+        sessionId: String,
+        transform: (SessionSnapshot) -> SessionSnapshot,
+    ) {
+        val prev = sessionSnapshots[sessionId] ?: SessionSnapshot(
+            sessionTitle = _uiState.value.sessions.firstOrNull { it.sessionId == sessionId }?.title
+                ?.ifBlank { "Session" } ?: "Session",
+        )
+        val next = transform(prev)
+        sessionSnapshots[sessionId] = next
+        _uiState.update { state ->
+            state.copy(runningSessionIds = computeRunningSessionIds(state))
+        }
+    }
 
     init {
         observeBridgeConnection()
@@ -283,13 +332,15 @@ class AgxViewModel(
         }
 
         _uiState.update {
-            it.copy(
+            val next = it.copy(
                 composerText = "",
                 pendingAttachments = persistentListOf(),
                 sessionTitle = nextTitle,
                 turnState = TurnState.Thinking,
                 messages = (it.messages + userMsg + assistantPlaceholder).toImmutableList(),
             )
+            saveActiveSessionSnapshot(next)
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
 
         viewModelScope.launch {
@@ -314,11 +365,13 @@ class AgxViewModel(
             bridgeClient.cancelTurn(sessionId = sessionId)
             _uiState.update { state ->
                 val updatedMessages = finishStreamingMessage(state.messages)
-                state.copy(
+                val next = state.copy(
                     turnState = TurnState.Idle,
                     pendingPermission = null,
                     messages = updatedMessages,
                 )
+                saveActiveSessionSnapshot(next)
+                next.copy(runningSessionIds = computeRunningSessionIds(next))
             }
         }
     }
@@ -397,10 +450,11 @@ class AgxViewModel(
     }
 
     fun newConversation() {
-        discardPendingDeltas()
+        flushPendingDeltas()
         val current = _uiState.value
+        saveActiveSessionSnapshot(current)
         _uiState.update {
-            it.copy(
+            val next = it.copy(
                 activeSessionId = null,
                 sessionTitle = "AntiGravityX",
                 messages = persistentListOf(),
@@ -410,6 +464,7 @@ class AgxViewModel(
                 pendingPermission = null,
                 contextUsage = ContextUsage(),
             )
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
         viewModelScope.launch {
             bridgeClient.newSession(
@@ -423,29 +478,61 @@ class AgxViewModel(
     }
 
     fun selectSession(session: SessionSummary) {
-        discardPendingDeltas()
-        _uiState.update {
-            it.copy(
-                activeSessionId = session.sessionId,
-                sessionTitle = session.title.ifBlank { "Session" },
-                workspaceCwd = session.cwd.ifBlank { it.workspaceCwd },
-                messages = persistentListOf(),
-                turnState = TurnState.Idle,
-                pendingPermission = null,
-            )
+        flushPendingDeltas()
+        val current = _uiState.value
+        if (current.activeSessionId == session.sessionId && current.messages.isNotEmpty()) {
+            return
         }
-        viewModelScope.launch {
-            bridgeClient.loadSession(
-                sessionId = session.sessionId,
-                cwd = session.cwd.takeIf { it.isNotBlank() },
-            )
+        saveActiveSessionSnapshot(current)
+        val cached = sessionSnapshots[session.sessionId]
+        val reuseLiveOrCompleted = cached != null && (cached.turnState.isActive || cached.completedInBackground)
+        _uiState.update {
+            val next = if (reuseLiveOrCompleted && cached != null) {
+                it.copy(
+                    activeSessionId = session.sessionId,
+                    sessionTitle = session.title.ifBlank { cached.sessionTitle },
+                    workspaceCwd = session.cwd.ifBlank { it.workspaceCwd },
+                    messages = cached.messages,
+                    turnState = cached.turnState,
+                    contextUsage = cached.contextUsage,
+                    pendingPermission = cached.pendingPermission,
+                )
+            } else {
+                it.copy(
+                    activeSessionId = session.sessionId,
+                    sessionTitle = session.title.ifBlank { "Session" },
+                    workspaceCwd = session.cwd.ifBlank { it.workspaceCwd },
+                    messages = persistentListOf(),
+                    turnState = TurnState.Idle,
+                    pendingPermission = null,
+                )
+            }
+            if (reuseLiveOrCompleted && cached != null) {
+                sessionSnapshots[session.sessionId] = cached.copy(completedInBackground = false)
+            }
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
+        }
+        if (!reuseLiveOrCompleted) {
+            viewModelScope.launch {
+                bridgeClient.loadSession(
+                    sessionId = session.sessionId,
+                    cwd = session.cwd.takeIf { it.isNotBlank() },
+                )
+            }
         }
     }
 
     fun resumeSession(session: SessionSummary) {
-        discardPendingDeltas()
+        flushPendingDeltas()
+        val current = _uiState.value
+        saveActiveSessionSnapshot(current)
+        val cached = sessionSnapshots[session.sessionId]
+        if (cached != null && cached.turnState.isActive) {
+            selectSession(session)
+            return
+        }
         _uiState.update {
-            it.copy(
+            val next = it.copy(
                 activeSessionId = session.sessionId,
                 sessionTitle = session.title.ifBlank { "Session" },
                 workspaceCwd = session.cwd.ifBlank { it.workspaceCwd },
@@ -453,6 +540,7 @@ class AgxViewModel(
                 turnState = TurnState.Idle,
                 pendingPermission = null,
             )
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
         viewModelScope.launch {
             val sent = bridgeClient.resumeSession(
@@ -503,10 +591,11 @@ class AgxViewModel(
     }
 
     fun deleteSession(session: SessionSummary) {
+        sessionSnapshots.remove(session.sessionId)
         val wasActive = _uiState.value.activeSessionId == session.sessionId
         _uiState.update { state ->
             val remaining = state.sessions.filterNot { it.sessionId == session.sessionId }.toImmutableList()
-            if (wasActive) {
+            val next = if (wasActive) {
                 state.copy(
                     sessions = remaining,
                     activeSessionId = null,
@@ -523,6 +612,7 @@ class AgxViewModel(
                     statusNotice = "Session deleted.",
                 )
             }
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
         viewModelScope.launch {
             val sent = bridgeClient.deleteSession(sessionId = session.sessionId)
@@ -1028,6 +1118,25 @@ class AgxViewModel(
         pendingDeltaSessionId = ""
         pendingDeltaMessageId = ""
 
+        val activeId = _uiState.value.activeSessionId
+        val isBackground = sessionId.isNotBlank() && !activeId.isNullOrBlank() && sessionId != activeId
+        val nextTurn = if (textChunk.isNotEmpty()) TurnState.Streaming else TurnState.Thinking
+
+        if (isBackground) {
+            updateBackgroundSession(sessionId) { snap ->
+                val nextMessages = mutateActiveAssistant(snap.messages, messageId) { msg ->
+                    msg.copy(
+                        thought = if (thoughtChunk.isNotEmpty()) msg.thought + thoughtChunk else msg.thought,
+                        text = if (textChunk.isNotEmpty()) msg.text + textChunk else msg.text,
+                        isThoughtComplete = if (textChunk.isNotEmpty()) true else msg.isThoughtComplete && thoughtChunk.isEmpty(),
+                        isStreaming = true,
+                    )
+                }
+                snap.copy(messages = nextMessages, turnState = nextTurn, completedInBackground = false)
+            }
+            return
+        }
+
         _uiState.update { state ->
             val nextMessages = mutateActiveAssistant(state.messages, messageId) { msg ->
                 msg.copy(
@@ -1037,11 +1146,13 @@ class AgxViewModel(
                     isStreaming = true,
                 )
             }
-            state.copy(
+            val next = state.copy(
                 activeSessionId = sessionId.ifBlank { state.activeSessionId },
-                turnState = if (textChunk.isNotEmpty()) TurnState.Streaming else TurnState.Thinking,
+                turnState = nextTurn,
                 messages = nextMessages,
             )
+            saveActiveSessionSnapshot(next)
+            next.copy(runningSessionIds = computeRunningSessionIds(next))
         }
     }
 
@@ -1049,6 +1160,9 @@ class AgxViewModel(
         when (event) {
             is BridgeEvent.ThoughtDelta -> {
                 if (event.delta.isEmpty()) return
+                if (pendingDeltaSessionId.isNotBlank() && event.sessionId.isNotBlank() && event.sessionId != pendingDeltaSessionId) {
+                    flushPendingDeltas()
+                }
                 pendingThoughtBuffer.append(event.delta)
                 if (event.sessionId.isNotBlank()) pendingDeltaSessionId = event.sessionId
                 if (event.messageId.isNotBlank()) pendingDeltaMessageId = event.messageId
@@ -1058,6 +1172,9 @@ class AgxViewModel(
 
             is BridgeEvent.TextDelta -> {
                 if (event.delta.isEmpty()) return
+                if (pendingDeltaSessionId.isNotBlank() && event.sessionId.isNotBlank() && event.sessionId != pendingDeltaSessionId) {
+                    flushPendingDeltas()
+                }
                 pendingTextBuffer.append(event.delta)
                 if (event.sessionId.isNotBlank()) pendingDeltaSessionId = event.sessionId
                 if (event.messageId.isNotBlank()) pendingDeltaMessageId = event.messageId
@@ -1077,7 +1194,11 @@ class AgxViewModel(
                         agyVersion = event.agyVersion.ifBlank { state.healthStatus?.agyVersion.orEmpty() },
                     )
                     val nextSessions = if (event.sessions.isNotEmpty()) event.sessions else state.sessions
-                    val nextSessionId = event.sessionId ?: state.activeSessionId
+                    val nextSessionId = if (state.activeSessionId.isNullOrBlank()) {
+                        event.sessionId
+                    } else {
+                        state.activeSessionId
+                    }
                     val matchedTitle = nextSessions.firstOrNull { it.sessionId == nextSessionId }?.title
                     val resolvedModelId = resolveModelId(
                         candidateId = event.modelId,
@@ -1123,8 +1244,10 @@ class AgxViewModel(
 
             is BridgeEvent.UserDelta -> {
                 if (event.delta.isEmpty()) return
-                _uiState.update { state ->
-                    val finished = finishStreamingMessage(state.messages)
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+                fun appendUser(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> {
+                    val finished = finishStreamingMessage(list)
                     val mutable = finished.toMutableList()
                     val last = mutable.lastOrNull()
                     if (last != null && last.role == MessageRole.USER) {
@@ -1140,10 +1263,21 @@ class AgxViewModel(
                             ),
                         )
                     }
-                    state.copy(
-                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        messages = mutable.toImmutableList(),
-                    )
+                    return mutable.toImmutableList()
+                }
+                if (isBackground) {
+                    updateBackgroundSession(event.sessionId) { snap ->
+                        snap.copy(messages = appendUser(snap.messages))
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val next = state.copy(
+                            activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                            messages = appendUser(state.messages),
+                        )
+                        saveActiveSessionSnapshot(next)
+                        next
+                    }
                 }
             }
 
@@ -1228,22 +1362,35 @@ class AgxViewModel(
             is BridgeEvent.ThoughtDelta, is BridgeEvent.TextDelta -> Unit
 
             is BridgeEvent.ToolCall -> {
-                _uiState.update { state ->
-                    val nextMessages = mutateActiveAssistant(state.messages, "") { msg ->
-                        val updatedTools = upsertToolCall(msg.toolCalls, event.item)
-                        msg.copy(toolCalls = updatedTools, isStreaming = true)
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+                if (isBackground) {
+                    updateBackgroundSession(event.sessionId) { snap ->
+                        val nextMessages = mutateActiveAssistant(snap.messages, "") { msg ->
+                            msg.copy(toolCalls = upsertToolCall(msg.toolCalls, event.item), isStreaming = true)
+                        }
+                        snap.copy(messages = nextMessages, turnState = TurnState.Thinking, completedInBackground = false)
                     }
-                    state.copy(
-                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        turnState = TurnState.Thinking,
-                        messages = nextMessages,
-                    )
+                } else {
+                    _uiState.update { state ->
+                        val nextMessages = mutateActiveAssistant(state.messages, "") { msg ->
+                            val updatedTools = upsertToolCall(msg.toolCalls, event.item)
+                            msg.copy(toolCalls = updatedTools, isStreaming = true)
+                        }
+                        val next = state.copy(
+                            activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                            turnState = TurnState.Thinking,
+                            messages = nextMessages,
+                        )
+                        saveActiveSessionSnapshot(next)
+                        next.copy(runningSessionIds = computeRunningSessionIds(next))
+                    }
                 }
             }
 
             is BridgeEvent.ToolResult -> {
-                _uiState.update { state ->
-                    val nextMessages = mutateActiveAssistant(state.messages, "") { msg ->
+                fun patchTools(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
+                    mutateActiveAssistant(list, "") { msg ->
                         val index = msg.toolCalls.indexOfFirst { it.callId == event.callId }
                         val updatedTools = if (index >= 0) {
                             val existing = msg.toolCalls[index]
@@ -1268,34 +1415,89 @@ class AgxViewModel(
                         }
                         msg.copy(toolCalls = updatedTools)
                     }
-                    state.copy(messages = nextMessages)
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+                if (isBackground) {
+                    updateBackgroundSession(event.sessionId) { snap ->
+                        snap.copy(messages = patchTools(snap.messages))
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val next = state.copy(messages = patchTools(state.messages))
+                        saveActiveSessionSnapshot(next)
+                        next
+                    }
                 }
             }
 
             is BridgeEvent.PermissionRequestEvent -> {
-                _uiState.update {
-                    it.copy(
-                        pendingPermission = event.request,
-                        turnState = TurnState.WaitingApproval,
-                    )
+                val targetSid = event.request.sessionId
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = targetSid.isNotBlank() && !activeId.isNullOrBlank() && targetSid != activeId
+                if (isBackground) {
+                    updateBackgroundSession(targetSid) { snap ->
+                        snap.copy(pendingPermission = event.request, turnState = TurnState.WaitingApproval)
+                    }
+                } else {
+                    _uiState.update {
+                        val next = it.copy(
+                            pendingPermission = event.request,
+                            turnState = TurnState.WaitingApproval,
+                        )
+                        saveActiveSessionSnapshot(next)
+                        next.copy(runningSessionIds = computeRunningSessionIds(next))
+                    }
                 }
             }
 
             is BridgeEvent.ContextUsageEvent -> {
-                _uiState.update { it.copy(contextUsage = event.usage) }
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+                if (isBackground) {
+                    updateBackgroundSession(event.sessionId) { snap ->
+                        snap.copy(contextUsage = event.usage)
+                    }
+                } else {
+                    _uiState.update {
+                        val next = it.copy(contextUsage = event.usage)
+                        saveActiveSessionSnapshot(next)
+                        next
+                    }
+                }
             }
 
             is BridgeEvent.TurnDone -> {
-                _uiState.update { state ->
-                    state.copy(
-                        activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        turnState = TurnState.Idle,
-                        pendingPermission = null,
-                        contextUsage = event.usage ?: state.contextUsage,
-                        messages = finishStreamingMessage(state.messages),
-                    )
+                val isSessionLoaded = event.stopReason.equals("session_loaded", ignoreCase = true)
+                val activeId = _uiState.value.activeSessionId
+                val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+                if (isBackground) {
+                    updateBackgroundSession(event.sessionId) { snap ->
+                        if (isSessionLoaded && snap.turnState.isActive) {
+                            snap
+                        } else {
+                            snap.copy(
+                                turnState = TurnState.Idle,
+                                pendingPermission = null,
+                                contextUsage = event.usage ?: snap.contextUsage,
+                                messages = finishStreamingMessage(snap.messages),
+                                completedInBackground = !isSessionLoaded,
+                            )
+                        }
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val next = state.copy(
+                            activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
+                            turnState = TurnState.Idle,
+                            pendingPermission = null,
+                            contextUsage = event.usage ?: state.contextUsage,
+                            messages = finishStreamingMessage(state.messages),
+                        )
+                        saveActiveSessionSnapshot(next)
+                        next.copy(runningSessionIds = computeRunningSessionIds(next))
+                    }
                 }
-                if (!event.stopReason.equals("session_loaded", ignoreCase = true)) {
+                if (!isSessionLoaded) {
                     viewModelScope.launch {
                         refreshStatsInternal(_uiState.value.selectedStatsRange)
                     }

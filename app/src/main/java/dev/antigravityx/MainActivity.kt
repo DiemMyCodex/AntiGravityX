@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,6 +114,8 @@ private fun AntiGravityXApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -133,7 +139,16 @@ private fun AntiGravityXApp(
 
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             viewModel.refreshSessions()
+        }
+    }
+
+    LaunchedEffect(showModelPicker, showSettingsSheet) {
+        if (showModelPicker || showSettingsSheet) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
         }
     }
 
@@ -158,6 +173,7 @@ private fun AntiGravityXApp(
                             sessions = state.sessions,
                             activeSessionId = state.activeSessionId,
                             connectionState = state.connectionState,
+                            runningSessionIds = state.runningSessionIds,
                             onNewConversation = {
                                 viewModel.newConversation()
                                 scope.launch { drawerState.close() }
@@ -381,24 +397,43 @@ private fun BridgeTokenDialog(
     val colors = AgxTheme.colors
     var draftToken by rememberSaveable { mutableStateOf("") }
     val reducedMotion = AgxTheme.reducedMotion
+    val scope = rememberCoroutineScope()
     val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    var isClosing by remember { mutableStateOf(false) }
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
             if (reveal.value != 1f) reveal.snapTo(1f)
-        } else if (reveal.value < 1f) {
+        } else if (!isClosing && reveal.value < 1f) {
             reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
         }
     }
 
+    fun dismissWithMotion(action: () -> Unit) {
+        if (isClosing) return
+        isClosing = true
+        if (reducedMotion) {
+            action()
+            return
+        }
+        scope.launch {
+            reveal.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+            )
+            action()
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismissWithMotion(onDismiss) },
         modifier = Modifier.graphicsLayer {
-            val p = reveal.value
-            alpha = p.coerceIn(0f, 1f)
-            val s = (0.94f + 0.06f * p).coerceIn(0.92f, 1.02f)
+            val p = reveal.value.coerceIn(0f, 1f)
+            alpha = p
+            val s = (0.90f + 0.10f * p).coerceIn(0.88f, 1.02f)
             scaleX = s
             scaleY = s
+            translationY = (1f - p) * 24f
         },
         containerColor = colors.surfaceGlassElevated,
         titleContentColor = colors.textPrimary,
@@ -425,7 +460,7 @@ private fun BridgeTokenDialog(
                     containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
                     borderColor = colors.accentPrimary.copy(alpha = 0.50f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    onClick = onAutoPairWake,
+                    onClick = { dismissWithMotion(onAutoPairWake) },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -485,7 +520,7 @@ private fun BridgeTokenDialog(
                         containerColor = colors.surfaceSubtle,
                         borderColor = colors.borderHairline,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        onClick = onPasteFromClipboard,
+                        onClick = { dismissWithMotion(onPasteFromClipboard) },
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -520,14 +555,14 @@ private fun BridgeTokenDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(draftToken) },
+                onClick = { dismissWithMotion { onConfirm(draftToken) } },
                 enabled = draftToken.trim().isNotEmpty(),
             ) {
                 Text("Save & Connect")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = { dismissWithMotion(onDismiss) }) {
                 Text("Cancel")
             }
         },

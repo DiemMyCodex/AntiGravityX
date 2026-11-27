@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -332,14 +334,15 @@ fun ContextVial(
                 if (reducedMotion) {
                     EnterTransition.None
                 } else {
-                    fadeIn(animationSpec = AgxMotion.ondaSpring()) +
+                    fadeIn(animationSpec = tween(durationMillis = 200)) +
                         scaleIn(
                             animationSpec = AgxMotion.ondaSpring(),
-                            initialScale = 0.94f,
+                            initialScale = 0.84f,
+                            transformOrigin = TransformOrigin(0.75f, 1f),
                         ) +
                         slideInVertically(
                             animationSpec = AgxMotion.ondaSpring(),
-                            initialOffsetY = { it / 6 },
+                            initialOffsetY = { it / 3 },
                         )
                 }
             }
@@ -347,14 +350,15 @@ fun ContextVial(
                 if (reducedMotion) {
                     ExitTransition.None
                 } else {
-                    fadeOut(animationSpec = AgxMotion.snappySpring()) +
+                    fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
                         scaleOut(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetScale = 0.95f,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            targetScale = 0.82f,
+                            transformOrigin = TransformOrigin(0.75f, 1f),
                         ) +
                         slideOutVertically(
-                            animationSpec = AgxMotion.snappySpring(),
-                            targetOffsetY = { it / 6 },
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it / 2 },
                         )
                 }
             }

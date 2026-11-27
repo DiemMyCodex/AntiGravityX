@@ -1212,7 +1212,8 @@ export function createBridgeServer(options = {}) {
   };
 
   let messageSeq = 1;
-  let localPromptActive = false;
+  const activeTurns = new Set();
+  const sessionMessageIds = new Map();
   let lastLocalTurnAt = 0;
   let isPollingExternal = false;
   let pollTimer = null;
@@ -1440,7 +1441,8 @@ export function createBridgeServer(options = {}) {
   }
 
   async function pollExternalUpdates() {
-    if (clients.size === 0 || isPollingExternal || localPromptActive) return;
+    if (clients.size === 0 || isPollingExternal) return;
+    if (state.sessionId && activeTurns.has(state.sessionId)) return;
     if (Date.now() - lastLocalTurnAt < externalWatchCooldownMs) return;
     isPollingExternal = true;
     try {
@@ -1729,9 +1731,11 @@ export function createBridgeServer(options = {}) {
 
   // Forward all AcpClient structured events to every connected WebSocket client
   const onAcpEvent = (evt) => {
+    const evtSessionId = (typeof evt?.sessionId === 'string' && evt.sessionId) ? evt.sessionId : state.sessionId;
+    const evtMessageId = (evtSessionId && sessionMessageIds.get(evtSessionId)) || state.currentMessageId;
     const normalized = normalizeEventForWs(evt, {
-      sessionId: state.sessionId,
-      messageId: state.currentMessageId,
+      sessionId: evtSessionId,
+      messageId: evtMessageId,
     });
 
     if (normalized.type === 'commands.updated') {
@@ -1870,6 +1874,13 @@ export function createBridgeServer(options = {}) {
             return;
           }
           const targetCwd = msg.cwd || state.cwd;
+          if (activeTurns.has(requestedId)) {
+            state.sessionId = requestedId;
+            state.cwd = targetCwd;
+            state.authenticated = true;
+            broadcast(buildStateSync());
+            break;
+          }
           state.currentMessageId = '';
           const res = msg.type === 'session.resume'
             ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
@@ -2071,8 +2082,10 @@ export function createBridgeServer(options = {}) {
             pendingConfig.mode = '';
           }
 
-          state.currentMessageId = `msg-${Date.now()}-${messageSeq++}`;
-          localPromptActive = true;
+          const nextMsgId = `msg-${Date.now()}-${messageSeq++}`;
+          state.currentMessageId = nextMsgId;
+          sessionMessageIds.set(sessionId, nextMsgId);
+          activeTurns.add(sessionId);
           lastLocalTurnAt = Date.now();
 
           // Fire prompt asynchronously so WS stays responsive to session.cancel & permission.respond
@@ -2089,9 +2102,12 @@ export function createBridgeServer(options = {}) {
               sendWsError(ws, code, err?.message ?? 'Prompt execution failed', true);
             })
             .finally(() => {
-              localPromptActive = false;
+              activeTurns.delete(sessionId);
+              sessionMessageIds.delete(sessionId);
               lastLocalTurnAt = Date.now();
-              seedTranscriptCursor(sessionId);
+              if (state.sessionId === sessionId) {
+                seedTranscriptCursor(sessionId);
+              }
               lastSummariesSig = readSummariesSignature();
             });
           break;

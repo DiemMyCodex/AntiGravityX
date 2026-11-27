@@ -146,7 +146,7 @@ fun SettingsSheet(
     AgxFrostedBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
-    ) {
+    ) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -226,7 +226,7 @@ fun SettingsSheet(
                                 role = Role.Button,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onDismiss()
+                                    dismiss()
                                 },
                             ),
                         contentAlignment = Alignment.Center,

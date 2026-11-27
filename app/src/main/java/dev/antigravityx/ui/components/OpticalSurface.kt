@@ -12,6 +12,8 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1163,14 +1165,14 @@ fun OpticalPill(
 
 /**
  * In-window Onda frosted glass modal bottom sheet sampling [LocalAgxBackdropState] so every
- * sheet shares ComposerBar's creamy see-through backdrop blur, swipe-down spring dismiss, and
- * system back support.
+ * sheet shares ComposerBar's creamy see-through backdrop blur, swipe-down spring dismiss,
+ * smooth glide-down exit animation on button/scrim/back close, and system back support.
  */
 @Composable
 fun AgxFrostedBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
 ) {
     val colors = LocalAgxColors.current
     val reducedMotion = LocalReducedMotion.current
@@ -1178,22 +1180,28 @@ fun AgxFrostedBottomSheet(
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
     val sheetProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
             sheetProgress.snapTo(1f)
-        } else if (sheetProgress.value < 1f) {
+        } else if (!isDismissing && sheetProgress.value < 1f) {
             sheetProgress.animateTo(1f, AgxMotion.ondaSpring())
         }
     }
 
     fun animateDismiss() {
+        if (isDismissing) return
+        isDismissing = true
         if (reducedMotion) {
             latestOnDismiss()
             return
         }
         scope.launch {
-            sheetProgress.animateTo(0f, AgxMotion.snappySpring())
+            sheetProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            )
             latestOnDismiss()
         }
     }
@@ -1225,9 +1233,13 @@ fun AgxFrostedBottomSheet(
                 .statusBarsPadding()
                 .padding(top = 36.dp)
                 .graphicsLayer {
-                    val hiddenOffset = size.height.coerceAtLeast(600f)
-                    val entryOffset = (1f - sheetProgress.value) * hiddenOffset
+                    val p = sheetProgress.value.coerceIn(0f, 1f)
+                    val hiddenOffset = size.height.coerceAtLeast(720f)
+                    val entryOffset = (1f - p) * hiddenOffset
                     translationY = (entryOffset + dragOffsetPx).coerceAtLeast(0f)
+                    val scale = 0.965f + 0.035f * p
+                    scaleX = scale
+                    scaleY = scale
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1264,8 +1276,7 @@ fun AgxFrostedBottomSheet(
                                 .pointerInput(reducedMotion) {
                                     detectVerticalDragGestures(
                                         onDragEnd = {
-                                            if (dragOffsetPx > 140f) {
-                                                dragOffsetPx = 0f
+                                            if (dragOffsetPx > 120f) {
                                                 animateDismiss()
                                             } else {
                                                 dragOffsetPx = 0f
@@ -1290,7 +1301,7 @@ fun AgxFrostedBottomSheet(
                                     ),
                             )
                         }
-                        content()
+                        content(::animateDismiss)
                     }
                 }
             }
