@@ -157,11 +157,20 @@ internal fun ChatTopBar(
             }
         }
 
-        if (showSwarmReopenPill && swarmSnapshot != null) {
-            val swarmAccent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+        val swarmAccent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+        val isSwarmActive = swarmSnapshot?.active == true
+        if ((showSwarmReopenPill && isSwarmActive && swarmSnapshot != null) || !isSwarmActive) {
             OpticalPill(
-                containerColor = swarmAccent.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
-                borderColor = swarmAccent.copy(alpha = 0.45f),
+                containerColor = if (isSwarmActive) {
+                    swarmAccent.copy(alpha = if (colors.isDark) 0.22f else 0.12f)
+                } else {
+                    colors.surfaceGlass
+                },
+                borderColor = if (isSwarmActive) {
+                    swarmAccent.copy(alpha = 0.45f)
+                } else {
+                    colors.borderHairline
+                },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -172,16 +181,28 @@ internal fun ChatTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Hub,
-                        contentDescription = "Open Swarm Board (Alt+S)",
-                        tint = swarmAccent,
-                        modifier = Modifier.size(13.dp),
-                    )
+                    if (isSwarmActive && swarmSnapshot != null && swarmSnapshot.workingCount > 0) {
+                        OndaOrbitalPulse(
+                            isActive = true,
+                            color = colors.success,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = "Open Swarm Studio (Alt+S)",
+                            tint = if (isSwarmActive) swarmAccent else colors.textSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                     Text(
-                        text = "${swarmSnapshot.members.size}",
+                        text = if (isSwarmActive && swarmSnapshot != null) {
+                            "${swarmSnapshot.members.size}"
+                        } else {
+                            "Swarm"
+                        },
                         style = AgxTextStyles.badge,
-                        color = colors.textPrimary,
+                        color = if (isSwarmActive) colors.textPrimary else colors.textSecondary,
                         maxLines = 1,
                         softWrap = false,
                     )
