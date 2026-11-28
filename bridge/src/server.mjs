@@ -93,6 +93,9 @@ export function createBridgeServer(options = {}) {
   const token = options.token ?? generateSessionToken();
   const tokenPath = options.tokenPath === undefined ? null : options.tokenPath;
   const metaPath = options.metaPath === undefined ? null : options.metaPath;
+  const modelsCachePath = options.modelsCachePath === undefined
+    ? (metaPath ? path.join(path.dirname(metaPath), 'models-cache.json') : null)
+    : options.modelsCachePath;
   const agyHomeDir = options.agyHomeDir === undefined ? DEFAULT_AGY_HOME_DIR : options.agyHomeDir;
   const cwd = options.cwd ?? process.cwd();
   const brainDir = options.brainDir;
@@ -210,6 +213,7 @@ export function createBridgeServer(options = {}) {
     acpClient,
     fetchModelsFn,
     fetchQuotaFn,
+    modelsCachePath,
     state,
     activeTurns,
     broadcast,
@@ -366,12 +370,8 @@ export function createBridgeServer(options = {}) {
               broadcast(buildStateSync());
             }
           })
-          .catch(() => {})
-          .finally(() => {
-            if (!stopped) {
-              void telemetry.getCachedModels().catch(() => {});
-            }
-          });
+          .catch(() => {});
+        void telemetry.getCachedModels().catch(() => {});
       }
       return server.address();
     },

@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.antigravityx.data.BridgeClient
+import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.BridgeEvent
 import dev.antigravityx.model.ChatMessage
@@ -60,6 +61,11 @@ class AgxViewModel(
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
     private val initialSelectedModelId = prefs.getString(KEY_SELECTED_MODEL_ID, "").orEmpty().trim()
     private val initialSelectedEffort = EffortLevel.fromWireValue(prefs.getString(KEY_SELECTED_EFFORT, null))
+    private val initialCachedModels: ImmutableList<ModelInfo> = runCatching {
+        prefs.getString(KEY_CACHED_MODELS_JSON, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(BridgeProtocol::parseModels)
+    }.getOrNull() ?: persistentListOf()
     private val initialActiveSessionId = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty().trim()
 
     internal val bridgeClient = BridgeClient(
@@ -70,6 +76,7 @@ class AgxViewModel(
     internal val _uiState = MutableStateFlow(
         AgxUiState(
             activeBridgePort = AgxRuntimeService.activePort.value,
+            models = initialCachedModels,
             selectedModelId = initialSelectedModelId,
             selectedEffort = initialSelectedEffort,
             themePreset = initialPreset,
@@ -114,6 +121,18 @@ class AgxViewModel(
                 putString(KEY_SELECTED_EFFORT, effort.wireValue)
             }
         }.apply()
+    }
+
+    private fun persistCachedModels(models: List<ModelInfo>) {
+        if (models.isEmpty()) return
+        runCatching { BridgeProtocol.encodeModels(models) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { encoded ->
+                if (prefs.getString(KEY_CACHED_MODELS_JSON, null) != encoded) {
+                    prefs.edit().putString(KEY_CACHED_MODELS_JSON, encoded).apply()
+                }
+            }
     }
 
     internal fun persistActiveSessionId(sessionId: String?) {
@@ -567,7 +586,7 @@ class AgxViewModel(
     fun submitOAuthCode(rawCode: String) = performSubmitOAuthCode(rawCode)
 
     fun retryConnection() {
-        bootstrapBridge()
+        bootstrapBridge(connectImmediately = AgxRuntimeService.daemonState.value is DaemonState.Running)
     }
 
     fun selectStatsRange(range: StatsRange) {
@@ -696,20 +715,43 @@ class AgxViewModel(
         super.onCleared()
     }
 
-    internal fun bootstrapBridge(prefetchedHealth: HealthStatus? = null) {
+    internal fun bootstrapBridge(
+        prefetchedHealth: HealthStatus? = null,
+        connectImmediately: Boolean = false,
+    ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(connectionState = ConnectionState.Connecting) }
-            val health = prefetchedHealth ?: bridgeClient.fetchHealth().getOrNull()
-            if (health != null) {
-                _uiState.update { it.copy(healthStatus = health) }
-                if (!health.authenticated) {
-                    val authUrl = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
-                    _uiState.update {
-                        it.copy(connectionState = ConnectionState.AuthRequired(authUrl))
-                    }
+            if (bridgeClient.connectionState.value !is ConnectionState.Ready) {
+                _uiState.update { it.copy(connectionState = ConnectionState.Connecting) }
+            }
+            if (prefetchedHealth != null) {
+                applyHealthAuthCheck(prefetchedHealth)
+                bridgeClient.connectWebSocket()
+                return@launch
+            }
+            if (connectImmediately) {
+                launch { refreshModelsInternal() }
+                bridgeClient.connectWebSocket()
+                val health = bridgeClient.fetchHealth().getOrNull()
+                if (health != null) {
+                    applyHealthAuthCheck(health)
                 }
+                return@launch
+            }
+            val health = bridgeClient.fetchHealth().getOrNull()
+            if (health != null) {
+                applyHealthAuthCheck(health)
             }
             bridgeClient.connectWebSocket()
+        }
+    }
+
+    private suspend fun applyHealthAuthCheck(health: HealthStatus) {
+        _uiState.update { it.copy(healthStatus = health) }
+        if (!health.authenticated) {
+            val authUrl = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
+            _uiState.update {
+                it.copy(connectionState = ConnectionState.AuthRequired(authUrl))
+            }
         }
     }
 
@@ -796,24 +838,34 @@ class AgxViewModel(
         }
     }
 
+    internal fun applyFetchedModels(fetchedModels: ImmutableList<ModelInfo>) {
+        if (fetchedModels.isEmpty()) return
+        persistCachedModels(fetchedModels)
+        _uiState.update { state ->
+            val matchedId = findMatchingModelId(
+                candidateId = state.selectedModelId,
+                effort = state.selectedEffort,
+                models = fetchedModels,
+            )
+            val activeId = matchedId ?: fetchedModels.firstOrNull()?.id.orEmpty()
+            if (state.models == fetchedModels && state.selectedModelId == activeId) {
+                state
+            } else {
+                state.copy(
+                    models = fetchedModels,
+                    selectedModelId = activeId,
+                )
+            }
+        }
+    }
+
     internal suspend fun refreshModelsInternal() {
         if (isRefreshingModels) return
         isRefreshingModels = true
         try {
             val result = bridgeClient.fetchModels()
             result.onSuccess { fetchedModels ->
-                _uiState.update { state ->
-                    val matchedId = findMatchingModelId(
-                        candidateId = state.selectedModelId,
-                        effort = state.selectedEffort,
-                        models = fetchedModels,
-                    )
-                    val activeId = matchedId ?: fetchedModels.firstOrNull()?.id.orEmpty()
-                    state.copy(
-                        models = fetchedModels,
-                        selectedModelId = activeId,
-                    )
-                }
+                applyFetchedModels(fetchedModels)
             }
         } finally {
             isRefreshingModels = false

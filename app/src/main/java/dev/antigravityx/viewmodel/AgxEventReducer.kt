@@ -571,6 +571,10 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
             }
         }
 
+        is BridgeEvent.ModelsUpdated -> {
+            applyFetchedModels(event.models)
+        }
+
         is BridgeEvent.AuthCompleted -> {
             isManualOAuthPending = false
             wasAuthenticatedBeforeOAuth = false

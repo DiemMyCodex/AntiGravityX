@@ -507,6 +507,11 @@ sealed interface BridgeEvent {
     ) : BridgeEvent
 
     @Immutable
+    data class ModelsUpdated(
+        val models: ImmutableList<ModelInfo>,
+    ) : BridgeEvent
+
+    @Immutable
     data class SwarmUpdated(
         val sessionId: String = "",
         val swarm: SwarmSnapshot?,

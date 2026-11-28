@@ -6,6 +6,7 @@ import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
+import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.ToolCallStatus
@@ -868,5 +869,36 @@ class BridgeProtocolTest {
             """{"type":"auth.completed","authenticated":true}""",
         ) as BridgeEvent.AuthCompleted
         assertTrue(event.authenticated)
+    }
+
+    @Test
+    fun encodeAndParseModels_roundTripsAndDecodesModelsUpdatedEvent() {
+        val models = listOf(
+            ModelInfo(
+                id = "gemini-4-neon-high",
+                label = "Gemini 4 Neon (High)",
+                family = "Gemini 4 Neon",
+                effort = "high",
+                badge = "New",
+            ),
+            ModelInfo(
+                id = "claude-sonnet-5-5-medium",
+                label = "Claude Sonnet 5.5 (Medium)",
+                family = "Claude Sonnet 5.5",
+                effort = "medium",
+            ),
+        )
+        val encoded = BridgeProtocol.encodeModels(models)
+        val decoded = BridgeProtocol.parseModels(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("gemini-4-neon-high", decoded[0].id)
+        assertEquals("New", decoded[0].badge)
+        assertEquals("claude-sonnet-5-5-medium", decoded[1].id)
+
+        val wsEvent = BridgeProtocol.parseEvent(
+            """{"type":"models.updated","models":[{"id":"gemini-4-neon-high","label":"Gemini 4 Neon (High)","family":"Gemini 4 Neon","effort":"high","badge":"New"}]}""",
+        ) as BridgeEvent.ModelsUpdated
+        assertEquals(1, wsEvent.models.size)
+        assertEquals("gemini-4-neon-high", wsEvent.models[0].id)
     }
 }

@@ -353,11 +353,8 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
     bridgeClient.updatePort(AgxRuntimeService.activePort.value)
 
     if (alreadyRunning) {
-        val quickHealth = bridgeClient.fetchHealth().getOrNull()
-        if (quickHealth != null) {
-            bootstrapBridge(prefetchedHealth = quickHealth)
-            return
-        }
+        bootstrapBridge(connectImmediately = true)
+        return
     }
 
     repeat(45) { attempt ->
@@ -378,7 +375,11 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
         if (_uiState.value.activeBridgePort != livePort) {
             _uiState.update { it.copy(activeBridgePort = livePort) }
         }
-        if (daemon is DaemonState.Running || attempt >= 5) {
+        if (daemon is DaemonState.Running) {
+            bootstrapBridge(connectImmediately = true)
+            return
+        }
+        if (attempt >= 5) {
             val health = bridgeClient.fetchHealth().getOrNull()
             if (health != null) {
                 bootstrapBridge(prefetchedHealth = health)

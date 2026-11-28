@@ -338,4 +338,93 @@ describe('server.mjs security, HTTP routes, quota & orchestrator settings', () =
       await acpClient.close();
     }
   });
+
+  test('persists models cache on disk (0600), serves stale cache immediately, broadcasts models.updated, and warms models in parallel', async () => {
+    const token = generateSessionToken();
+    const modelsCachePath = path.join(env.tmpDir, 'models-cache-test.json');
+    const cachedModels = [
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', family: 'Gemini 4 Neon', effort: 'high', badge: 'New' },
+    ];
+    fs.writeFileSync(
+      modelsCachePath,
+      JSON.stringify({ updatedAtMs: Date.now() - 10 * 60 * 1000, models: cachedModels }),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+
+    const refreshedModels = [
+      ...cachedModels,
+      { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)', family: 'Claude Sonnet 5.5', effort: 'medium', badge: null },
+    ];
+    let releaseFetch;
+    const fetchStarted = new Promise((resolve) => {
+      releaseFetch = resolve;
+    });
+    let fetchGate;
+    const waitGate = new Promise((resolve) => {
+      fetchGate = resolve;
+    });
+    let warmStartedOrder = [];
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const origEnsureStarted = acpClient.ensureStarted.bind(acpClient);
+    acpClient.ensureStarted = async (...args) => {
+      warmStartedOrder.push('probeHealth');
+      await new Promise((r) => setTimeout(r, 80));
+      return origEnsureStarted(...args);
+    };
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+      modelsCachePath,
+      warmOnStart: true,
+      fetchModelsFn: async () => {
+        warmStartedOrder.push('fetchModels');
+        releaseFetch();
+        await waitGate;
+        return refreshedModels;
+      },
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      const syncEvt = await ws.nextMessage();
+      assert.equal(syncEvt.type, 'state.sync');
+
+      // /models must return stale disk cache immediately without waiting for slow fetchGate
+      const fastRes = await httpRequest({ port, urlPath: '/models', headers: { 'X-AGX-Token': token } });
+      assert.equal(fastRes.statusCode, 200);
+      assert.equal(fastRes.json.models.length, 1);
+      assert.equal(fastRes.json.models[0].id, 'gemini-4-neon-high');
+
+      await fetchStarted;
+      assert.equal(warmStartedOrder.includes('fetchModels'), true);
+      fetchGate();
+
+      // Background refresh completion persists new catalog and broadcasts models.updated
+      let updatedEvt = await ws.nextMessage();
+      while (updatedEvt.type !== 'models.updated') {
+        updatedEvt = await ws.nextMessage();
+      }
+      assert.equal(updatedEvt.models.length, 2);
+      assert.equal(updatedEvt.models[1].id, 'claude-sonnet-5-5-medium');
+
+      const diskData = JSON.parse(fs.readFileSync(modelsCachePath, 'utf8'));
+      assert.equal(diskData.models.length, 2);
+      assert.equal(fs.statSync(modelsCachePath).mode & 0o777, 0o600);
+
+      ws.close();
+    } finally {
+      fetchGate?.();
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });

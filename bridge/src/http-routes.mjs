@@ -41,7 +41,9 @@ export function createHttpRequestHandler({
       }
 
       if (req.method === 'GET' && parsedUrl.pathname === '/models') {
-        const models = await getCachedModels();
+        const refreshParam = parsedUrl.searchParams.get('refresh');
+        const forceRefresh = refreshParam === '1' || refreshParam === 'true';
+        const models = await getCachedModels(forceRefresh);
         sendJsonResponse(res, 200, { models });
         return;
       }

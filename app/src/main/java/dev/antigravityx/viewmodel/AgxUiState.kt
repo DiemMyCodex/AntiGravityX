@@ -114,6 +114,7 @@ internal const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
 internal const val KEY_BRIDGE_TOKEN = "bridge_token"
 internal const val KEY_SELECTED_MODEL_ID = "selected_model_id"
 internal const val KEY_SELECTED_EFFORT = "selected_effort"
+internal const val KEY_CACHED_MODELS_JSON = "cached_models_json"
 internal const val KEY_ACTIVE_SESSION_ID = "active_session_id"
 internal const val MAX_PENDING_ATTACHMENTS = 5
 internal const val DELTA_BATCH_WINDOW_MS = 28L

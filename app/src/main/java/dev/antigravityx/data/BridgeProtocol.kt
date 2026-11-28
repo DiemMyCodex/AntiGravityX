@@ -91,6 +91,9 @@ object BridgeProtocol {
         return json.decodeFromString(ModelsResponseDto.serializer(), trimmed).models.toImmutableList()
     }
 
+    fun encodeModels(models: List<ModelInfo>): String =
+        json.encodeToString(ModelsResponseDto.serializer(), ModelsResponseDto(models = models))
+
     fun parseStats(rawJson: String): OverviewStats =
         json.decodeFromString(OverviewStatsDto.serializer(), rawJson).toDomain()
 
@@ -250,6 +253,13 @@ object BridgeProtocol {
             "session.list", "sessions.list" -> {
                 val sessions = parseSessionsArray(body["sessions"] ?: root["sessions"])
                 BridgeEvent.SessionsUpdated(sessions = sessions)
+            }
+            "models.updated" -> {
+                val rawArray = body["models"] ?: root["models"]
+                val parsed = (rawArray as? JsonArray)?.mapNotNull { elem ->
+                    runCatching { json.decodeFromJsonElement(ModelInfo.serializer(), elem) }.getOrNull()
+                }?.toImmutableList() ?: persistentListOf()
+                BridgeEvent.ModelsUpdated(models = parsed)
             }
             "swarm.updated" -> {
                 val sid = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty()

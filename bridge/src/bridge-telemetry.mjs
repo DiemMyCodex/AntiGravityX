@@ -11,6 +11,53 @@ import {
 
 const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
+function normalizeModelEntries(rawModels) {
+  return (Array.isArray(rawModels) ? rawModels : [])
+    .filter((m) => m && typeof m.id === 'string' && m.id.trim())
+    .map((m) => ({
+      id: m.id,
+      label: typeof m.label === 'string' ? m.label : m.id,
+      family: m.family ?? '',
+      effort: m.effort ?? '',
+      badge: m.badge ?? null,
+    }));
+}
+
+function readModelsDiskCache(cachePath) {
+  if (!cachePath) return null;
+  try {
+    const raw = fs.readFileSync(cachePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const models = normalizeModelEntries(parsed?.models);
+    if (models.length === 0) return null;
+    const updatedAtMs = Number(parsed?.updatedAtMs ?? 0);
+    return {
+      models,
+      updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeModelsDiskCache(cachePath, models) {
+  if (!cachePath || !Array.isArray(models) || models.length === 0) return;
+  try {
+    const dir = path.dirname(cachePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmpPath = `${cachePath}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(
+      tmpPath,
+      JSON.stringify({ updatedAtMs: Date.now(), models }) + '\n',
+      { encoding: 'utf8', mode: 0o600 },
+    );
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, cachePath);
+    fs.chmodSync(cachePath, 0o600);
+  } catch {
+  }
+}
+
 /**
  * Manage Bridge health probes, live models cache, quota snapshots, and OAuth token synchronization.
  */
@@ -20,6 +67,7 @@ export function createBridgeTelemetry({
   acpClient,
   fetchModelsFn,
   fetchQuotaFn,
+  modelsCachePath = null,
   state,
   activeTurns,
   broadcast,
@@ -27,8 +75,11 @@ export function createBridgeTelemetry({
   applySessionMetaToList,
   resetAppliedConfig,
 }) {
-  let modelsCache = null;
-  let modelsCacheExpiresAt = 0;
+  const initialDiskModels = readModelsDiskCache(modelsCachePath);
+  let modelsCache = initialDiskModels?.models ?? null;
+  let modelsCacheExpiresAt = initialDiskModels
+    ? Math.min(initialDiskModels.updatedAtMs + MODELS_CACHE_TTL_MS, Date.now() + MODELS_CACHE_TTL_MS)
+    : 0;
   let modelsInFlight = null;
   let healthInFlight = null;
   let agyOneShotQueue = Promise.resolve();
@@ -174,25 +225,21 @@ export function createBridgeTelemetry({
     return publicResult;
   }
 
-  async function getCachedModels() {
-    if (Array.isArray(modelsCache) && modelsCache.length > 0 && Date.now() < modelsCacheExpiresAt) {
-      return modelsCache;
-    }
+  function refreshModelsFromSource({ broadcastChanges = false } = {}) {
     if (modelsInFlight) {
       return modelsInFlight;
     }
+    const previousJson = Array.isArray(modelsCache) ? JSON.stringify(modelsCache) : '';
     const currentFetch = runAgyCliSerialized(async () => {
       const rawModels = await fetchModelsFn();
-      const mapped = (Array.isArray(rawModels) ? rawModels : []).map((m) => ({
-        id: m.id,
-        label: m.label,
-        family: m.family ?? '',
-        effort: m.effort ?? '',
-        badge: m.badge ?? null,
-      }));
+      const mapped = normalizeModelEntries(rawModels);
       if (mapped.length > 0) {
         modelsCache = mapped;
         modelsCacheExpiresAt = Date.now() + MODELS_CACHE_TTL_MS;
+        writeModelsDiskCache(modelsCachePath, mapped);
+        if (broadcastChanges && JSON.stringify(mapped) !== previousJson) {
+          broadcast({ type: 'models.updated', models: mapped });
+        }
       }
       return mapped;
     }).finally(() => {
@@ -202,6 +249,20 @@ export function createBridgeTelemetry({
     });
     modelsInFlight = currentFetch;
     return currentFetch;
+  }
+
+  async function getCachedModels(forceRefresh = false) {
+    const hasCached = Array.isArray(modelsCache) && modelsCache.length > 0;
+    const isFresh = hasCached && Date.now() < modelsCacheExpiresAt;
+    if (!forceRefresh && isFresh) {
+      return modelsCache;
+    }
+    // Stale-while-revalidate when disk cache exists: return immediately and refresh in background.
+    if (!forceRefresh && hasCached && modelsCachePath) {
+      void refreshModelsFromSource({ broadcastChanges: true }).catch(() => {});
+      return modelsCache;
+    }
+    return refreshModelsFromSource({ broadcastChanges: false });
   }
 
   async function probeHealth() {
