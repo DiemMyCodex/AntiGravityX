@@ -303,9 +303,15 @@ export class AcpClient extends EventEmitter {
       return;
     }
 
+    const spawnEnv = {
+      ...this.env,
+      MALLOC_ARENA_MAX: this.env?.MALLOC_ARENA_MAX || '2',
+      NODE_OPTIONS: this.env?.NODE_OPTIONS || '--max-old-space-size=512',
+    };
+
     const child = this._spawnImpl(this.command, this.args, {
       cwd: this.cwd,
-      env: this.env,
+      env: spawnEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 

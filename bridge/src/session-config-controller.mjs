@@ -151,6 +151,11 @@ export function createSessionConfigController({
     return err instanceof AcpRpcError && /session\s+not\s+found/i.test(String(err.message ?? ''));
   }
 
+  function isAcpExitedError(err) {
+    const msg = String(err?.message ?? '');
+    return /ACP child process (?:exited|error)|ACP process is not running|ACP stdin is not writable/i.test(msg);
+  }
+
   async function ensureSessionAttachedSilently(sessionId) {
     if (!sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return false;
     const preserved = {
@@ -255,7 +260,7 @@ export function createSessionConfigController({
             state.mode = op.value;
           }
         } catch (err) {
-          if (isSessionNotFoundError(err)) {
+          if (isSessionNotFoundError(err) || isAcpExitedError(err)) {
             if (!attemptedReattach) {
               attemptedReattach = true;
               const attached = await ensureSessionAttachedSilently(sessionId);

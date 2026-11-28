@@ -15,6 +15,19 @@ import {
 
 const SAFE_SESSION_ID_REGEX = /^[A-Za-z0-9._-]{3,80}$/;
 const SAFE_FS_UUID_REGEX = /^[0-9a-fA-F-]{8,64}$/;
+const ACP_EXITED_PATTERN = /ACP child process (?:exited|error)|ACP process is not running|ACP stdin is not writable/i;
+
+function isAcpExitedError(err) {
+  return ACP_EXITED_PATTERN.test(String(err?.message ?? ''));
+}
+
+function formatAcpCrashErrorMessage(err) {
+  const base = String(err?.message ?? 'ACP child process exited').trim();
+  if (/signal=SIGKILL/i.test(base)) {
+    return `${base} — system memory manager killed the runtime; session re-attached, please retry or narrow heavy commands.`;
+  }
+  return `${base} — runtime exited unexpectedly; session re-attached cleanly.`;
+}
 
 export function createWsCommandHandler({
   agyHomeDir,
@@ -133,9 +146,18 @@ export function createWsCommandHandler({
             break;
           }
           state.currentMessageId = '';
-          const res = msg.type === 'session.resume'
-            ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
-            : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+          let res;
+          try {
+            res = msg.type === 'session.resume'
+              ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
+              : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+          } catch (loadErr) {
+            if (!isAcpExitedError(loadErr)) throw loadErr;
+            await acpClient.ensureStarted();
+            res = msg.type === 'session.resume'
+              ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
+              : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+          }
 
           state.sessionId = String(res?.sessionId ?? requestedId);
           state.cwd = targetCwd;
@@ -364,25 +386,45 @@ export function createWsCommandHandler({
           setLastLocalTurnAt(Date.now());
 
           void (async () => {
+            let turnHasProgress = false;
+            const onPromptProgress = (evt) => {
+              if (!evt || typeof evt.type !== 'string') return;
+              if (evt.sessionId && evt.sessionId !== sessionId) return;
+              if (
+                evt.type === 'thought.delta' ||
+                evt.type === 'text.delta' ||
+                evt.type === 'tool.call' ||
+                evt.type === 'tool.result' ||
+                evt.type === 'permission.request'
+              ) {
+                turnHasProgress = true;
+              }
+            };
+            acpClient.on('event', onPromptProgress);
+            const reapplyConfig = async () => {
+              if (!desiredModelId && !desiredEffort && !desiredMode) return;
+              await applyAcpConfigOptions(
+                ws,
+                sessionId,
+                {
+                  ...(desiredModelId ? { modelId: desiredModelId } : {}),
+                  ...(desiredEffort ? { effort: desiredEffort } : {}),
+                  ...(desiredMode ? { mode: desiredMode } : {}),
+                },
+                { onlyIfChanged: true },
+              );
+            };
             try {
               await acpClient.sessionPrompt({
                 sessionId,
                 prompt: normalizedPrompt.blocks,
               });
             } catch (err) {
-              if (isSessionNotFoundError(err)) {
+              const canRetryQuietly = isSessionNotFoundError(err) || (isAcpExitedError(err) && !turnHasProgress);
+              if (canRetryQuietly) {
                 const attached = await ensureSessionAttachedSilently(sessionId);
                 if (attached) {
-                  await applyAcpConfigOptions(
-                    ws,
-                    sessionId,
-                    {
-                      ...(desiredModelId ? { modelId: desiredModelId } : {}),
-                      ...(desiredEffort ? { effort: desiredEffort } : {}),
-                      ...(desiredMode ? { mode: desiredMode } : {}),
-                    },
-                    { onlyIfChanged: true },
-                  );
+                  await reapplyConfig();
                   await acpClient.sessionPrompt({
                     sessionId,
                     prompt: normalizedPrompt.blocks,
@@ -390,7 +432,13 @@ export function createWsCommandHandler({
                   return;
                 }
               }
+              if (isAcpExitedError(err)) {
+                void ensureSessionAttachedSilently(sessionId).catch(() => {});
+                throw new Error(formatAcpCrashErrorMessage(err));
+              }
               throw err;
+            } finally {
+              acpClient.off('event', onPromptProgress);
             }
           })()
             .catch((err) => {

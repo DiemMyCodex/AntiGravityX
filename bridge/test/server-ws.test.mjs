@@ -1,5 +1,6 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
 import { AcpClient } from '../src/acp-client.mjs';
 import {
@@ -440,6 +441,119 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
     } finally {
       await bridge.stop();
       await acpClient.close();
+    }
+  });
+
+  test('recovers silently from pre-progress ACP SIGKILL and reattaches safely after mid-turn SIGKILL', async () => {
+    const token = generateSessionToken();
+    class StubAcpClient extends EventEmitter {
+      constructor() {
+        super();
+        this.promptCalls = 0;
+        this.resumeCalls = 0;
+      }
+
+      getStatus() {
+        return {
+          running: true,
+          initialized: true,
+          sleeping: false,
+          closed: false,
+          pid: 123,
+          spawnCount: 1,
+          agentInfo: { version: '1.5.18' },
+          protocolVersion: 1,
+          authMethods: [],
+          agentCapabilities: null,
+          lastActivityAt: Date.now(),
+          pendingRequestCount: 0,
+          pendingPermissionCount: 0,
+        };
+      }
+
+      getPendingPermissions() {
+        return [];
+      }
+
+      async ensureStarted() {
+        return { agentInfo: { version: '1.5.18' }, protocolVersion: 1 };
+      }
+
+      async sessionList() {
+        return { sessions: [{ sessionId: 'sess-crash', cwd: '/root/workspaces', title: 'Crash Test' }] };
+      }
+
+      async sessionResume(params) {
+        this.resumeCalls += 1;
+        return { sessionId: params.sessionId, configOptions: [] };
+      }
+
+      async sessionLoad(params) {
+        return { sessionId: params.sessionId, configOptions: [] };
+      }
+
+      async sessionPrompt(params) {
+        this.promptCalls += 1;
+        if (this.promptCalls === 1) {
+          throw new Error('ACP child process exited (code=null, signal=SIGKILL)');
+        }
+        if (this.promptCalls === 2) {
+          this.emit('event', { type: 'text.delta', sessionId: params.sessionId, delta: 'Recovered reply' });
+          this.emit('event', { type: 'turn.done', sessionId: params.sessionId, stopReason: 'end_turn' });
+          return { stopReason: 'end_turn' };
+        }
+        this.emit('event', { type: 'text.delta', sessionId: params.sessionId, delta: 'Halfway ' });
+        throw new Error('ACP child process exited (code=null, signal=SIGKILL)');
+      }
+
+      async close() {}
+    }
+
+    const stubAcp = new StubAcpClient();
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient: stubAcp,
+      watchExternal: false,
+      fetchModelsFn: async () => [],
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-crash', prompt: 'first prompt' });
+      const firstDone = await (async () => {
+        for (let i = 0; i < 12; i += 1) {
+          const msg = await ws.nextMessage();
+          if (msg.type === 'error') throw new Error(`Unexpected WS error: ${msg.message}`);
+          if (msg.type === 'turn.done') return msg;
+        }
+        throw new Error('Expected turn.done after pre-progress SIGKILL recovery');
+      })();
+      assert.equal(firstDone.stopReason, 'end_turn');
+      assert.equal(stubAcp.promptCalls, 2);
+      assert.equal(stubAcp.resumeCalls, 1);
+
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-crash', prompt: 'heavy prompt' });
+      const crashErr = await (async () => {
+        for (let i = 0; i < 12; i += 1) {
+          const msg = await ws.nextMessage();
+          if (msg.type === 'error') return msg;
+        }
+        throw new Error('Expected prompt_error after mid-turn SIGKILL');
+      })();
+      assert.equal(crashErr.code, 'prompt_error');
+      assert.ok(crashErr.message.includes('signal=SIGKILL'));
+      assert.equal(stubAcp.promptCalls, 3);
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(stubAcp.resumeCalls, 2);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
     }
   });
 });

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -16,13 +15,6 @@ import {
 
 const args = process.argv.slice(2);
 const rotateToken = args.includes('--rotate-token');
-
-// Lower CPU scheduling priority (+10 nice) so background PRoot work yields cleanly to foreground apps/games.
-try {
-  os.setPriority(0, 10);
-} catch {
-  // Ignore if platform denies priority adjustment
-}
 
 let pairTokenFile = '';
 const pairIdx = args.indexOf('--pair-token-file');
