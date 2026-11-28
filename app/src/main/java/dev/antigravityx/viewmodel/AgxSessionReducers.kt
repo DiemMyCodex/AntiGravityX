@@ -8,6 +8,7 @@ import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ToolCallItem
+import dev.antigravityx.model.ToolCallStatus
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.components.familyEffortsForModel
 import dev.antigravityx.ui.components.isOrchestratorModel
@@ -78,10 +79,93 @@ internal fun upsertToolCall(
 ): ImmutableList<ToolCallItem> {
     val idx = existing.indexOfFirst { it.callId == incoming.callId && incoming.callId.isNotBlank() }
     return if (idx >= 0) {
-        existing.toMutableList().apply { set(idx, incoming) }.toImmutableList()
+        val prev = existing[idx]
+        val merged = incoming.copy(
+            name = incoming.name.ifBlank { prev.name },
+            title = incoming.title.ifBlank { prev.title },
+            argumentsSummary = incoming.argumentsSummary.ifBlank { prev.argumentsSummary },
+            output = incoming.output.ifBlank { prev.output },
+            diff = incoming.diff ?: prev.diff,
+        )
+        existing.toMutableList().apply { set(idx, merged) }.toImmutableList()
     } else {
         (existing + incoming).toImmutableList()
     }
+}
+
+internal fun upsertToolCallAcrossMessages(
+    messages: ImmutableList<ChatMessage>,
+    incoming: ToolCallItem,
+): ImmutableList<ChatMessage>? {
+    if (incoming.callId.isBlank()) return null
+    val msgIdx = messages.indexOfLast { msg ->
+        msg.role == MessageRole.ASSISTANT && msg.toolCalls.any { it.callId == incoming.callId }
+    }
+    if (msgIdx < 0) return null
+    val mutable = messages.toMutableList()
+    val target = mutable[msgIdx]
+    mutable[msgIdx] = target.copy(toolCalls = upsertToolCall(target.toolCalls, incoming))
+    return mutable.toImmutableList()
+}
+
+internal fun patchToolResultAcrossMessages(
+    messages: ImmutableList<ChatMessage>,
+    callId: String,
+    output: String,
+    diff: String?,
+    status: ToolCallStatus,
+    isError: Boolean,
+): ImmutableList<ChatMessage>? {
+    if (callId.isBlank()) return null
+    val msgIdx = messages.indexOfLast { msg ->
+        msg.role == MessageRole.ASSISTANT && msg.toolCalls.any { it.callId == callId }
+    }
+    if (msgIdx < 0) return null
+    val mutable = messages.toMutableList()
+    val target = mutable[msgIdx]
+    val toolIdx = target.toolCalls.indexOfFirst { it.callId == callId }
+    if (toolIdx < 0) return null
+    val existing = target.toolCalls[toolIdx]
+    val patched = existing.copy(
+        output = output.ifBlank { existing.output },
+        diff = diff ?: existing.diff,
+        status = status,
+        isError = isError,
+    )
+    val nextTools = target.toolCalls.toMutableList().apply { set(toolIdx, patched) }.toImmutableList()
+    mutable[msgIdx] = target.copy(toolCalls = nextTools)
+    return mutable.toImmutableList()
+}
+
+internal fun appendUserMessageDedup(
+    messages: ImmutableList<ChatMessage>,
+    delta: String,
+    messageId: String,
+): ImmutableList<ChatMessage> {
+    val finished = finishStreamingMessage(messages)
+    val mutable = finished.toMutableList()
+    val last = mutable.lastOrNull()
+    if (last != null && last.role == MessageRole.USER) {
+        mutable[mutable.lastIndex] = last.copy(text = last.text + delta)
+        return mutable.toImmutableList()
+    }
+    val trimmedDelta = delta.trim()
+    val alreadyPresentAtTail = trimmedDelta.isNotEmpty() && mutable.takeLast(4).any {
+        it.role == MessageRole.USER && it.text.trim() == trimmedDelta
+    }
+    if (alreadyPresentAtTail) {
+        return finished
+    }
+    mutable.add(
+        ChatMessage(
+            id = messageId.ifBlank { "user-${UUID.randomUUID()}" },
+            role = MessageRole.USER,
+            text = delta,
+            timestampMs = System.currentTimeMillis(),
+            isStreaming = false,
+        ),
+    )
+    return mutable.toImmutableList()
 }
 
 internal fun mergeSlashCommands(

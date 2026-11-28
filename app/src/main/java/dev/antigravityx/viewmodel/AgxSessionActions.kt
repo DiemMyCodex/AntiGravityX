@@ -15,6 +15,7 @@ import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
@@ -292,6 +293,7 @@ internal fun AgxViewModel.performNewConversation() {
             contextUsage = ContextUsage(),
             swarmSnapshot = null,
             isSwarmStripDismissed = false,
+            answeredAskMessageIds = persistentSetOf(),
         )
         next.copy(runningSessionIds = computeRunningSessionIds(next))
     }
@@ -407,6 +409,7 @@ internal fun AgxViewModel.performResumeSession(session: SessionSummary) {
             pendingPermission = null,
             swarmSnapshot = null,
             isSwarmStripDismissed = false,
+            answeredAskMessageIds = persistentSetOf(),
         )
         next.copy(runningSessionIds = computeRunningSessionIds(next))
     }

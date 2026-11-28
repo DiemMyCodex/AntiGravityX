@@ -466,6 +466,7 @@ fun OpticalPill(
 fun AgxFrostedBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissStart: (() -> Unit)? = null,
     content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
 ) {
     val colors = LocalAgxColors.current
@@ -473,6 +474,7 @@ fun AgxFrostedBottomSheet(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    val latestOnDismissStart by rememberUpdatedState(onDismissStart)
     val sheetProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val dragOffsetAnim = remember { Animatable(0f) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
@@ -498,6 +500,7 @@ fun AgxFrostedBottomSheet(
         if (isDismissing) return
         isDismissing = true
         isDraggingSheet = false
+        latestOnDismissStart?.invoke()
         if (reducedMotion) {
             latestOnDismiss()
             return
@@ -506,7 +509,11 @@ fun AgxFrostedBottomSheet(
             val targetOffset = sheetHeightPx.coerceAtLeast(fallbackHiddenHeightPx)
             dragOffsetAnim.animateTo(
                 targetValue = targetOffset,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 460f),
+                animationSpec = spring(
+                    dampingRatio = 0.96f,
+                    stiffness = 620f,
+                    visibilityThreshold = 3f,
+                ),
                 initialVelocity = initialVelocityPxPerSec.coerceAtLeast(0f),
             )
             latestOnDismiss()

@@ -447,28 +447,30 @@ fun StarryEffortSlider(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = thumbSizeDp * 0.5f)
-                    .height(trackHeightDp + 34.dp)
+                    .height(trackHeightDp + 24.dp)
                     .graphicsLayer { clip = false },
             ) {
                 val trackExpand = if (reducedMotion) 0f else dragExpandState.floatValue.coerceIn(0f, 1f)
-                val trackH = trackHeightDp.toPx() + (3.5.dp.toPx() * trackExpand)
+                val trackH = trackHeightDp.toPx() + (3.2.dp.toPx() * trackExpand)
                 val trackTop = (size.height - trackH) * 0.5f
                 val centerY = size.height * 0.5f
                 val radiusPx = (trackH * 0.5f).coerceAtLeast(0f)
                 val cornerRadius = CornerRadius(radiusPx, radiusPx)
-                val visualFill = activeFraction.coerceAtLeast(0.06f)
+                val halfThumbPx = (thumbSizePx * 0.5f).coerceAtMost(size.width * 0.45f)
+                val travelPx = (size.width - halfThumbPx * 2f).coerceAtLeast(1f)
+                val thumbCenterX = halfThumbPx + travelPx * activeFraction
+                val fillEndX = (thumbCenterX + halfThumbPx * activeFraction).coerceIn(trackH, size.width)
+                val visualFill = (fillEndX / size.width.coerceAtLeast(1f)).coerceIn(0.06f, 1f)
                 val currentGlow = if (reducedMotion) glowTarget else glowState.floatValue
                 val highEnergy = ((activeFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
                 val maxEnergy = ((activeFraction - 0.72f) / 0.28f).coerceIn(0f, 1f)
                 val baseEnergyColor = lerp(colors.accentPrismBlue, plasmaColor, activeFraction)
                 val energyColor = lerp(baseEnergyColor, novaGoldColor, maxEnergy * 0.28f)
-                val thumbCenterX = size.width * activeFraction
 
                 if (currentGlow > 0.05f && activeFraction > 0.08f) {
-                    val glowWidth = (size.width * visualFill).coerceAtLeast(trackH)
-                    val auraPad = (5f + 7f * highEnergy + 4f * maxEnergy + 3f * trackExpand).dp.toPx()
-                    val auraAlpha = ((0.16f + 0.26f * activeFraction) * currentGlow).coerceIn(0f, 0.44f)
+                    val glowWidth = fillEndX.coerceAtLeast(trackH)
+                    val auraPad = (2.2f + 2.4f * highEnergy + 1.2f * maxEnergy + 1.4f * trackExpand).dp.toPx()
+                    val auraAlpha = ((0.10f + 0.16f * activeFraction) * currentGlow).coerceIn(0f, 0.28f)
                     val auraBrush = Brush.verticalGradient(
                         0.00f to Color.Transparent,
                         0.32f to energyColor.copy(alpha = auraAlpha * 0.55f),
@@ -488,13 +490,13 @@ fun StarryEffortSlider(
 
                 if (highEnergy > 0.02f || isDragging) {
                     val haloEnergy = maxOf(highEnergy, if (isDragging) 0.52f else 0f)
-                    val haloRadius = thumbSizePx * (0.98f + 0.62f * haloEnergy + 0.25f * maxEnergy)
+                    val haloRadius = thumbSizePx * (0.68f + 0.26f * haloEnergy + 0.10f * maxEnergy)
                     val breath = if (reducedMotion) 1f else 0.88f + 0.12f * sin(twinkleTimeSec * 3.6f)
                     val haloColor = lerp(colors.accentPrimary, plasmaColor, haloEnergy)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0.0f to haloColor.copy(alpha = (0.38f * haloEnergy * breath).coerceIn(0f, 0.48f)),
-                            0.55f to haloColor.copy(alpha = (0.16f * haloEnergy * breath).coerceIn(0f, 0.24f)),
+                            0.0f to haloColor.copy(alpha = (0.28f * haloEnergy * breath).coerceIn(0f, 0.34f)),
+                            0.55f to haloColor.copy(alpha = (0.12f * haloEnergy * breath).coerceIn(0f, 0.16f)),
                             1.0f to Color.Transparent,
                             center = Offset(thumbCenterX, centerY),
                             radius = haloRadius,
@@ -527,14 +529,14 @@ fun StarryEffortSlider(
                 }
 
                 if (!reducedMotion) {
-                    val trailX = size.width * trailFractionState.floatValue.coerceIn(0f, 1f)
+                    val trailX = halfThumbPx + travelPx * trailFractionState.floatValue.coerceIn(0f, 1f)
                     val speedBoost = abs(dragVelocityState.floatValue).coerceIn(0f, 3f)
                     val dirSign = when {
                         abs(dragVelocityState.floatValue) > 0.08f -> if (dragVelocityState.floatValue > 0f) 1f else -1f
                         thumbCenterX >= trailX -> 1f
                         else -> -1f
                     }
-                    val velTailX = (thumbCenterX - dirSign * (speedBoost * 12.dp.toPx())).coerceIn(0f, size.width)
+                    val velTailX = (thumbCenterX - dirSign * (speedBoost * 12.dp.toPx())).coerceIn(halfThumbPx, size.width - halfThumbPx)
                     val wakeEndX = if (dirSign >= 0f) minOf(trailX, velTailX) else maxOf(trailX, velTailX)
                     val wakeSpan = abs(thumbCenterX - wakeEndX)
                     if (wakeSpan > 2.dp.toPx()) {
@@ -559,7 +561,7 @@ fun StarryEffortSlider(
                 }
 
                 if (activeFraction > 0.16f) {
-                    val highlightW = (size.width * visualFill - radiusPx).coerceAtLeast(0f)
+                    val highlightW = (fillEndX - radiusPx).coerceAtLeast(0f)
                     if (highlightW > 4f) {
                         drawLine(
                             color = Color.White.copy(alpha = (0.18f + 0.26f * activeFraction).coerceIn(0f, 0.48f)),
@@ -575,8 +577,7 @@ fun StarryEffortSlider(
                 val maxStopIndex = (stepCount - 1).coerceAtLeast(1)
                 for (index in 0 until stepCount) {
                     val stopFrac = if (stepCount <= 1) 1f else index.toFloat() / maxStopIndex.toFloat()
-                    val stepX = (size.width * stopFrac)
-                        .coerceIn(radiusPx, (size.width - radiusPx).coerceAtLeast(radiusPx))
+                    val stepX = halfThumbPx + travelPx * stopFrac
                     val isFilled = stopFrac <= activeFraction + 0.01f
                     val dotRadius = (1.6f + 0.9f * stopFrac + 0.3f * trackExpand).dp.toPx()
                     drawCircle(
@@ -597,20 +598,21 @@ fun StarryEffortSlider(
                         activeFraction >= 0.40f -> 4
                         else -> 2
                     }
-                    val orbitBase = (thumbSizePx * 0.60f) + (6.dp.toPx() * highEnergy)
-                    val dragBoost = 1f + 0.28f * trackExpand
+                    val orbitBase = (thumbSizePx * 0.54f) + (4.5.dp.toPx() * highEnergy)
+                    val dragBoost = 1f + 0.22f * trackExpand
                     for (idx in 0 until sparkCount) {
                         val angle = twinkleTimeSec * (2.0f + 1.4f * highEnergy) + idx * ((2f * PI.toFloat()) / sparkCount)
-                        val wobble = 0.78f + 0.28f * sin(twinkleTimeSec * 3.8f + idx * 1.3f)
+                        val wobble = 0.78f + 0.26f * sin(twinkleTimeSec * 3.8f + idx * 1.3f)
                         val twinkle = 0.54f + 0.46f * sin(twinkleTimeSec * 5.2f + idx * 2.1f)
-                        val sx = thumbCenterX + cos(angle) * orbitBase * wobble * dragBoost
-                        val sy = centerY + sin(angle) * (trackH * 0.85f) * wobble * dragBoost
+                        val sx = (thumbCenterX + cos(angle) * orbitBase * wobble * dragBoost)
+                            .coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+                        val sy = centerY + sin(angle) * (trackH * 0.82f) * wobble * dragBoost
                         val sparkColor = when {
                             idx % 3 == 0 && maxEnergy > 0.1f -> Color(0xFFFDE68A)
                             idx % 2 == 0 -> plasmaColor
                             else -> if (colors.isDark) Color.White else colors.accentPrimary
                         }
-                        val sparkRadius = (2.0f + 2.1f * highEnergy + if (idx % 2 == 0) 0.8f else 0f).dp.toPx() * dragBoost
+                        val sparkRadius = (1.8f + 1.9f * highEnergy + if (idx % 2 == 0) 0.7f else 0f).dp.toPx() * dragBoost
                         drawFourPointStar(
                             center = Offset(sx, sy),
                             radius = sparkRadius,
@@ -624,9 +626,9 @@ fun StarryEffortSlider(
                 if (!reducedMotion && elapsedBurst in 0f..BURST_DURATION_SEC) {
                     val rawP = (elapsedBurst / BURST_DURATION_SEC).coerceIn(0f, 1f)
                     val pulse = 1f - (1f - rawP) * (1f - rawP)
-                    val anchorX = size.width * burstAnchorFrac
+                    val anchorX = halfThumbPx + travelPx * burstAnchorFrac
                     val intensity = burstIntensity
-                    val burstScale = 0.95f + 1.10f * intensity
+                    val burstScale = 0.88f + 0.96f * intensity
                     val ringRadius = (thumbSizePx * 0.5f) * (1f + pulse * burstScale)
                     val innerRingRadius = (thumbSizePx * 0.42f) * (1f + pulse * burstScale * 0.62f)
                     val pulseColor = lerp(colors.accentPrismBlue, plasmaColor, intensity)
@@ -810,7 +812,7 @@ fun StarryEffortSlider(
                                     latestOnEffortCommit?.invoke(stepEffort)
                                     triggerShockwave(snapped.coerceAtLeast(0.32f), snapped)
                                 }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                .padding(horizontal = 1.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

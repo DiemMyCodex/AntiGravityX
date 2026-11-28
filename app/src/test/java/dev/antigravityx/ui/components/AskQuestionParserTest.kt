@@ -190,4 +190,37 @@ class AskQuestionParserTest {
         assertTrue(prompt.questions[0].options[0].isRecommended)
         assertEquals("Production", prompt.questions[0].options[1].label)
     }
+
+    @Test
+    fun parseAskQuestionPrompt_parsesSerializedStringQuestionsField() {
+        val toolJson = """
+            {
+              "questions": "[{\"question\":\"Pick build target\",\"is_multi_select\":false,\"options\":[\"(Recommended) Release\",\"Debug\"]}]"
+            }
+        """.trimIndent()
+
+        val prompt = parseAskQuestionPrompt(
+            ChatMessage(
+                id = "asst-7",
+                role = MessageRole.ASSISTANT,
+                text = "",
+                toolCalls = persistentListOf(
+                    ToolCallItem(
+                        callId = "tc-ask-2",
+                        name = "ask_question",
+                        title = "ask_question",
+                        argumentsSummary = toolJson,
+                    ),
+                ),
+            ),
+        )
+
+        assertNotNull(prompt)
+        prompt!!
+        assertEquals(1, prompt.questions.size)
+        assertEquals("Pick build target", prompt.questions[0].question)
+        assertEquals("Release", prompt.questions[0].options[0].label)
+        assertTrue(prompt.questions[0].options[0].isRecommended)
+        assertEquals("Debug", prompt.questions[0].options[1].label)
+    }
 }

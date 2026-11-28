@@ -85,7 +85,7 @@ import dev.antigravityx.ui.theme.AgxTheme
 @Composable
 fun AskQuestionDockPanel(
     prompt: AskQuestionPrompt,
-    onSubmit: (String) -> Unit,
+    onSubmit: (messageId: String, reply: String) -> Unit,
     onMinimize: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -95,6 +95,7 @@ fun AskQuestionDockPanel(
     val accent = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
 
     var activeIndex by remember(prompt.messageId) { mutableIntStateOf(0) }
+    var hasSubmitted by remember(prompt.messageId) { mutableStateOf(false) }
     val selections = remember(prompt.messageId) { mutableStateMapOf<Int, Set<Int>>() }
     val customAnswers = remember(prompt.messageId) { mutableStateMapOf<Int, String>() }
     val showCustomInput = remember(prompt.messageId) { mutableStateOf(false) }
@@ -355,7 +356,7 @@ fun AskQuestionDockPanel(
                             shape = ctaShape,
                         )
                         .clickable(
-                            enabled = canSubmitCurrent,
+                            enabled = canSubmitCurrent && !hasSubmitted,
                             interactionSource = ctaInteraction,
                             indication = null,
                             role = Role.Button,
@@ -366,9 +367,10 @@ fun AskQuestionDockPanel(
                                     showCustomInput.value = !customAnswers[activeIndex].isNullOrBlank()
                                 } else {
                                     val reply = formatAskQuestionReply(prompt, selections, customAnswers)
-                                    if (reply.isNotBlank()) {
+                                    if (reply.isNotBlank() && !hasSubmitted) {
+                                        hasSubmitted = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSubmit(reply)
+                                        onSubmit(prompt.messageId, reply)
                                     }
                                 }
                             },

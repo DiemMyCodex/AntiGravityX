@@ -89,9 +89,11 @@ fun ModelPickerSheet(
     onViewUsage: () -> Unit,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissStart: () -> Unit = {},
 ) {
     AgxFrostedBottomSheet(
         onDismissRequest = onDismissRequest,
+        onDismissStart = onDismissStart,
         modifier = modifier,
     ) { dismiss ->
         ModelPickerSheetContent(

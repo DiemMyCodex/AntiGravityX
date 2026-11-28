@@ -125,7 +125,9 @@ private fun AntiGravityXApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var isModelPickerDismissing by remember { mutableStateOf(false) }
     var showContextSheet by rememberSaveable { mutableStateOf(false) }
+    var isContextSheetDismissing by remember { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showSwarmBoard by rememberSaveable { mutableStateOf(false) }
 
@@ -293,7 +295,10 @@ private fun AntiGravityXApp(
                         selectedStatsRange = state.selectedStatsRange,
                         onSelectStatsRange = viewModel::selectStatsRange,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
-                        onOpenModelPicker = { showModelPicker = true },
+                        onOpenModelPicker = {
+                            isModelPickerDismissing = false
+                            showModelPicker = true
+                        },
                         onCycleAgentMode = viewModel::cycleAgentMode,
                         onStartRuntime = { viewModel.startEmbeddedRuntime(context) },
                         onOpenSetupWizard = { viewModel.openSetupWizard() },
@@ -321,9 +326,10 @@ private fun AntiGravityXApp(
                             viewModel.updateComposerText("/compact")
                             viewModel.sendPrompt()
                         },
-                        isModelPickerOpen = showModelPicker,
-                        isContextSheetOpen = showContextSheet,
+                        isModelPickerOpen = showModelPicker && !isModelPickerDismissing,
+                        isContextSheetOpen = showContextSheet && !isContextSheetDismissing,
                         onOpenContextSheet = {
+                            isContextSheetDismissing = false
                             showContextSheet = true
                             if (state.quotaBuckets.isEmpty() && !state.isQuotaLoading) {
                                 viewModel.refreshQuota()
@@ -337,6 +343,7 @@ private fun AntiGravityXApp(
                             showSwarmBoard = true
                         },
                         onDismissSwarmStrip = viewModel::dismissSwarmStrip,
+                        answeredAskMessageIds = state.answeredAskMessageIds,
                         onAnswerAskQuestion = viewModel::submitAskQuestionAnswer,
                     )
                 }
@@ -394,11 +401,17 @@ private fun AntiGravityXApp(
                         onEffortChange = viewModel::selectEffort,
                         onUpdateOrchestratorConfig = viewModel::updateOrchestratorConfig,
                         onViewUsage = {
+                            isModelPickerDismissing = true
                             showModelPicker = false
+                            isContextSheetDismissing = false
                             showContextSheet = true
                             viewModel.refreshQuota(forceRefresh = true)
                         },
-                        onDismissRequest = { showModelPicker = false },
+                        onDismissStart = { isModelPickerDismissing = true },
+                        onDismissRequest = {
+                            isModelPickerDismissing = false
+                            showModelPicker = false
+                        },
                     )
                 }
 
@@ -419,11 +432,16 @@ private fun AntiGravityXApp(
                         isQuotaLoading = state.isQuotaLoading,
                         onRefreshQuota = { viewModel.refreshQuota(forceRefresh = true) },
                         onQuickCompact = {
+                            isContextSheetDismissing = true
                             showContextSheet = false
                             viewModel.updateComposerText("/compact")
                             viewModel.sendPrompt()
                         },
-                        onDismiss = { showContextSheet = false },
+                        onDismissStart = { isContextSheetDismissing = true },
+                        onDismiss = {
+                            isContextSheetDismissing = false
+                            showContextSheet = false
+                        },
                     )
                 }
 

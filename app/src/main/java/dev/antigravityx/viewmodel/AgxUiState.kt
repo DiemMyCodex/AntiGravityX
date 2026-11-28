@@ -26,7 +26,9 @@ import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlin.math.max
 
 @Immutable
@@ -75,6 +77,7 @@ val runningSessionIds: ImmutableList<String> = persistentListOf(),
 val swarmSnapshot: SwarmSnapshot? = null,
 val isSwarmStripDismissed: Boolean = false,
 val openSwarmBoardNonce: Int = 0,
+val answeredAskMessageIds: ImmutableSet<String> = persistentSetOf(),
 ) {
 val selectedModel: ModelInfo?
     get() {

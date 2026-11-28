@@ -35,6 +35,7 @@ import dev.antigravityx.ui.screens.clearAttachmentBitmapCache
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -150,6 +151,15 @@ class AgxViewModel(
     private var deltaFlushJob: Job? = null
     internal val pendingQueuedPrompts = ArrayDeque<PendingQueuedPrompt>()
     internal var runtimeBootstrapJob: Job? = null
+
+    @Volatile
+    private var lastAskSubmittedMessageId: String = ""
+
+    @Volatile
+    private var lastAskSubmittedAnswer: String = ""
+
+    @Volatile
+    private var lastAskSubmittedAtMs: Long = 0L
 
     internal fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
         val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
@@ -683,11 +693,27 @@ class AgxViewModel(
         )
     }
 
-    fun submitAskQuestionAnswer(answerText: String) {
+    fun submitAskQuestionAnswer(messageId: String, answerText: String) {
         val cleaned = answerText.trim()
         if (cleaned.isEmpty()) return
         val current = _uiState.value
-        if (current.turnState.isActive) {
+        if (messageId.isNotBlank() && messageId in current.answeredAskMessageIds) return
+        val nowMs = System.currentTimeMillis()
+        if (lastAskSubmittedMessageId == messageId && messageId.isNotBlank()) return
+        if (lastAskSubmittedAnswer == cleaned && (nowMs - lastAskSubmittedAtMs) < 1_500L) return
+        lastAskSubmittedMessageId = messageId
+        lastAskSubmittedAnswer = cleaned
+        lastAskSubmittedAtMs = nowMs
+
+        if (messageId.isNotBlank()) {
+            _uiState.update { state ->
+                state.copy(answeredAskMessageIds = (state.answeredAskMessageIds + messageId).toImmutableSet())
+            }
+        }
+
+        val updatedState = _uiState.value
+        if (updatedState.turnState.isActive) {
+            if (pendingQueuedPrompts.lastOrNull()?.prompt == cleaned) return
             performEnqueuePromptDuringActiveTurn(
                 prompt = cleaned,
                 attachments = persistentListOf(),

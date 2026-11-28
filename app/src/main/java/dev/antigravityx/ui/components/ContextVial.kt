@@ -2,6 +2,8 @@ package dev.antigravityx.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -141,7 +143,7 @@ fun ContextVial(
             isHighlighted -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
             else -> colors.surfaceSubtle
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 1f, stiffness = 700f),
         label = "agx_context_trigger_bg",
     )
     val triggerBorderColor by animateColorAsState(
@@ -150,7 +152,7 @@ fun ContextVial(
             targetFill >= 0.90f -> colors.error.copy(alpha = 0.55f)
             else -> colors.borderHairline
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 1f, stiffness = 700f),
         label = "agx_context_trigger_border",
     )
 

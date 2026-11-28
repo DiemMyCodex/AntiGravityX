@@ -201,34 +201,15 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
             if (event.delta.isEmpty()) return
             val activeId = _uiState.value.activeSessionId
             val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
-            fun appendUser(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> {
-                val finished = finishStreamingMessage(list)
-                val mutable = finished.toMutableList()
-                val last = mutable.lastOrNull()
-                if (last != null && last.role == MessageRole.USER) {
-                    mutable[mutable.lastIndex] = last.copy(text = last.text + event.delta)
-                } else {
-                    mutable.add(
-                        ChatMessage(
-                            id = event.messageId.ifBlank { "user-${UUID.randomUUID()}" },
-                            role = MessageRole.USER,
-                            text = event.delta,
-                            timestampMs = System.currentTimeMillis(),
-                            isStreaming = false,
-                        ),
-                    )
-                }
-                return mutable.toImmutableList()
-            }
             if (isBackground) {
                 updateBackgroundSession(event.sessionId) { snap ->
-                    snap.copy(messages = appendUser(snap.messages))
+                    snap.copy(messages = appendUserMessageDedup(snap.messages, event.delta, event.messageId))
                 }
             } else {
                 _uiState.update { state ->
                     val next = state.copy(
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
-                        messages = appendUser(state.messages),
+                        messages = appendUserMessageDedup(state.messages, event.delta, event.messageId),
                     )
                     saveActiveSessionSnapshot(next)
                     next
@@ -341,23 +322,25 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
             val cappedItem = event.item.copy(output = capStoredToolOutput(event.item.output))
             val activeId = _uiState.value.activeSessionId
             val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
-            if (isBackground) {
-                updateBackgroundSession(event.sessionId) { snap ->
-                    val nextMessages = mutateActiveAssistant(snap.messages, "") { msg ->
+            fun applyToolCall(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
+                upsertToolCallAcrossMessages(list, cappedItem)
+                    ?: mutateActiveAssistant(list, "") { msg ->
                         msg.copy(toolCalls = upsertToolCall(msg.toolCalls, cappedItem), isStreaming = true)
                     }
-                    snap.copy(messages = nextMessages, turnState = TurnState.Thinking, completedInBackground = false)
+            if (isBackground) {
+                updateBackgroundSession(event.sessionId) { snap ->
+                    snap.copy(
+                        messages = applyToolCall(snap.messages),
+                        turnState = TurnState.Thinking,
+                        completedInBackground = false,
+                    )
                 }
             } else {
                 _uiState.update { state ->
-                    val nextMessages = mutateActiveAssistant(state.messages, "") { msg ->
-                        val updatedTools = upsertToolCall(msg.toolCalls, cappedItem)
-                        msg.copy(toolCalls = updatedTools, isStreaming = true)
-                    }
                     val next = state.copy(
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
                         turnState = TurnState.Thinking,
-                        messages = nextMessages,
+                        messages = applyToolCall(state.messages),
                     )
                     saveActiveSessionSnapshot(next)
                     next.copy(runningSessionIds = computeRunningSessionIds(next))
@@ -368,30 +351,25 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
         is BridgeEvent.ToolResult -> {
             val cappedOutput = capStoredToolOutput(event.output)
             fun patchTools(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
-                mutateActiveAssistant(list, "") { msg ->
-                    val index = msg.toolCalls.indexOfFirst { it.callId == event.callId }
-                    val updatedTools = if (index >= 0) {
-                        val existing = msg.toolCalls[index]
-                        val patched = existing.copy(
-                            output = cappedOutput.ifBlank { existing.output },
-                            diff = event.diff ?: existing.diff,
+                patchToolResultAcrossMessages(
+                    messages = list,
+                    callId = event.callId,
+                    output = cappedOutput,
+                    diff = event.diff,
+                    status = event.status,
+                    isError = event.isError,
+                ) ?: mutateActiveAssistant(list, "") { msg ->
+                    val fallbackTools = (
+                        msg.toolCalls + ToolCallItem(
+                            callId = event.callId.ifBlank { "tool-${UUID.randomUUID()}" },
+                            name = "tool",
+                            output = cappedOutput,
+                            diff = event.diff,
                             status = event.status,
                             isError = event.isError,
                         )
-                        msg.toolCalls.toMutableList().apply { set(index, patched) }.toImmutableList()
-                    } else {
-                        (
-                            msg.toolCalls + ToolCallItem(
-                                callId = event.callId.ifBlank { "tool-${UUID.randomUUID()}" },
-                                name = "tool",
-                                output = cappedOutput,
-                                diff = event.diff,
-                                status = event.status,
-                                isError = event.isError,
-                            )
-                            ).toImmutableList()
-                    }
-                    msg.copy(toolCalls = updatedTools)
+                        ).toImmutableList()
+                    msg.copy(toolCalls = fallbackTools)
                 }
             val activeId = _uiState.value.activeSessionId
             val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId

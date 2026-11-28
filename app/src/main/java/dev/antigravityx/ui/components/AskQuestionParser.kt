@@ -64,7 +64,13 @@ private fun parseStructuredAskQuestions(toolCalls: List<ToolCallItem>): List<Ask
         val obj = runCatching {
             BridgeProtocol.json.parseToJsonElement(tc.argumentsSummary) as? JsonObject
         }.getOrNull() ?: continue
-        val questionsArr = obj["questions"] as? JsonArray ?: continue
+        val questionsArr = when (val rawQuestions = obj["questions"]) {
+            is JsonArray -> rawQuestions
+            is JsonPrimitive -> rawQuestions.contentOrNull?.let { nestedJson ->
+                runCatching { BridgeProtocol.json.parseToJsonElement(nestedJson) as? JsonArray }.getOrNull()
+            }
+            else -> null
+        } ?: continue
         for (qElem in questionsArr) {
             val qObj = qElem as? JsonObject ?: continue
             val rawQuestion = (qObj["question"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()

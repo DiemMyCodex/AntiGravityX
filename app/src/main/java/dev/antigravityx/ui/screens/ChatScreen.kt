@@ -75,7 +75,9 @@ import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 
 @Composable
 fun ChatScreen(
@@ -128,7 +130,8 @@ fun ChatScreen(
     isSwarmStripDismissed: Boolean = false,
     onOpenSwarmBoard: () -> Unit = {},
     onDismissSwarmStrip: () -> Unit = {},
-    onAnswerAskQuestion: (String) -> Unit = {},
+    answeredAskMessageIds: ImmutableSet<String> = persistentSetOf(),
+    onAnswerAskQuestion: (String, String) -> Unit = { _, _ -> },
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -146,9 +149,15 @@ fun ChatScreen(
     var showScrollToBottom by remember(activeSessionId) { mutableStateOf(false) }
     var scrollToLatestSignal by remember { mutableIntStateOf(0) }
 
-    val activeAskQuestion = remember(messages, turnState) {
+    val activeAskQuestion = remember(messages, turnState, answeredAskMessageIds) {
         val last = messages.lastOrNull()
-        if (!turnState.isActive && last != null && last.role == MessageRole.ASSISTANT && !last.isStreaming) {
+        if (
+            !turnState.isActive &&
+            last != null &&
+            last.role == MessageRole.ASSISTANT &&
+            !last.isStreaming &&
+            last.id !in answeredAskMessageIds
+        ) {
             parseAskQuestionPrompt(last)
         } else {
             null

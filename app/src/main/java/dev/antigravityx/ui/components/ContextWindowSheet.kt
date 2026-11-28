@@ -93,6 +93,7 @@ fun ContextWindowSheet(
     onQuickCompact: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissStart: () -> Unit = {},
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -134,6 +135,7 @@ fun ContextWindowSheet(
 
     AgxFrostedBottomSheet(
         onDismissRequest = onDismiss,
+        onDismissStart = onDismissStart,
         modifier = modifier.widthIn(max = 520.dp),
     ) { dismiss ->
         Column(
