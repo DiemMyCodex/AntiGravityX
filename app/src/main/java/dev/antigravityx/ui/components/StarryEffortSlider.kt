@@ -80,8 +80,10 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.isActive
 
 @Composable
@@ -132,6 +134,7 @@ fun StarryEffortSlider(
     val nebulaTimeState = remember { mutableFloatStateOf(0f) }
     val parallaxState = remember { mutableFloatStateOf(0f) }
     val velocitySquishState = remember { mutableFloatStateOf(0f) }
+    val velocityWakeState = remember { mutableFloatStateOf(0f) }
 
     var trackWidthPx by remember { mutableIntStateOf(0) }
     var calloutWidthPx by remember { mutableIntStateOf(0) }
@@ -142,19 +145,27 @@ fun StarryEffortSlider(
         label = "effort_drag_progress",
     )
     val thumbScaleState = animateFloatAsState(
-        targetValue = if (isDragging && !reducedMotion) 1.08f else 1f,
+        targetValue = if (isDragging && !reducedMotion) 1.12f else 1f,
         animationSpec = AgxMotion.ondaSpec(reducedMotion),
         label = "effort_thumb_scale",
     )
+
+    fun resolveActiveFraction(): Float = when {
+        isDragging -> dragFraction
+        snapSequence != lastHandledSnapSeq -> pendingSnapStart
+        else -> settleAnim.value
+    }.coerceIn(0f, 1f)
 
     val isAnimatingMotion by remember(reducedMotion) {
         derivedStateOf {
             !reducedMotion && (
                 isDragging ||
+                    snapSequence != lastHandledSnapSeq ||
                     settleAnim.isRunning ||
                     pulseProgress.isRunning ||
                     sheenProgress.isRunning ||
-                    abs(velocitySquishState.floatValue) > 0.002f
+                    abs(velocitySquishState.floatValue) > 0.002f ||
+                    abs(velocityWakeState.floatValue) > 0.002f
                 )
         }
     }
@@ -163,32 +174,39 @@ fun StarryEffortSlider(
         if (reducedMotion || !isAnimatingMotion) {
             if (reducedMotion) {
                 velocitySquishState.floatValue = 0f
+                velocityWakeState.floatValue = 0f
                 parallaxState.floatValue = 0f
             }
             return@LaunchedEffect
         }
         var lastNanos = 0L
-        var prevFrac = if (isDragging) dragFraction else settleAnim.value
+        var prevFrac = resolveActiveFraction()
         while (isActive) {
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val currentFrac = (if (isDragging) dragFraction else settleAnim.value).coerceIn(0f, 1f)
+                    val currentFrac = resolveActiveFraction()
                     val deltaFrac = currentFrac - prevFrac
                     prevFrac = currentFrac
 
                     val instVel = if (dt > 0.0001f) deltaFrac / dt else 0f
-                    val targetSquish = (instVel * 0.018f).coerceIn(-0.045f, 0.045f)
-                    val squishBlend = (dt * 16f).coerceIn(0f, 1f)
+                    val blend = (dt * 15f).coerceIn(0f, 1f)
+
+                    val targetSquish = (instVel * 0.022f).coerceIn(-0.06f, 0.06f)
                     val nextSquish = velocitySquishState.floatValue +
-                        (targetSquish - velocitySquishState.floatValue) * squishBlend
+                        (targetSquish - velocitySquishState.floatValue) * blend
                     velocitySquishState.floatValue = if (!isDragging && abs(nextSquish) <= 0.002f) 0f else nextSquish
 
-                    val nextParallax = (parallaxState.floatValue * (1f - (dt * 4.5f).coerceIn(0f, 1f)) - deltaFrac * 1.45f)
-                        .coerceIn(-1.2f, 1.2f)
+                    val targetWake = (instVel * 0.35f).coerceIn(-1f, 1f)
+                    val nextWake = velocityWakeState.floatValue +
+                        (targetWake - velocityWakeState.floatValue) * (dt * 10f).coerceIn(0f, 1f)
+                    velocityWakeState.floatValue = if (!isDragging && abs(nextWake) <= 0.002f) 0f else nextWake
+
+                    val nextParallax = (parallaxState.floatValue * (1f - (dt * 4.5f).coerceIn(0f, 1f)) - deltaFrac * 1.65f)
+                        .coerceIn(-1.4f, 1.4f)
                     parallaxState.floatValue = if (!isDragging && abs(nextParallax) <= 0.002f) 0f else nextParallax
 
-                    val speedMul = if (isDragging) 1.35f else 0.72f
+                    val speedMul = if (isDragging) 1.50f else 0.78f
                     nebulaTimeState.floatValue = (nebulaTimeState.floatValue + dt * speedMul) % 62.83185f
                 }
                 lastNanos = frameNanos
@@ -214,7 +232,7 @@ fun StarryEffortSlider(
         sheenProgress.snapTo(0f)
         sheenProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
         )
     }
 
@@ -222,13 +240,13 @@ fun StarryEffortSlider(
         if (isDragging) return@LaunchedEffect
         val target = effortToFraction(effort, effectiveEfforts)
         if (reducedMotion) {
-            lastHandledSnapSeq = snapSequence
             if (settleAnim.value != target) settleAnim.snapTo(target)
+            lastHandledSnapSeq = snapSequence
             return@LaunchedEffect
         }
         if (snapSequence != lastHandledSnapSeq) {
-            lastHandledSnapSeq = snapSequence
             settleAnim.snapTo(pendingSnapStart)
+            lastHandledSnapSeq = snapSequence
         }
         if (abs(settleAnim.value - target) > 0.0008f) {
             settleAnim.animateTo(
@@ -248,12 +266,12 @@ fun StarryEffortSlider(
         pulseProgress.snapTo(0f)
         pulseProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         )
     }
 
-    val trackHeightDp = if (compact) 22.dp else 26.dp
-    val thumbSizeDp = if (compact) 18.dp else 22.dp
+    val trackHeightDp = if (compact) 30.dp else 34.dp
+    val thumbSizeDp = if (compact) 24.dp else 28.dp
     val trackHeightPx = with(density) { trackHeightDp.toPx() }
     val thumbSizePx = with(density) { thumbSizeDp.toPx() }
     val contentAlpha = if (enabled) 1f else 0.45f
@@ -262,7 +280,7 @@ fun StarryEffortSlider(
         if (colors.isDark) {
             CosmicCapsulePalette(
                 troughFill = Color(0xFF151926).copy(alpha = 0.88f * contentAlpha),
-                troughBorder = Color.White.copy(alpha = 0.11f * contentAlpha),
+                troughBorder = Color.White.copy(alpha = 0.12f * contentAlpha),
                 startColor = Color(0xFF3D90F2),
                 midColor = Color(0xFF6E6DF4),
                 endColor = Color(0xFF9472F7),
@@ -270,14 +288,15 @@ fun StarryEffortSlider(
                 mistLavender = Color(0xFFC1A8FF),
                 starColor = Color(0xFFFDFDFF),
                 thumbFill = Color(0xFFFCFDFE),
-                thumbBorder = Color.White.copy(alpha = 0.24f),
-                auraColor = Color(0xFF7E68F6),
+                thumbBorder = Color.White.copy(alpha = 0.28f),
+                auraColor = Color(0xFF8470F7),
                 inactiveTick = Color.White.copy(alpha = 0.24f * contentAlpha),
+                approachTick = Color(0xFFA78BFA).copy(alpha = 0.62f * contentAlpha),
             )
         } else {
             CosmicCapsulePalette(
                 troughFill = colors.textPrimary.copy(alpha = 0.085f * contentAlpha),
-                troughBorder = colors.textPrimary.copy(alpha = 0.11f * contentAlpha),
+                troughBorder = colors.textPrimary.copy(alpha = 0.12f * contentAlpha),
                 startColor = Color(0xFF3387F0),
                 midColor = Color(0xFF6664F3),
                 endColor = Color(0xFF8C66F5),
@@ -285,9 +304,10 @@ fun StarryEffortSlider(
                 mistLavender = Color(0xFFB394FF),
                 starColor = Color(0xFFFDFDFF),
                 thumbFill = Color(0xFFFCFDFE),
-                thumbBorder = colors.textPrimary.copy(alpha = if (isDragging) 0.16f else 0.10f),
+                thumbBorder = colors.textPrimary.copy(alpha = if (isDragging) 0.18f else 0.11f),
                 auraColor = Color(0xFF765FF2),
                 inactiveTick = colors.textPrimary.copy(alpha = 0.20f * contentAlpha),
+                approachTick = colors.accentPrimary.copy(alpha = 0.56f * contentAlpha),
             )
         }
     }
@@ -405,13 +425,13 @@ fun StarryEffortSlider(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = if (compact) 44.dp else AgxSpacing.minTapTarget)
+                .defaultMinSize(minHeight = if (compact) 48.dp else 52.dp)
                 .onSizeChanged { size -> trackWidthPx = size.width }
                 .pointerInput(enabled, trackWidthPx, trackHeightPx, effectiveEfforts) {
                     if (!enabled || trackWidthPx <= 0) return@pointerInput
@@ -454,12 +474,12 @@ fun StarryEffortSlider(
                             val snappedFraction = effortToFraction(settledEffort, latestEfforts)
                             pendingSnapStart = releaseFraction
                             snapSequence++
-                            isDragging = false
-                            latestOnDragStateChange?.invoke(false)
                             if (settledEffort != latestEffort) {
                                 latestOnEffortChange(settledEffort)
                             }
                             latestOnEffortCommit?.invoke(settledEffort)
+                            isDragging = false
+                            latestOnDragStateChange?.invoke(false)
                             triggerDetentPulse(snappedFraction)
                         },
                         onDragCancel = {
@@ -467,12 +487,12 @@ fun StarryEffortSlider(
                             val fallbackEffort = fractionToEffort(releaseFraction, latestEfforts)
                             pendingSnapStart = releaseFraction
                             snapSequence++
-                            isDragging = false
-                            latestOnDragStateChange?.invoke(false)
                             if (fallbackEffort != latestEffort) {
                                 latestOnEffortChange(fallbackEffort)
                             }
                             latestOnEffortCommit?.invoke(fallbackEffort)
+                            isDragging = false
+                            latestOnDragStateChange?.invoke(false)
                         },
                     )
                 },
@@ -481,13 +501,15 @@ fun StarryEffortSlider(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(trackHeightDp + 10.dp)
+                    .height(trackHeightDp + 14.dp)
                     .graphicsLayer { clip = false },
             ) {
                 if (size.width <= 0f || size.height <= 0f) return@Canvas
-                val currentFrac = (if (isDragging) dragFraction else settleAnim.value).coerceIn(0f, 1f)
+                val currentFrac = resolveActiveFraction()
                 val dragP = if (reducedMotion) 0f else dragProgressState.value.coerceIn(0f, 1f)
-                val trackH = (trackHeightPx + 1.dp.toPx() * dragP).coerceAtMost(size.height)
+                val pulseP = if (reducedMotion) 1f else pulseProgress.value.coerceIn(0f, 1f)
+                val pulseEnv = if (reducedMotion) 0f else sin(pulseP.toDouble() * PI).toFloat()
+                val trackH = (trackHeightPx + 1.5.dp.toPx() * dragP).coerceAtMost(size.height)
                 val trackTop = (size.height - trackH) * 0.5f
                 val centerY = size.height * 0.5f
                 val radiusPx = (trackH * 0.5f).coerceAtLeast(0f)
@@ -499,13 +521,25 @@ fun StarryEffortSlider(
                 val fillFrac = (activeWidth / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
                 if (dragP > 0.01f) {
-                    val auraExpand = 2.5.dp.toPx() * dragP
+                    val auraExpand = 3.5.dp.toPx() * dragP
                     val auraRadius = ((trackH + auraExpand * 2f) * 0.5f).coerceAtLeast(0f)
                     drawRoundRect(
-                        color = capsulePalette.auraColor.copy(alpha = 0.13f * dragP * contentAlpha),
+                        color = capsulePalette.auraColor.copy(alpha = 0.16f * dragP * contentAlpha),
                         topLeft = Offset(-auraExpand * 0.5f, trackTop - auraExpand),
                         size = Size(width = activeWidth + auraExpand, height = trackH + auraExpand * 2f),
                         cornerRadius = CornerRadius(auraRadius, auraRadius),
+                    )
+                }
+
+                if (!reducedMotion && pulseP < 0.999f) {
+                    val ringExpand = (1.dp.toPx() + 4.dp.toPx() * pulseP)
+                    val ringRadius = ((trackH + ringExpand * 2f) * 0.5f).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = capsulePalette.auraColor.copy(alpha = (1f - pulseP) * 0.28f * contentAlpha),
+                        topLeft = Offset(-ringExpand * 0.5f, trackTop - ringExpand),
+                        size = Size(width = activeWidth + ringExpand, height = trackH + ringExpand * 2f),
+                        cornerRadius = CornerRadius(ringRadius, ringRadius),
+                        style = Stroke(width = (1.2.dp.toPx() * (1f - 0.35f * pulseP)).coerceAtLeast(0.5f)),
                     )
                 }
 
@@ -521,19 +555,29 @@ fun StarryEffortSlider(
                     topLeft = Offset(0f, trackTop),
                     size = Size(width = size.width, height = trackH),
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = 0.75.dp.toPx()),
+                    style = Stroke(width = 0.8.dp.toPx()),
                 )
 
                 val stepCount = effectiveEfforts.size
                 val maxStopIndex = (stepCount - 1).coerceAtLeast(1)
-                val dotRadius = 1.6.dp.toPx()
+                val baseDotRadius = 2.dp.toPx()
                 for (index in 0 until stepCount) {
                     val stopFrac = if (stepCount <= 1) 1f else index.toFloat() / maxStopIndex.toFloat()
                     val stepX = halfTrackH + travelPx * stopFrac
-                    if (stepX > activeWidth - dotRadius) {
+                    if (stepX > activeWidth - baseDotRadius) {
+                        val proximity = if (dragP > 0.01f) {
+                            (1f - (abs(stopFrac - currentFrac) / 0.22f).coerceIn(0f, 1f)) * dragP
+                        } else {
+                            0f
+                        }
+                        val dotColor = if (proximity > 0.05f) {
+                            capsulePalette.approachTick.copy(alpha = (0.28f + 0.50f * proximity) * contentAlpha)
+                        } else {
+                            capsulePalette.inactiveTick
+                        }
                         drawCircle(
-                            color = capsulePalette.inactiveTick,
-                            radius = dotRadius,
+                            color = dotColor,
+                            radius = baseDotRadius * (1f + 0.35f * proximity),
                             center = Offset(stepX, centerY),
                         )
                     }
@@ -546,9 +590,10 @@ fun StarryEffortSlider(
                         timeSec = nebulaTimeState.floatValue,
                         sheenProgress = if (reducedMotion) 1f else sheenProgress.value,
                         dragProgress = dragP,
-                        pulseProgress = if (reducedMotion) 1f else pulseProgress.value,
+                        pulseProgress = pulseP,
                         pulseAnchorFrac = pulseAnchorFrac,
                         parallaxOffset = parallaxState.floatValue,
+                        velocityFactor = velocityWakeState.floatValue,
                         alpha = contentAlpha,
                         trackTop = trackTop,
                         trackHeight = trackH,
@@ -559,10 +604,27 @@ fun StarryEffortSlider(
                     )
                 }
 
+                if (dragP > 0.01f || pulseEnv > 0.01f) {
+                    val haloPower = (dragP * 0.70f + pulseEnv * 0.35f).coerceIn(0f, 1f)
+                    val thumbGlowR = (thumbSizePx * (0.82f + 0.22f * haloPower)).coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.28f * haloPower * contentAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(thumbCenterX, centerY),
+                            radius = thumbGlowR,
+                        ),
+                        radius = thumbGlowR,
+                        center = Offset(thumbCenterX, centerY),
+                    )
+                }
+
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = (if (colors.isDark) 0.22f else 0.30f) * contentAlpha),
+                            Color.White.copy(alpha = (if (colors.isDark) 0.24f else 0.32f) * contentAlpha),
                             Color.White.copy(alpha = 0.04f * contentAlpha),
                         ),
                         startY = trackTop,
@@ -577,14 +639,14 @@ fun StarryEffortSlider(
                         (radiusPx - 0.5.dp.toPx()).coerceAtLeast(0f),
                         (radiusPx - 0.5.dp.toPx()).coerceAtLeast(0f),
                     ),
-                    style = Stroke(width = 0.7.dp.toPx()),
+                    style = Stroke(width = 0.75.dp.toPx()),
                 )
             }
 
             Box(
                 modifier = Modifier
                     .offset {
-                        val currentFrac = (if (isDragging) dragFraction else settleAnim.value).coerceIn(0f, 1f)
+                        val currentFrac = resolveActiveFraction()
                         val thumbInsetPx = ((trackHeightPx - thumbSizePx) * 0.5f).coerceAtLeast(0f)
                         val travelPx = (trackWidthPx - trackHeightPx).coerceAtLeast(0f)
                         IntOffset(
@@ -595,20 +657,20 @@ fun StarryEffortSlider(
                     .graphicsLayer {
                         val dragP = if (reducedMotion) 0f else dragProgressState.value.coerceIn(0f, 1f)
                         val baseScale = if (reducedMotion) 1f else thumbScaleState.value
-                        val squish = if (reducedMotion) 0f else abs(velocitySquishState.floatValue).coerceIn(0f, 0.045f)
-                        scaleX = (baseScale + squish).coerceIn(0.95f, 1.14f)
-                        scaleY = (baseScale - squish * 0.45f).coerceIn(0.95f, 1.12f)
+                        val squish = if (reducedMotion) 0f else abs(velocitySquishState.floatValue).coerceIn(0f, 0.06f)
+                        scaleX = (baseScale + squish).coerceIn(0.95f, 1.18f)
+                        scaleY = (baseScale - squish * 0.45f).coerceIn(0.94f, 1.16f)
                         alpha = contentAlpha
-                        shadowElevation = (2f + 3.5f * dragP).dp.toPx()
+                        shadowElevation = (2.5f + 4.5f * dragP).dp.toPx()
                         shape = CircleShape
                         clip = false
-                        ambientShadowColor = Color.Black.copy(alpha = 0.28f)
-                        spotShadowColor = Color.Black.copy(alpha = 0.28f)
+                        ambientShadowColor = Color.Black.copy(alpha = 0.30f)
+                        spotShadowColor = Color.Black.copy(alpha = 0.30f)
                     }
                     .size(thumbSizeDp)
                     .background(color = capsulePalette.thumbFill, shape = CircleShape)
                     .border(
-                        width = 0.85.dp,
+                        width = 0.9.dp,
                         color = capsulePalette.thumbBorder,
                         shape = CircleShape,
                     ),
@@ -621,13 +683,13 @@ fun StarryEffortSlider(
                         .align(Alignment.TopStart)
                         .onSizeChanged { calloutWidthPx = it.width }
                         .offset {
-                            val currentFrac = (if (isDragging) dragFraction else settleAnim.value).coerceIn(0f, 1f)
+                            val currentFrac = resolveActiveFraction()
                             val halfTrackPx = trackHeightPx * 0.5f
                             val travelPx = (trackWidthPx - trackHeightPx).coerceAtLeast(0f)
                             val thumbCenter = halfTrackPx + travelPx * currentFrac
                             val maxX = (trackWidthPx - calloutWidthPx).coerceAtLeast(0)
                             val xPx = (thumbCenter - calloutWidthPx * 0.5f).roundToInt().coerceIn(0, maxX)
-                            val baseY = -22.dp.roundToPx()
+                            val baseY = -24.dp.roundToPx()
                             IntOffset(x = xPx, y = baseY)
                         }
                         .graphicsLayer {
@@ -685,7 +747,7 @@ fun StarryEffortSlider(
                         }
                         Box(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 24.dp)
+                                .defaultMinSize(minHeight = 26.dp)
                                 .clip(RoundedCornerShape(AgxRadius.xs))
                                 .clickable(
                                     enabled = enabled,
@@ -704,7 +766,7 @@ fun StarryEffortSlider(
                             Text(
                                 text = labelText,
                                 style = AgxTextStyles.badge.copy(
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = if (isStepActive) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
                                 color = stepTextColor.copy(alpha = stepTextColor.alpha * contentAlpha),

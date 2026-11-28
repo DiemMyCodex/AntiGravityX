@@ -28,10 +28,12 @@ android {
         }
     }
 
+    val fastApk = providers.gradleProperty("fastApk").map { it.toBoolean() }.getOrElse(false)
+
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !fastApk
+            isShrinkResources = !fastApk
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
