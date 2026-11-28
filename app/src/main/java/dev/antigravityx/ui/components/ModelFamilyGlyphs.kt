@@ -132,8 +132,7 @@ internal fun ViewUsageRow(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
-    val rowCorner = AgxRadius.md.coerceAtLeast(0.dp)
-    val rowShape = remember(rowCorner) { RoundedCornerShape(rowCorner) }
+    val rowShape = remember { RoundedCornerShape(18.dp) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale = rememberPressScaleState(
@@ -142,7 +141,11 @@ internal fun ViewUsageRow(
         pressedScale = 0.975f,
     )
     val pressBg by animateColorAsState(
-        targetValue = if (pressed) colors.surfaceHover else Color.Transparent,
+        targetValue = if (pressed) {
+            colors.surfaceHover
+        } else {
+            colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.65f else 0.78f)
+        },
         animationSpec = AgxMotion.snappySpec(reducedMotion),
         label = "view_usage_press_bg",
     )
@@ -158,6 +161,7 @@ internal fun ViewUsageRow(
                 clip = true
             }
             .background(pressBg)
+            .border(width = 1.dp, color = colors.borderSubtle, shape = rowShape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -170,15 +174,23 @@ internal fun ViewUsageRow(
             .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.BarChart,
-            contentDescription = null,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.20f else 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BarChart,
+                contentDescription = null,
+                tint = colors.accentPrismBlue,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(AgxSpacing.md))
         Text(
-            text = "View Usage",
+            text = "Usage & Context Window",
             style = MaterialTheme.typography.titleSmall,
             color = colors.textPrimary,
             maxLines = 1,

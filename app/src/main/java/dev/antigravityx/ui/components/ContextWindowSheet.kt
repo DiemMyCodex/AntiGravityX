@@ -6,15 +6,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +56,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -63,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
@@ -70,7 +77,6 @@ import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.isActive
 
 @Composable
@@ -124,31 +130,21 @@ fun ContextWindowSheet(
         else -> colors.accentPrismBlue to colors.accentPrimary
     }
 
+    val cardShape = remember { RoundedCornerShape(22.dp) }
+
     AgxFrostedBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier.widthIn(max = 520.dp),
-    ) {
+    ) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 660.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                .padding(horizontal = AgxSpacing.lg)
+                .padding(bottom = AgxSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.borderHairline),
-                )
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,60 +170,403 @@ fun ContextWindowSheet(
                         )
                     }
                 }
+                val closeInteraction = remember { MutableInteractionSource() }
+                val closePressed by closeInteraction.collectIsPressedAsState()
+                val closeScale by rememberPressScaleState(
+                    pressed = closePressed,
+                    reducedMotion = reducedMotion,
+                    pressedScale = 0.90f,
+                )
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .graphicsLayer {
+                            scaleX = closeScale
+                            scaleY = closeScale
+                        }
                         .clip(CircleShape)
-                        .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.borderHairline, CircleShape)
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = closeInteraction,
                             indication = null,
                             role = Role.Button,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onDismiss()
+                                dismiss()
                             },
                         )
                         .semantics { contentDescription = "Close context sheet" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceSubtle.copy(alpha = 0.85f))
+                            .border(1.dp, colors.borderHairline, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.56f else 0.78f))
+                    .border(width = 1.dp, color = colors.borderHairline, shape = cardShape)
+                    .padding(AgxSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+            ) {
+                ContextOverviewContent(
+                    usage = usage,
+                    animatedFill = animatedFillState.value,
+                    wavePhase = wavePhaseState.floatValue,
+                    animateWave = shouldAnimateSheetWave,
+                    isSolidVial = isSolidVial,
+                    liquidTopColor = liquidTopColor,
+                    liquidBottomColor = liquidBottomColor,
+                    tps = tps,
+                    ttftSeconds = ttftSeconds,
+                    activeSubagents = activeSubagents,
+                )
+
+                HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.75f), thickness = 1.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PopoverActionPill(
+                        label = "/compact",
+                        isActive = true,
+                        accentTint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            dismiss()
+                            onQuickCompact()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 42.dp),
+                    )
+                    PopoverActionPill(
+                        label = if (isSolidVial) "Solid Vial" else "Liquid Vial",
+                        isActive = isSolidVial,
+                        accentTint = colors.accentPrismBlue,
+                        showStatusDot = true,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isSolidVial = !isSolidVial
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 42.dp),
                     )
                 }
             }
 
-            ContextUsagePopoverCard(
-                usage = usage,
-                animatedFill = animatedFillState.value,
-                wavePhase = wavePhaseState.floatValue,
-                animateWave = shouldAnimateSheetWave,
-                isSolidVial = isSolidVial,
-                onToggleSolidVial = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isSolidVial = !isSolidVial
-                },
-                onQuickCompact = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onQuickCompact()
-                },
-                liquidTopColor = liquidTopColor,
-                liquidBottomColor = liquidBottomColor,
-                modelLabel = modelLabel,
-                tps = tps,
-                ttftSeconds = ttftSeconds,
-                activeSubagents = activeSubagents,
-                quotaBuckets = quotaBuckets,
-                isQuotaLoading = isQuotaLoading,
-                onRefreshQuota = onRefreshQuota,
-                insideSheet = true,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.56f else 0.78f))
+                    .border(width = 1.dp, color = colors.borderHairline, shape = cardShape)
+                    .padding(AgxSpacing.md),
+            ) {
+                QuotaSection(
+                    quotaBuckets = quotaBuckets,
+                    isQuotaLoading = isQuotaLoading,
+                    onRefreshQuota = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRefreshQuota()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContextOverviewContent(
+    usage: ContextUsage,
+    animatedFill: Float,
+    wavePhase: Float,
+    animateWave: Boolean,
+    isSolidVial: Boolean,
+    liquidTopColor: Color,
+    liquidBottomColor: Color,
+    tps: Float?,
+    ttftSeconds: Float?,
+    activeSubagents: Int,
+) {
+    val colors = AgxTheme.colors
+    val reducedMotion = AgxTheme.reducedMotion
+    val vialClipPath = remember { Path() }
+    val backWavePath = remember { Path() }
+    val frontWavePath = remember { Path() }
+
+    val safeMax = usage.maxTokens.coerceAtLeast(1L)
+    val used = usage.usedTokens.coerceAtLeast(0L)
+    val remainingPercent = (100 - usage.percent).coerceIn(0, 100)
+
+    val inputFracTarget = (usage.inputTokens.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
+    val cacheFracTarget = (usage.cacheReadTokens.toFloat() / safeMax.toFloat()).coerceIn(
+        0f,
+        (1f - inputFracTarget).coerceAtLeast(0f),
+    )
+    val outputFracTarget = (usage.outputTokens.toFloat() / safeMax.toFloat()).coerceIn(
+        0f,
+        (1f - inputFracTarget - cacheFracTarget).coerceAtLeast(0f),
+    )
+
+    val animInputFrac by animateFloatAsState(
+        targetValue = inputFracTarget,
+        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+        label = "agx_ctx_input_frac",
+    )
+    val animCacheFrac by animateFloatAsState(
+        targetValue = cacheFracTarget,
+        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+        label = "agx_ctx_cache_frac",
+    )
+    val animOutputFrac by animateFloatAsState(
+        targetValue = outputFracTarget,
+        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+        label = "agx_ctx_output_frac",
+    )
+
+    val tick384 = remember(safeMax) { formatTickLabel((safeMax * 0.75).roundToInt().toLong()) }
+    val tick256 = remember(safeMax) { formatTickLabel((safeMax * 0.50).roundToInt().toLong()) }
+    val tick128 = remember(safeMax) { formatTickLabel((safeMax * 0.25).roundToInt().toLong()) }
+
+    val cacheDenominator = (usage.inputTokens + usage.cacheReadTokens).coerceAtLeast(0L)
+    val cacheHitText = if (cacheDenominator > 0L) {
+        val hitPct = ((usage.cacheReadTokens.toFloat() / cacheDenominator.toFloat()) * 100f)
+            .coerceIn(0f, 100f)
+        "${(hitPct * 10f).roundToInt() / 10f}%"
+    } else {
+        formatCompactTokens(usage.cacheReadTokens)
+    }
+
+    val vialPodShape = remember { RoundedCornerShape(18.dp) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(96.dp)
+                .clip(vialPodShape)
+                .background(colors.surfaceGlass.copy(alpha = if (colors.isDark) 0.72f else 0.90f))
+                .border(
+                    width = 1.dp,
+                    color = colors.borderSubtle,
+                    shape = vialPodShape,
+                )
+                .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "CTX",
+                    style = AgxTextStyles.badge,
+                    color = colors.textMuted,
+                )
+                Text(
+                    text = "${usage.percent}%",
+                    style = AgxTextStyles.badge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (usage.percent >= 90) colors.error else colors.textPrimary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                LiquidGlassVialCanvas(
+                    fillFraction = animatedFill,
+                    phase = wavePhase,
+                    animateWave = animateWave,
+                    isSolidVial = isSolidVial,
+                    liquidTopColor = liquidTopColor,
+                    liquidBottomColor = liquidBottomColor,
+                    vialClipPath = vialClipPath,
+                    backWavePath = backWavePath,
+                    frontWavePath = frontWavePath,
+                    modifier = Modifier.size(width = 40.dp, height = 112.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Column(
+                    modifier = Modifier.height(98.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "-$tick384",
+                        style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "-$tick256",
+                        style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "-$tick128",
+                        style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${usage.percent}% used",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                )
+                OpticalPill(
+                    containerColor = colors.surfaceGlass,
+                    borderColor = colors.borderHairline,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "$remainingPercent% free",
+                        style = AgxTextStyles.badge.copy(fontFeatureSettings = "tnum"),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Text(
+                text = "${formatCompactTokens(used)} / ${formatCompactTokens(safeMax)} tokens",
+                style = AgxTextStyles.codeInline.copy(fontSize = 11.5.sp, lineHeight = 15.sp),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(modifier = Modifier.height(AgxSpacing.xs))
+            val barRadius = AgxRadius.pill.coerceAtLeast(0.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(barRadius))
+                    .background(colors.surfaceGlass),
+            ) {
+                if (animInputFrac > 0.002f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animInputFrac)
+                            .fillMaxHeight()
+                            .background(colors.accentPrismBlue),
+                    )
+                }
+                if (animCacheFrac > 0.002f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(
+                                (animCacheFrac / (1f - animInputFrac).coerceAtLeast(0.01f))
+                                    .coerceIn(0f, 1f),
+                            )
+                            .fillMaxHeight()
+                            .background(colors.success),
+                    )
+                }
+                if (animOutputFrac > 0.002f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(
+                                (animOutputFrac / (1f - animInputFrac - animCacheFrac).coerceAtLeast(0.01f))
+                                    .coerceIn(0f, 1f),
+                            )
+                            .fillMaxHeight()
+                            .background(colors.accentPrimary),
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TokenLegendDot(label = "In ${formatCompactTokens(usage.inputTokens)}", color = colors.accentPrismBlue)
+                TokenLegendDot(label = "Cache ${formatCompactTokens(usage.cacheReadTokens)}", color = colors.success)
+                TokenLegendDot(label = "Out ${formatCompactTokens(usage.outputTokens)}", color = colors.accentPrimary)
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TelemetryMiniBadge(
+                    label = "Cache",
+                    value = cacheHitText,
+                    dotColor = colors.success,
+                )
+                TelemetryMiniBadge(
+                    label = "Subagents",
+                    value = activeSubagents.coerceAtLeast(0).toString(),
+                    dotColor = colors.accentPrimary,
+                )
+                if (ttftSeconds != null && ttftSeconds > 0f) {
+                    val roundedTtft = (ttftSeconds * 100f).roundToInt() / 100f
+                    TelemetryMiniBadge(
+                        label = "TTFT",
+                        value = "${roundedTtft}s",
+                        dotColor = colors.accentPrismBlue,
+                    )
+                }
+                if (tps != null && tps > 0f) {
+                    val roundedTps = (tps * 10f).roundToInt() / 10f
+                    TelemetryMiniBadge(
+                        label = "TPS",
+                        value = "$roundedTps",
+                        dotColor = colors.accentSecondary,
+                    )
+                }
+            }
         }
     }
 }
@@ -435,346 +774,6 @@ internal fun LiquidGlassVialCanvas(
 }
 
 @Composable
-fun ContextUsagePopoverCard(
-    usage: ContextUsage,
-    animatedFill: Float = usage.fillFraction.coerceIn(0f, 1f),
-    wavePhase: Float = 0f,
-    animateWave: Boolean = false,
-    isSolidVial: Boolean = false,
-    onToggleSolidVial: () -> Unit = {},
-    onQuickCompact: () -> Unit = {},
-    liquidTopColor: Color = AgxTheme.colors.accentPrismBlue,
-    liquidBottomColor: Color = AgxTheme.colors.accentPrimary,
-    modelLabel: String = "",
-    tps: Float? = null,
-    ttftSeconds: Float? = null,
-    activeSubagents: Int = 0,
-    quotaBuckets: ImmutableList<QuotaBucket> = persistentListOf(),
-    isQuotaLoading: Boolean = false,
-    onRefreshQuota: (() -> Unit)? = null,
-    insideSheet: Boolean = false,
-) {
-    val colors = AgxTheme.colors
-    val reducedMotion = AgxTheme.reducedMotion
-    val haptics = LocalHapticFeedback.current
-    val vialClipPath = remember { Path() }
-    val backWavePath = remember { Path() }
-    val frontWavePath = remember { Path() }
-
-    val safeMax = usage.maxTokens.coerceAtLeast(1L)
-    val used = usage.usedTokens.coerceAtLeast(0L)
-    val remainingPercent = (100 - usage.percent).coerceIn(0, 100)
-
-    val inputFracTarget = (usage.inputTokens.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
-    val cacheFracTarget = (usage.cacheReadTokens.toFloat() / safeMax.toFloat()).coerceIn(
-        0f,
-        (1f - inputFracTarget).coerceAtLeast(0f),
-    )
-    val outputFracTarget = (usage.outputTokens.toFloat() / safeMax.toFloat()).coerceIn(
-        0f,
-        (1f - inputFracTarget - cacheFracTarget).coerceAtLeast(0f),
-    )
-
-    val animInputFrac by animateFloatAsState(
-        targetValue = inputFracTarget,
-        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
-        label = "agx_ctx_input_frac",
-    )
-    val animCacheFrac by animateFloatAsState(
-        targetValue = cacheFracTarget,
-        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
-        label = "agx_ctx_cache_frac",
-    )
-    val animOutputFrac by animateFloatAsState(
-        targetValue = outputFracTarget,
-        animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
-        label = "agx_ctx_output_frac",
-    )
-
-    val tick384 = remember(safeMax) { formatTickLabel((safeMax * 0.75).roundToInt().toLong()) }
-    val tick256 = remember(safeMax) { formatTickLabel((safeMax * 0.50).roundToInt().toLong()) }
-    val tick128 = remember(safeMax) { formatTickLabel((safeMax * 0.25).roundToInt().toLong()) }
-
-    val cacheDenominator = (usage.inputTokens + usage.cacheReadTokens).coerceAtLeast(0L)
-    val cacheHitText = if (cacheDenominator > 0L) {
-        val hitPct = ((usage.cacheReadTokens.toFloat() / cacheDenominator.toFloat()) * 100f)
-            .coerceIn(0f, 100f)
-        "${(hitPct * 10f).roundToInt() / 10f}%"
-    } else {
-        formatCompactTokens(usage.cacheReadTokens)
-    }
-
-    val ttftDisplay = if (ttftSeconds != null && ttftSeconds > 0f) {
-        val rounded = (ttftSeconds * 100f).roundToInt() / 100f
-        "${rounded}s"
-    } else {
-        "--"
-    }
-    val tpsDisplay = if (tps != null && tps > 0f) {
-        val rounded = (tps * 10f).roundToInt() / 10f
-        "$rounded tok/s"
-    } else {
-        "-- tok/s"
-    }
-
-    val cardContent: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(92.dp)
-                    .clip(RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)))
-                    .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.65f else 0.82f))
-                    .border(
-                        width = 1.dp,
-                        color = colors.borderSubtle,
-                        shape = RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)),
-                    )
-                    .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.sm),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "CTX",
-                        style = AgxTextStyles.badge,
-                        color = colors.textMuted,
-                    )
-                    Text(
-                        text = "${usage.percent}%",
-                        style = AgxTextStyles.badge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = if (usage.percent >= 90) colors.error else colors.textPrimary,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    LiquidGlassVialCanvas(
-                        fillFraction = animatedFill,
-                        phase = wavePhase,
-                        animateWave = animateWave,
-                        isSolidVial = isSolidVial,
-                        liquidTopColor = liquidTopColor,
-                        liquidBottomColor = liquidBottomColor,
-                        vialClipPath = vialClipPath,
-                        backWavePath = backWavePath,
-                        frontWavePath = frontWavePath,
-                        modifier = Modifier.size(width = 36.dp, height = 112.dp),
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Column(
-                        modifier = Modifier.height(98.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "-$tick384",
-                            style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                            color = colors.textMuted,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "-$tick256",
-                            style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                            color = colors.textMuted,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "-$tick128",
-                            style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                            color = colors.textMuted,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                Text(
-                    text = tpsDisplay,
-                    style = AgxTextStyles.codeInline.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PopoverActionPill(
-                        label = "/compact",
-                        isActive = false,
-                        accentTint = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-                        onClick = onQuickCompact,
-                    )
-                    PopoverActionPill(
-                        label = "Solid Vial",
-                        isActive = isSolidVial,
-                        accentTint = colors.accentPrismBlue,
-                        showStatusDot = true,
-                        onClick = onToggleSolidVial,
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "${usage.percent}% used | ${remainingPercent}% left",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "${formatCompactTokens(used)} / ${formatCompactTokens(safeMax)} tok",
-                        style = AgxTextStyles.codeInline.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                        color = colors.textMuted,
-                        maxLines = 1,
-                    )
-                }
-
-                val barRadius = AgxRadius.pill.coerceAtLeast(0.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(barRadius))
-                        .background(colors.surfaceSubtle),
-                ) {
-                    if (animInputFrac > 0.002f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animInputFrac)
-                                .fillMaxHeight()
-                                .background(colors.accentPrismBlue),
-                        )
-                    }
-                    if (animCacheFrac > 0.002f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(
-                                    (animCacheFrac / (1f - animInputFrac).coerceAtLeast(0.01f))
-                                        .coerceIn(0f, 1f),
-                                )
-                                .fillMaxHeight()
-                                .background(colors.success),
-                        )
-                    }
-                    if (animOutputFrac > 0.002f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(
-                                    (animOutputFrac / (1f - animInputFrac - animCacheFrac).coerceAtLeast(0.01f))
-                                        .coerceIn(0f, 1f),
-                                )
-                                .fillMaxHeight()
-                                .background(colors.accentPrimary),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TokenLegendDot(label = "In ${formatCompactTokens(usage.inputTokens)}", color = colors.accentPrismBlue)
-                    TokenLegendDot(label = "Cache ${formatCompactTokens(usage.cacheReadTokens)}", color = colors.success)
-                    TokenLegendDot(label = "Out ${formatCompactTokens(usage.outputTokens)}", color = colors.accentPrimary)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "TTFT $ttftDisplay | TPS ${if (tps != null && tps > 0f) "${(tps * 10f).roundToInt() / 10f}" else "--"}",
-                        style = AgxTextStyles.codeInline.copy(fontSize = 10.sp, lineHeight = 13.sp),
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${formatTickLabel(used)} / ${formatTickLabel(safeMax)}",
-                        style = AgxTextStyles.codeInline.copy(fontSize = 10.sp, lineHeight = 13.sp),
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                    )
-                }
-
-                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TelemetryMiniBadge(
-                        label = "Cache",
-                        value = cacheHitText,
-                        dotColor = colors.success,
-                    )
-                    TelemetryMiniBadge(
-                        label = "Subagents",
-                        value = activeSubagents.coerceAtLeast(0).toString(),
-                        dotColor = colors.accentPrimary,
-                    )
-                }
-
-                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-
-                QuotaSection(
-                    quotaBuckets = quotaBuckets,
-                    isQuotaLoading = isQuotaLoading,
-                    onRefreshQuota = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onRefreshQuota?.invoke()
-                    },
-                )
-            }
-        }
-    }
-
-    if (insideSheet) {
-        cardContent()
-    } else {
-        OpticalSurface(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = AgxRadius.lg,
-            blurRadius = 24.dp,
-            elevated = true,
-            frostedBackdrop = true,
-            contentPadding = PaddingValues(AgxSpacing.md),
-        ) {
-            cardContent()
-        }
-    }
-}
-
-@Composable
 private fun TokenLegendDot(
     label: String,
     color: Color,
@@ -782,17 +781,17 @@ private fun TokenLegendDot(
     val colors = AgxTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(5.dp)
+                .size(6.dp)
                 .clip(CircleShape)
                 .background(color),
         )
         Text(
             text = label,
-            style = AgxTextStyles.codeInline.copy(fontSize = 9.sp, lineHeight = 11.sp),
+            style = AgxTextStyles.codeInline.copy(fontSize = 10.sp, lineHeight = 12.sp),
             color = colors.textMuted,
             maxLines = 1,
         )

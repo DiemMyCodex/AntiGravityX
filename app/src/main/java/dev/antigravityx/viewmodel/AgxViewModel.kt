@@ -683,6 +683,25 @@ class AgxViewModel(
         )
     }
 
+    fun submitAskQuestionAnswer(answerText: String) {
+        val cleaned = answerText.trim()
+        if (cleaned.isEmpty()) return
+        val current = _uiState.value
+        if (current.turnState.isActive) {
+            performEnqueuePromptDuringActiveTurn(
+                prompt = cleaned,
+                attachments = persistentListOf(),
+                clearComposer = false,
+            )
+            return
+        }
+        dispatchPromptInternal(
+            prompt = cleaned,
+            clearComposer = false,
+            appendUserMessage = true,
+        )
+    }
+
     internal fun handleUsageSlashCommand() {
         _uiState.update { it.copy(composerText = "") }
         viewModelScope.launch {

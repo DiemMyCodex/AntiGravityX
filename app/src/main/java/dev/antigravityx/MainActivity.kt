@@ -244,7 +244,9 @@ private fun AntiGravityXApp(
             ) {
                 ModalNavigationDrawer(
                     drawerState = drawerState,
-                    scrimColor = AgxTheme.colors.scrim,
+                    scrimColor = AgxTheme.colors.scrim.copy(
+                        alpha = if (AgxTheme.colors.isDark) 0.50f else 0.28f,
+                    ),
                     drawerContent = {
                         SessionDrawer(
                             sessions = state.sessions,
@@ -335,6 +337,7 @@ private fun AntiGravityXApp(
                             showSwarmBoard = true
                         },
                         onDismissSwarmStrip = viewModel::dismissSwarmStrip,
+                        onAnswerAskQuestion = viewModel::submitAskQuestionAnswer,
                     )
                 }
 
@@ -380,7 +383,6 @@ private fun AntiGravityXApp(
                     }
                 }
 
-                // In-window frosted sheets share LocalAgxBackdropState for real see-through blur
                 if (showModelPicker) {
                     ModelPickerSheet(
                         models = state.models,

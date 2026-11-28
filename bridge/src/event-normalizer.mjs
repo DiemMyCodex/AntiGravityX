@@ -347,14 +347,20 @@ export function normalizeEventForWs(evt, ctx = {}) {
       if (typeof rawInput === 'string') {
         argumentsSummary = redactSecrets(rawInput);
       } else if (rawInput && typeof rawInput === 'object') {
-        const picked =
-          rawInput.Path ??
-          rawInput.path ??
-          rawInput.CommandLine ??
-          rawInput.command ??
-          rawInput.query ??
-          rawInput.url ??
-          JSON.stringify(rawInput);
+        const isAskQuestion =
+          String(evt.kind ?? '').toLowerCase() === 'ask_question' ||
+          String(evt.name ?? '').toLowerCase() === 'ask_question' ||
+          String(evt.title ?? '').toLowerCase() === 'ask_question' ||
+          Array.isArray(rawInput.questions);
+        const picked = isAskQuestion
+          ? JSON.stringify(rawInput)
+          : rawInput.Path ??
+            rawInput.path ??
+            rawInput.CommandLine ??
+            rawInput.command ??
+            rawInput.query ??
+            rawInput.url ??
+            JSON.stringify(rawInput);
         const cleanPicked = typeof picked === 'string' ? picked.replace(/^"(.*)"$/, '$1') : String(picked);
         argumentsSummary = redactSecrets(cleanPicked);
       } else if (Array.isArray(evt.locations) && evt.locations[0]?.path) {

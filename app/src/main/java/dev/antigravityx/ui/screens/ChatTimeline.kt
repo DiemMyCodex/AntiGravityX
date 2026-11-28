@@ -104,6 +104,7 @@ internal fun ChatTimeline(
     topPadding: androidx.compose.ui.unit.Dp = AgxSpacing.xs,
     bottomPadding: androidx.compose.ui.unit.Dp = AgxSpacing.lg,
     imeBottomPx: Int = 0,
+    isTurnActive: Boolean = false,
     scrollToLatestSignal: Int = 0,
     onCanScrollForwardChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -326,7 +327,11 @@ internal fun ChatTimeline(
                 ),
             ) {
                 OndaMessageReveal(key = message.id) {
-                    ChatMessageRow(message = message)
+                    ChatMessageRow(
+                        message = message,
+                        isLatestAssistant = message.id == lastMessage?.id && message.role == MessageRole.ASSISTANT,
+                        isTurnActive = isTurnActive,
+                    )
                 }
             }
         }
@@ -395,6 +400,8 @@ internal fun ScrollToBottomPill(
 @Composable
 private fun ChatMessageRow(
     message: ChatMessage,
+    isLatestAssistant: Boolean,
+    isTurnActive: Boolean,
 ) {
     when (message.role) {
         MessageRole.USER -> UserMessageBubble(
@@ -402,7 +409,11 @@ private fun ChatMessageRow(
             attachments = message.attachments,
         )
         MessageRole.SYSTEM -> SystemMessageNotice(text = message.text, isError = message.isError)
-        MessageRole.ASSISTANT -> AssistantMessageBlock(message = message)
+        MessageRole.ASSISTANT -> AssistantMessageBlock(
+            message = message,
+            isLatestAssistant = isLatestAssistant,
+            isTurnActive = isTurnActive,
+        )
     }
 }
 

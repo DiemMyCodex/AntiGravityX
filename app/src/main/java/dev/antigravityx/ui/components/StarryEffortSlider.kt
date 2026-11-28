@@ -16,11 +16,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -55,9 +60,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -65,8 +72,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.ui.motion.AgxMotion
+import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
@@ -119,22 +128,21 @@ fun StarryEffortSlider(
     val trailFractionState = remember { mutableFloatStateOf(initialFraction) }
     val glowState = remember { mutableFloatStateOf(0.55f + 0.35f * initialFraction) }
     val dragScaleState = remember { mutableFloatStateOf(1f) }
+    val dragExpandState = remember { mutableFloatStateOf(0f) }
+    val dragVelocityState = remember { mutableFloatStateOf(0f) }
+    val calloutLiftState = remember { mutableFloatStateOf(0f) }
 
     var twinkleTimeSec by remember { mutableFloatStateOf(if (animateOnMount) 0.35f else 0f) }
     var burstStartTimeSec by remember { mutableFloatStateOf(-10f) }
     var burstIntensity by remember { mutableFloatStateOf(0.5f) }
     var burstAnchorFrac by remember { mutableFloatStateOf(initialFraction) }
     var trackWidthPx by remember { mutableIntStateOf(0) }
+    var calloutWidthPx by remember { mutableIntStateOf(0) }
 
     val activeFraction = (if (isDragging) dragFraction else visualFractionState.floatValue).coerceIn(0f, 1f)
     val energySquared = activeFraction * activeFraction
-    val dragScaleTarget = if (isDragging && !reducedMotion) {
-        1.14f + (0.18f * activeFraction)
-    } else {
-        1f
-    }
     val glowTarget = when {
-        isDragging -> 1.05f + 0.35f * activeFraction
+        isDragging -> 1.08f + 0.36f * activeFraction
         else -> 0.50f + 0.45f * energySquared
     }
 
@@ -144,6 +152,18 @@ fun StarryEffortSlider(
     val novaGoldColor = remember(colors) {
         if (colors.isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
     }
+
+    val levelToneColor by animateColorAsState(
+        targetValue = when (effort) {
+            EffortLevel.LOW -> colors.textSecondary
+            EffortLevel.MEDIUM -> colors.accentPrismBlue
+            EffortLevel.HIGH -> if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+            EffortLevel.XHIGH -> plasmaColor
+            EffortLevel.MAX -> if (colors.isDark) Color(0xFFFBBF24) else plasmaColor
+        },
+        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        label = "effort_level_tone",
+    )
 
     val trackRenderer = remember {
         val agsl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -162,6 +182,9 @@ fun StarryEffortSlider(
             trailFractionState.floatValue = target
             glowState.floatValue = glowTarget
             dragScaleState.floatValue = 1f
+            dragExpandState.floatValue = 0f
+            dragVelocityState.floatValue = 0f
+            calloutLiftState.floatValue = 0f
         }
     }
 
@@ -194,13 +217,23 @@ fun StarryEffortSlider(
                     currentActive
                 }
                 val gTarget = if (isDragging) {
-                    1.05f + 0.35f * currentActive
+                    1.08f + 0.36f * currentActive
                 } else {
                     0.50f + 0.45f * (currentActive * currentActive)
                 }
                 glowState.floatValue += (gTarget - glowState.floatValue) * (1f - exp(-dt * 12f))
-                val sTarget = if (isDragging) 1.14f + 0.18f * currentActive else 1f
+                val sTarget = if (isDragging) 1.16f + 0.18f * currentActive else 1f
                 dragScaleState.floatValue += (sTarget - dragScaleState.floatValue) * (1f - exp(-dt * 18f))
+
+                val expandTarget = if (isDragging) 1f else 0f
+                dragExpandState.floatValue += (expandTarget - dragExpandState.floatValue) * (1f - exp(-dt * 16f))
+                val calloutTarget = if (isDragging) 1f else 0f
+                calloutLiftState.floatValue += (calloutTarget - calloutLiftState.floatValue) * (1f - exp(-dt * 20f))
+                val velDecay = if (isDragging) exp(-dt * 8f) else exp(-dt * 14f)
+                dragVelocityState.floatValue *= velDecay
+                if (abs(dragVelocityState.floatValue) < 0.002f) {
+                    dragVelocityState.floatValue = 0f
+                }
             }
             lastFrameNanos = now
         }
@@ -208,8 +241,7 @@ fun StarryEffortSlider(
 
     val thumbSizeDp = if (compact) 21.dp else 25.dp
     val thumbSizePx = with(density) { thumbSizeDp.toPx() }
-    val trackHeightDp = if (compact) 12.dp else 14.dp
-    val trackCornerRadiusDp = (trackHeightDp * 0.5f).coerceAtLeast(0.dp)
+    val trackHeightDp = if (compact) 11.dp else 13.dp
 
     fun triggerShockwave(intensity: Float, anchorFrac: Float) {
         if (latestReducedMotion) return
@@ -231,7 +263,9 @@ fun StarryEffortSlider(
                 haptic.performHapticFeedback(hapticType)
             }
             if (newEffort.stepIndex > prevEffort.stepIndex || intensity >= 0.45f) {
-                triggerShockwave(intensity.coerceAtLeast(0.32f), anchorFrac)
+                triggerShockwave(intensity.coerceAtLeast(0.36f), anchorFrac)
+            } else {
+                triggerShockwave(0.28f, anchorFrac)
             }
             latestOnEffortChange(newEffort)
         }
@@ -246,17 +280,6 @@ fun StarryEffortSlider(
             },
     ) {
         if (showHeader) {
-            val levelToneColor by animateColorAsState(
-                targetValue = when (effort) {
-                    EffortLevel.LOW -> colors.textSecondary
-                    EffortLevel.MEDIUM -> colors.accentPrismBlue
-                    EffortLevel.HIGH -> if (colors.isDark) colors.accentSecondary else colors.accentPrimary
-                    EffortLevel.XHIGH -> plasmaColor
-                    EffortLevel.MAX -> if (colors.isDark) Color(0xFFFBBF24) else plasmaColor
-                },
-                animationSpec = AgxMotion.snappySpec(reducedMotion),
-                label = "effort_level_tone",
-            )
             val badgeBg by animateColorAsState(
                 targetValue = when (effort) {
                     EffortLevel.LOW -> colors.surfaceSubtle
@@ -372,15 +395,18 @@ fun StarryEffortSlider(
                             dragFraction = fraction
                             visualFractionState.floatValue = fraction
                             targetFractionState.floatValue = fraction
+                            dragVelocityState.floatValue = 0f
                             isDragging = true
                             latestOnDragStateChange?.invoke(true)
                             val targetEffort = fractionToEffort(fraction, latestEfforts)
                             selectEffortStep(targetEffort, fraction, triggerHaptic = true)
                         },
-                        onHorizontalDrag = { change, _ ->
+                        onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             val usable = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
                             val fraction = ((change.position.x - thumbSizePx * 0.5f) / usable).coerceIn(0f, 1f)
+                            val velSample = ((dragAmount / usable) * 26f).coerceIn(-3.5f, 3.5f)
+                            dragVelocityState.floatValue = dragVelocityState.floatValue * 0.55f + velSample * 0.45f
                             dragFraction = fraction
                             visualFractionState.floatValue = fraction
                             targetFractionState.floatValue = fraction
@@ -422,13 +448,14 @@ fun StarryEffortSlider(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = thumbSizeDp * 0.5f)
-                    .height(trackHeightDp + 28.dp)
+                    .height(trackHeightDp + 34.dp)
                     .graphicsLayer { clip = false },
             ) {
-                val trackH = trackHeightDp.toPx()
+                val trackExpand = if (reducedMotion) 0f else dragExpandState.floatValue.coerceIn(0f, 1f)
+                val trackH = trackHeightDp.toPx() + (3.5.dp.toPx() * trackExpand)
                 val trackTop = (size.height - trackH) * 0.5f
                 val centerY = size.height * 0.5f
-                val radiusPx = trackCornerRadiusDp.toPx().coerceAtLeast(0f)
+                val radiusPx = (trackH * 0.5f).coerceAtLeast(0f)
                 val cornerRadius = CornerRadius(radiusPx, radiusPx)
                 val visualFill = activeFraction.coerceAtLeast(0.06f)
                 val currentGlow = if (reducedMotion) glowTarget else glowState.floatValue
@@ -440,8 +467,8 @@ fun StarryEffortSlider(
 
                 if (currentGlow > 0.05f && activeFraction > 0.08f) {
                     val glowWidth = (size.width * visualFill).coerceAtLeast(trackH)
-                    val auraPad = (5f + 7f * highEnergy + 4f * maxEnergy).dp.toPx()
-                    val auraAlpha = ((0.16f + 0.26f * activeFraction) * currentGlow).coerceIn(0f, 0.42f)
+                    val auraPad = (5f + 7f * highEnergy + 4f * maxEnergy + 3f * trackExpand).dp.toPx()
+                    val auraAlpha = ((0.16f + 0.26f * activeFraction) * currentGlow).coerceIn(0f, 0.44f)
                     val auraBrush = Brush.verticalGradient(
                         0.00f to Color.Transparent,
                         0.32f to energyColor.copy(alpha = auraAlpha * 0.55f),
@@ -460,14 +487,14 @@ fun StarryEffortSlider(
                 }
 
                 if (highEnergy > 0.02f || isDragging) {
-                    val haloEnergy = maxOf(highEnergy, if (isDragging) 0.45f else 0f)
-                    val haloRadius = thumbSizePx * (0.95f + 0.60f * haloEnergy + 0.25f * maxEnergy)
+                    val haloEnergy = maxOf(highEnergy, if (isDragging) 0.52f else 0f)
+                    val haloRadius = thumbSizePx * (0.98f + 0.62f * haloEnergy + 0.25f * maxEnergy)
                     val breath = if (reducedMotion) 1f else 0.88f + 0.12f * sin(twinkleTimeSec * 3.6f)
                     val haloColor = lerp(colors.accentPrimary, plasmaColor, haloEnergy)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0.0f to haloColor.copy(alpha = (0.36f * haloEnergy * breath).coerceIn(0f, 0.46f)),
-                            0.55f to haloColor.copy(alpha = (0.15f * haloEnergy * breath).coerceIn(0f, 0.22f)),
+                            0.0f to haloColor.copy(alpha = (0.38f * haloEnergy * breath).coerceIn(0f, 0.48f)),
+                            0.55f to haloColor.copy(alpha = (0.16f * haloEnergy * breath).coerceIn(0f, 0.24f)),
                             1.0f to Color.Transparent,
                             center = Offset(thumbCenterX, centerY),
                             radius = haloRadius,
@@ -501,23 +528,31 @@ fun StarryEffortSlider(
 
                 if (!reducedMotion) {
                     val trailX = size.width * trailFractionState.floatValue.coerceIn(0f, 1f)
-                    val wakeSpan = abs(thumbCenterX - trailX)
+                    val speedBoost = abs(dragVelocityState.floatValue).coerceIn(0f, 3f)
+                    val dirSign = when {
+                        abs(dragVelocityState.floatValue) > 0.08f -> if (dragVelocityState.floatValue > 0f) 1f else -1f
+                        thumbCenterX >= trailX -> 1f
+                        else -> -1f
+                    }
+                    val velTailX = (thumbCenterX - dirSign * (speedBoost * 12.dp.toPx())).coerceIn(0f, size.width)
+                    val wakeEndX = if (dirSign >= 0f) minOf(trailX, velTailX) else maxOf(trailX, velTailX)
+                    val wakeSpan = abs(thumbCenterX - wakeEndX)
                     if (wakeSpan > 2.dp.toPx()) {
-                        val leftX = minOf(trailX, thumbCenterX)
-                        val rightX = maxOf(trailX, thumbCenterX)
+                        val leftX = minOf(wakeEndX, thumbCenterX)
+                        val rightX = maxOf(wakeEndX, thumbCenterX)
                         drawLine(
                             brush = Brush.horizontalGradient(
-                                colors = if (thumbCenterX >= trailX) {
-                                    listOf(Color.Transparent, plasmaColor.copy(alpha = 0.72f), Color.White.copy(alpha = 0.90f))
+                                colors = if (thumbCenterX >= wakeEndX) {
+                                    listOf(Color.Transparent, plasmaColor.copy(alpha = 0.78f), Color.White.copy(alpha = 0.94f))
                                 } else {
-                                    listOf(Color.White.copy(alpha = 0.90f), plasmaColor.copy(alpha = 0.72f), Color.Transparent)
+                                    listOf(Color.White.copy(alpha = 0.94f), plasmaColor.copy(alpha = 0.78f), Color.Transparent)
                                 },
                                 startX = leftX,
                                 endX = rightX,
                             ),
                             start = Offset(leftX, centerY),
                             end = Offset(rightX, centerY),
-                            strokeWidth = (trackH * 0.42f).coerceAtLeast(3.dp.toPx()),
+                            strokeWidth = (trackH * 0.44f).coerceAtLeast(3.dp.toPx()),
                             cap = StrokeCap.Round,
                         )
                     }
@@ -543,10 +578,10 @@ fun StarryEffortSlider(
                     val stepX = (size.width * stopFrac)
                         .coerceIn(radiusPx, (size.width - radiusPx).coerceAtLeast(radiusPx))
                     val isFilled = stopFrac <= activeFraction + 0.01f
-                    val dotRadius = (1.5f + 0.9f * stopFrac).dp.toPx()
+                    val dotRadius = (1.6f + 0.9f * stopFrac + 0.3f * trackExpand).dp.toPx()
                     drawCircle(
                         color = if (isFilled) {
-                            colors.nebulaStar.copy(alpha = 0.70f + 0.30f * stopFrac)
+                            colors.nebulaStar.copy(alpha = 0.72f + 0.28f * stopFrac)
                         } else {
                             colors.borderHairline
                         },
@@ -563,7 +598,7 @@ fun StarryEffortSlider(
                         else -> 2
                     }
                     val orbitBase = (thumbSizePx * 0.60f) + (6.dp.toPx() * highEnergy)
-                    val dragBoost = if (isDragging) 1.24f else 1f
+                    val dragBoost = 1f + 0.28f * trackExpand
                     for (idx in 0 until sparkCount) {
                         val angle = twinkleTimeSec * (2.0f + 1.4f * highEnergy) + idx * ((2f * PI.toFloat()) / sparkCount)
                         val wobble = 0.78f + 0.28f * sin(twinkleTimeSec * 3.8f + idx * 1.3f)
@@ -591,7 +626,7 @@ fun StarryEffortSlider(
                     val pulse = 1f - (1f - rawP) * (1f - rawP)
                     val anchorX = size.width * burstAnchorFrac
                     val intensity = burstIntensity
-                    val burstScale = 0.90f + 1.05f * intensity
+                    val burstScale = 0.95f + 1.10f * intensity
                     val ringRadius = (thumbSizePx * 0.5f) * (1f + pulse * burstScale)
                     val innerRingRadius = (thumbSizePx * 0.42f) * (1f + pulse * burstScale * 0.62f)
                     val pulseColor = lerp(colors.accentPrismBlue, plasmaColor, intensity)
@@ -643,6 +678,8 @@ fun StarryEffortSlider(
             )
             val thumbBorderColor = lerp(colors.accentPrimary, plasmaColor, (activeFraction - 0.25f).coerceIn(0f, 1f))
             val currentThumbScale = if (reducedMotion) 1f else dragScaleState.floatValue
+            val velStretch = if (reducedMotion) 0f else (abs(dragVelocityState.floatValue) * 0.042f).coerceIn(0f, 0.14f)
+
             Box(
                 modifier = Modifier
                     .offset {
@@ -653,8 +690,8 @@ fun StarryEffortSlider(
                         )
                     }
                     .graphicsLayer {
-                        scaleX = currentThumbScale
-                        scaleY = currentThumbScale
+                        scaleX = currentThumbScale * (1f + velStretch)
+                        scaleY = currentThumbScale * (1f - velStretch * 0.42f)
                         shadowElevation = ((if (isDragging) 14f else 5f) + 10f * highEnergy + 4f * maxEnergy).dp.toPx()
                         shape = CircleShape
                         clip = false
@@ -675,6 +712,136 @@ fun StarryEffortSlider(
                         .size(((if (compact) 6.5f else 8f) + 3.5f * activeFraction).dp)
                         .background(color = thumbGlowColor, shape = CircleShape),
                 )
+            }
+
+            val calloutLift = calloutLiftState.floatValue
+            if (!reducedMotion && calloutLift > 0.01f && trackWidthPx > 0) {
+                val pillShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .onSizeChanged { calloutWidthPx = it.width }
+                        .offset {
+                            val travelPx = (trackWidthPx - thumbSizePx).coerceAtLeast(0f)
+                            val thumbCenter = thumbSizePx * 0.5f + travelPx * activeFraction
+                            val maxX = (trackWidthPx - calloutWidthPx).coerceAtLeast(0)
+                            val xPx = (thumbCenter - calloutWidthPx * 0.5f).roundToInt().coerceIn(0, maxX)
+                            val baseY = -26.dp.roundToPx()
+                            IntOffset(x = xPx, y = baseY)
+                        }
+                        .graphicsLayer {
+                            val p = calloutLift.coerceIn(0f, 1f)
+                            alpha = p
+                            val s = 0.84f + 0.16f * p
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - p) * 10.dp.toPx()
+                            shadowElevation = 8.dp.toPx()
+                            ambientShadowColor = thumbGlowColor.copy(alpha = 0.5f)
+                            spotShadowColor = thumbGlowColor.copy(alpha = 0.5f)
+                            shape = pillShape
+                            clip = true
+                        }
+                        .background(colors.surfaceGlassElevated)
+                        .border(
+                            width = 1.dp,
+                            color = levelToneColor.copy(alpha = 0.55f),
+                            shape = pillShape,
+                        )
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(levelToneColor),
+                    )
+                    Text(
+                        text = effort.label,
+                        style = AgxTextStyles.badge.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = levelToneColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+
+        if (effectiveEfforts.size > 1) {
+            val halfThumbPx = with(density) { (thumbSizeDp * 0.5f).toPx() }
+            val stepCount = effectiveEfforts.size
+            val maxStopIndex = (stepCount - 1).coerceAtLeast(1)
+
+            Layout(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 1.dp),
+                content = {
+                    effectiveEfforts.forEach { stepEffort ->
+                        val isStepActive = stepEffort == effort
+                        val stepTextColor by animateColorAsState(
+                            targetValue = if (isStepActive) levelToneColor else colors.textMuted,
+                            animationSpec = AgxMotion.snappySpec(reducedMotion),
+                            label = "effort_step_label_${stepEffort.wireValue}",
+                        )
+                        val labelText = if (stepEffort == EffortLevel.MEDIUM && effectiveEfforts.size >= 4) {
+                            "Med"
+                        } else {
+                            stepEffort.label
+                        }
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 28.dp)
+                                .clip(RoundedCornerShape(AgxRadius.xs))
+                                .clickable(
+                                    enabled = enabled,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.RadioButton,
+                                ) {
+                                    val snapped = effortToFraction(stepEffort, latestEfforts)
+                                    targetFractionState.floatValue = snapped
+                                    selectEffortStep(stepEffort, snapped, triggerHaptic = true)
+                                    latestOnEffortCommit?.invoke(stepEffort)
+                                    triggerShockwave(snapped.coerceAtLeast(0.32f), snapped)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = labelText,
+                                style = AgxTextStyles.badge.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isStepActive) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = stepTextColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                },
+            ) { measurables, constraints ->
+                val childConstraints = constraints.copy(minWidth = 0)
+                val placeables = measurables.map { it.measure(childConstraints) }
+                val totalHeight = placeables.maxOfOrNull { it.height } ?: 0
+                val usableWidth = (constraints.maxWidth - halfThumbPx * 2f).coerceAtLeast(1f)
+                layout(constraints.maxWidth, totalHeight) {
+                    placeables.forEachIndexed { idx, placeable ->
+                        val stopFrac = if (stepCount <= 1) 1f else idx.toFloat() / maxStopIndex.toFloat()
+                        val centerPx = halfThumbPx + usableWidth * stopFrac
+                        val x = (centerPx - placeable.width * 0.5f)
+                            .roundToInt()
+                            .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
+                        val y = (totalHeight - placeable.height) / 2
+                        placeable.placeRelative(x = x, y = y)
+                    }
+                }
             }
         }
     }

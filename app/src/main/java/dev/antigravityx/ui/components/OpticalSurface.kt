@@ -1,5 +1,6 @@
 package dev.antigravityx.ui.components
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -9,8 +10,8 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,13 +32,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -47,12 +46,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
@@ -60,8 +69,8 @@ import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.LocalAgxColors
 import dev.antigravityx.ui.theme.LocalReducedMotion
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-
 
 @Composable
 fun OpticalBackdrop(
@@ -148,6 +157,7 @@ fun OpticalSurface(
     frostedBackdrop: Boolean = false,
     animateColors: Boolean = false,
     contentAlignment: Alignment = Alignment.TopStart,
+    shape: Shape? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalAgxColors.current
@@ -157,7 +167,7 @@ fun OpticalSurface(
     val safeBlurRadius = blurRadius.coerceAtLeast(0.dp)
     val safeElevation = elevation.coerceAtLeast(0.dp)
     val safeBorderWidth = borderWidth.coerceAtLeast(0.dp)
-    val surfaceShape = remember(safeCornerRadius) { RoundedCornerShape(safeCornerRadius) }
+    val surfaceShape = shape ?: remember(safeCornerRadius) { RoundedCornerShape(safeCornerRadius) }
     val useSampledFrost = frostedBackdrop && backdropState != null
 
     val targetContainerColor = if (containerColor != Color.Unspecified) {
@@ -262,7 +272,7 @@ fun OpticalSurface(
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
-                shape = surfaceShape
+                this.shape = surfaceShape
                 clip = true
                 shadowElevation = safeElevation.toPx()
                 ambientShadowColor = colors.scrim
@@ -326,24 +336,38 @@ fun OpticalSurface(
                     )
                     val cornerPx = safeCornerRadius.toPx().coerceAtLeast(0f)
                     val insetPx = (safeBorderWidth.toPx() + 0.5f).coerceAtLeast(1f)
+                    val customShapeUsed = shape != null
                     onDrawBehind {
                         if (!useSampledFrost) {
                             drawRect(brush = sheenBrush)
                         }
                         if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
-                            drawRoundRect(
-                                brush = specularTopRim,
-                                topLeft = Offset(insetPx, insetPx),
-                                size = Size(
-                                    width = (size.width - insetPx * 2f).coerceAtLeast(0f),
-                                    height = (size.height - insetPx * 2f).coerceAtLeast(0f),
-                                ),
-                                cornerRadius = CornerRadius(
-                                    (cornerPx - insetPx).coerceAtLeast(0f),
-                                    (cornerPx - insetPx).coerceAtLeast(0f),
-                                ),
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
+                            if (customShapeUsed) {
+                                val topInsetX = cornerPx.coerceAtLeast(insetPx)
+                                if (size.width > topInsetX * 2.4f) {
+                                    drawLine(
+                                        brush = specularTopRim,
+                                        start = Offset(topInsetX, insetPx),
+                                        end = Offset(size.width - topInsetX, insetPx),
+                                        strokeWidth = 1.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            } else {
+                                drawRoundRect(
+                                    brush = specularTopRim,
+                                    topLeft = Offset(insetPx, insetPx),
+                                    size = Size(
+                                        width = (size.width - insetPx * 2f).coerceAtLeast(0f),
+                                        height = (size.height - insetPx * 2f).coerceAtLeast(0f),
+                                    ),
+                                    cornerRadius = CornerRadius(
+                                        (cornerPx - insetPx).coerceAtLeast(0f),
+                                        (cornerPx - insetPx).coerceAtLeast(0f),
+                                    ),
+                                    style = Stroke(width = 1.dp.toPx()),
+                                )
+                            }
                         }
                     }
                 },
@@ -446,11 +470,21 @@ fun AgxFrostedBottomSheet(
 ) {
     val colors = LocalAgxColors.current
     val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
     val sheetProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
+
+    val minUpOverscrollPx = with(density) { -24.dp.toPx() }
+    val fallbackHiddenHeightPx = with(density) { 420.dp.toPx() }
+    val dismissMinPx = with(density) { 108.dp.toPx() }
+    val dismissMaxPx = with(density) { 196.dp.toPx() }
+    val dismissVelocityPxPerSec = with(density) { 820.dp.toPx() }
+    val minFlingDragPx = with(density) { 18.dp.toPx() }
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
@@ -460,40 +494,145 @@ fun AgxFrostedBottomSheet(
         }
     }
 
-    fun animateDismiss() {
+    fun animateDismiss(initialVelocityPxPerSec: Float = 0f) {
         if (isDismissing) return
         isDismissing = true
+        isDraggingSheet = false
         if (reducedMotion) {
             latestOnDismiss()
             return
         }
         scope.launch {
-            sheetProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            val targetOffset = sheetHeightPx.coerceAtLeast(fallbackHiddenHeightPx)
+            dragOffsetAnim.animateTo(
+                targetValue = targetOffset,
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 460f),
+                initialVelocity = initialVelocityPxPerSec.coerceAtLeast(0f),
             )
             latestOnDismiss()
         }
     }
 
-    BackHandler(onBack = ::animateDismiss)
+    fun applySheetDragDelta(deltaY: Float) {
+        if (isDismissing) return
+        val current = dragOffsetAnim.value
+        val candidate = current + deltaY
+        val clamped = if (candidate >= 0f) {
+            candidate
+        } else {
+            val dampened = current + deltaY * 0.22f
+            dampened.coerceIn(minUpOverscrollPx, 0f)
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            dragOffsetAnim.snapTo(clamped)
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        if (isDismissing) return
+        isDraggingSheet = false
+        val current = dragOffsetAnim.value
+        val threshold = (sheetHeightPx * 0.26f).coerceIn(dismissMinPx, dismissMaxPx)
+        if (current > threshold || (current > minFlingDragPx && velocityY > dismissVelocityPxPerSec)) {
+            animateDismiss(velocityY)
+        } else {
+            scope.launch {
+                dragOffsetAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = AgxMotion.OndaBouncyFloat,
+                    initialVelocity = velocityY.coerceIn(-2400f, 1200f),
+                )
+            }
+        }
+    }
+
+    val sheetNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isDismissing || source != NestedScrollSource.UserInput) return Offset.Zero
+                val current = dragOffsetAnim.value
+                if (current > 0f && available.y < 0f) {
+                    val consumedY = maxOf(available.y, -current)
+                    val next = (current + consumedY).coerceAtLeast(0f)
+                    isDraggingSheet = next > 0.5f
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        dragOffsetAnim.snapTo(next)
+                    }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (isDismissing || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y > 0f || (available.y < 0f && dragOffsetAnim.value < 0f)) {
+                    isDraggingSheet = true
+                    applySheetDragDelta(available.y)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (isDismissing) return available
+                if (dragOffsetAnim.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                if (dragOffsetAnim.value < 0f) {
+                    settleDrag(0f)
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!isDismissing && dragOffsetAnim.value != 0f) {
+                    settleDrag(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    BackHandler(onBack = { animateDismiss(0f) })
 
     val sheetCorner = AgxRadius.sheet.coerceAtLeast(0.dp)
     val sheetShape = remember(sheetCorner) {
-        RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
+        RoundedCornerShape(
+            topStart = sheetCorner,
+            topEnd = sheetCorner,
+            bottomStart = 0.dp,
+            bottomEnd = 0.dp,
+        )
     }
+    val handleScaleX by animateFloatAsState(
+        targetValue = if (isDraggingSheet && !reducedMotion) 1.25f else 1f,
+        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        label = "agx_sheet_handle_scale",
+    )
+    val handleAlpha by animateFloatAsState(
+        targetValue = if (isDraggingSheet) 1f else 0.72f,
+        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        label = "agx_sheet_handle_alpha",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                alpha = sheetProgress.value.coerceIn(0f, 1f)
+                val maxH = sheetHeightPx.coerceAtLeast(720f)
+                val dragFrac = (dragOffsetAnim.value / maxH).coerceIn(0f, 1f)
+                alpha = (sheetProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
             }
             .background(colors.scrim.copy(alpha = if (colors.isDark) 0.56f else 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = ::animateDismiss,
+                onClick = { animateDismiss(0f) },
             ),
     ) {
         Box(
@@ -502,14 +641,23 @@ fun AgxFrostedBottomSheet(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 36.dp)
+                .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                .nestedScroll(sheetNestedScroll)
                 .graphicsLayer {
                     val p = sheetProgress.value.coerceIn(0f, 1f)
-                    val hiddenOffset = size.height.coerceAtLeast(720f)
-                    val entryOffset = (1f - p) * hiddenOffset
-                    translationY = (entryOffset + dragOffsetPx).coerceAtLeast(0f)
-                    val scale = 0.965f + 0.035f * p
-                    scaleX = scale
-                    scaleY = scale
+                    val maxH = sheetHeightPx.coerceAtLeast(720f)
+                    val entryOffset = (1f - p) * maxH
+                    val dragVal = dragOffsetAnim.value
+                    val positiveDrag = dragVal.coerceAtLeast(0f)
+                    val negativeDrag = (-dragVal).coerceAtLeast(0f)
+                    val dragFrac = (positiveDrag / maxH).coerceIn(0f, 1f)
+                    val rubberStretch = (negativeDrag / maxH) * 0.055f
+
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    translationY = entryOffset + positiveDrag
+                    val baseScale = (0.965f + 0.035f * p) * (1f - dragFrac * 0.025f)
+                    scaleX = baseScale * (1f - rubberStretch * 0.25f)
+                    scaleY = baseScale * (1f + rubberStretch)
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -525,6 +673,7 @@ fun AgxFrostedBottomSheet(
                 borderWidth = 1.dp,
                 elevated = true,
                 frostedBackdrop = true,
+                shape = sheetShape,
             ) {
                 Box(
                     modifier = Modifier
@@ -544,18 +693,25 @@ fun AgxFrostedBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerInput(reducedMotion) {
+                                    val tracker = VelocityTracker()
                                     detectVerticalDragGestures(
-                                        onDragEnd = {
-                                            if (dragOffsetPx > 120f) {
-                                                animateDismiss()
-                                            } else {
-                                                dragOffsetPx = 0f
-                                            }
+                                        onDragStart = {
+                                            tracker.resetTracking()
+                                            isDraggingSheet = true
                                         },
-                                        onDragCancel = { dragOffsetPx = 0f },
+                                        onDragEnd = {
+                                            val velY = tracker.calculateVelocity().y
+                                            tracker.resetTracking()
+                                            settleDrag(velY)
+                                        },
+                                        onDragCancel = {
+                                            tracker.resetTracking()
+                                            settleDrag(0f)
+                                        },
                                         onVerticalDrag = { change, dragAmount ->
                                             change.consume()
-                                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                            tracker.addPosition(change.uptimeMillis, change.position)
+                                            applySheetDragDelta(dragAmount)
                                         },
                                     )
                                 }
@@ -565,13 +721,17 @@ fun AgxFrostedBottomSheet(
                             Box(
                                 modifier = Modifier
                                     .size(width = 40.dp, height = 4.dp)
+                                    .graphicsLayer {
+                                        scaleX = handleScaleX
+                                        alpha = handleAlpha
+                                    }
                                     .background(
-                                        color = colors.borderHairline.copy(alpha = 0.9f),
+                                        color = colors.borderHairline,
                                         shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
                                     ),
                             )
                         }
-                        content(::animateDismiss)
+                        content { animateDismiss(0f) }
                     }
                 }
             }
@@ -589,4 +749,3 @@ fun enableDialogWindowBlur(window: Window?, blurRadiusPx: Int = 56) {
         window.setBackgroundBlurRadius(blurRadiusPx)
     }
 }
-

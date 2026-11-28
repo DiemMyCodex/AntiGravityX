@@ -309,6 +309,28 @@ enum class MessageRole {
 }
 
 @Immutable
+data class AskQuestionOption(
+    val index: Int,
+    val label: String,
+    val isRecommended: Boolean = false,
+)
+
+@Immutable
+data class AskQuestionItem(
+    val question: String,
+    val options: ImmutableList<AskQuestionOption>,
+    val isMultiSelect: Boolean = false,
+)
+
+@Immutable
+data class AskQuestionPrompt(
+    val messageId: String,
+    val preamble: String = "",
+    val questions: ImmutableList<AskQuestionItem>,
+    val cleanMessageText: String = "",
+)
+
+@Immutable
 data class UnknownEventRecord(
     val rawType: String,
     val payload: String,

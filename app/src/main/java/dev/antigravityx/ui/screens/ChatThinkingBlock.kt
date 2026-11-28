@@ -63,11 +63,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.ChatMessage
+import dev.antigravityx.ui.components.AskQuestionAnsweredCard
 import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaWaveLoader
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.ToolGroupBar
 import dev.antigravityx.ui.components.UnknownEventCard
+import dev.antigravityx.ui.components.parseAskQuestionPrompt
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
@@ -76,12 +78,29 @@ import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.isActive
 
 @Composable
 internal fun AssistantMessageBlock(
     message: ChatMessage,
+    isLatestAssistant: Boolean = false,
+    isTurnActive: Boolean = false,
 ) {
+    val parsedQuestion = remember(message.id, message.text, message.toolCalls, message.isStreaming) {
+        if (message.isStreaming) null else parseAskQuestionPrompt(message)
+    }
+    val displayTools = remember(message.toolCalls, parsedQuestion) {
+        if (parsedQuestion == null) {
+            message.toolCalls
+        } else {
+            message.toolCalls.filterNot {
+                it.name.contains("ask_question", ignoreCase = true) ||
+                    it.title.contains("ask_question", ignoreCase = true)
+            }.toImmutableList()
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
@@ -94,8 +113,8 @@ internal fun AssistantMessageBlock(
             )
         }
 
-        if (message.toolCalls.isNotEmpty()) {
-            ToolGroupBar(tools = message.toolCalls)
+        if (displayTools.isNotEmpty()) {
+            ToolGroupBar(tools = displayTools)
         }
 
         if (message.unknownEvents.isNotEmpty()) {
@@ -108,7 +127,18 @@ internal fun AssistantMessageBlock(
             }
         }
 
-        if (message.text.isNotEmpty() || message.isStreaming) {
+        if (parsedQuestion != null) {
+            if (parsedQuestion.cleanMessageText.isNotBlank()) {
+                StreamingTextLeaf(
+                    text = parsedQuestion.cleanMessageText,
+                    isStreaming = false,
+                    isError = message.isError,
+                )
+            }
+            if (!isLatestAssistant || isTurnActive) {
+                AskQuestionAnsweredCard(prompt = parsedQuestion)
+            }
+        } else if (message.text.isNotEmpty() || message.isStreaming) {
             StreamingTextLeaf(
                 text = message.text,
                 isStreaming = message.isStreaming,

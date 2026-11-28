@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -93,9 +94,11 @@ internal data class WorkspaceSessionGroup(
 internal fun WorkspaceGroupHeader(
     label: String,
     fullPath: String,
+    sessionCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val iconShape = remember { RoundedCornerShape(7.dp) }
 
     Row(
         modifier = modifier
@@ -109,25 +112,48 @@ internal fun WorkspaceGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Folder,
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(14.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(iconShape)
+                .background(colors.surfaceSubtle)
+                .border(1.dp, colors.borderSubtle, iconShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(13.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+        if (sessionCount > 0) {
+            OpticalPill(
+                containerColor = colors.surfaceSubtle.copy(alpha = 0.85f),
+                borderColor = colors.borderSubtle,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "$sessionCount",
+                    style = AgxTextStyles.badge,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
         if (fullPath.isNotBlank() && fullPath != label) {
             OpticalPill(
                 containerColor = colors.surfaceSubtle,
                 borderColor = colors.borderSubtle,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = shortenWorkspacePath(fullPath),
@@ -169,8 +195,8 @@ internal fun SessionHistoryRow(
     val rowBg by animateColorAsState(
         targetValue = when {
             isActionsExpanded -> colors.surfaceHover
-            isActive -> colors.surfaceHover
-            else -> Color.Transparent
+            isActive -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.20f else 0.11f)
+            else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.42f else 0.56f)
         },
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "session_row_bg",
@@ -178,8 +204,8 @@ internal fun SessionHistoryRow(
     val rowBorder by animateColorAsState(
         targetValue = when {
             isActionsExpanded -> colors.accentPrimary.copy(alpha = 0.65f)
-            isActive -> colors.accentPrimary.copy(alpha = 0.50f)
-            else -> Color.Transparent
+            isActive -> colors.accentPrimary.copy(alpha = 0.48f)
+            else -> colors.borderSubtle.copy(alpha = 0.58f)
         },
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "session_row_border",
@@ -214,7 +240,8 @@ internal fun SessionHistoryRow(
         }
     }
 
-    val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+    val rowShape = remember { RoundedCornerShape(18.dp) }
+    val trayShape = remember { RoundedCornerShape(14.dp) }
     val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
     val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
     val cwdBadge = remember(session.cwd) { extractFolderName(session.cwd) }
@@ -250,15 +277,15 @@ internal fun SessionHistoryRow(
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(24.dp)
+                    .width(3.5.dp)
+                    .height(22.dp)
                     .graphicsLayer {
                         scaleY = indicatorScaleY
                         alpha = indicatorAlpha
                     }
                     .background(
                         color = indicatorColor,
-                        shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
+                        shape = CircleShape,
                     ),
             )
             Spacer(modifier = Modifier.width(AgxSpacing.sm))
@@ -269,7 +296,7 @@ internal fun SessionHistoryRow(
                 Text(
                     text = titleText,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                     ),
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -317,14 +344,13 @@ internal fun SessionHistoryRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceSubtle.copy(alpha = 0.72f))
-                    .padding(horizontal = AgxSpacing.sm, vertical = AgxSpacing.xs),
+                    .padding(start = AgxSpacing.sm, end = AgxSpacing.sm, bottom = AgxSpacing.sm)
+                    .clip(trayShape)
+                    .background(colors.surfaceGlass.copy(alpha = 0.85f))
+                    .border(1.dp, colors.borderSubtle, trayShape)
+                    .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = colors.borderSubtle,
-                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
-                )
                 SessionActionRow(
                     icon = Icons.Rounded.PlayArrow,
                     label = "Resume session",
@@ -375,7 +401,7 @@ internal fun SessionActionRow(
         reducedMotion = reducedMotion,
         pressedScale = 0.96f,
     )
-    val rowShape = remember { RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)) }
+    val rowShape = remember { RoundedCornerShape(12.dp) }
 
     Row(
         modifier = Modifier
@@ -446,6 +472,7 @@ internal fun RenameSessionDialog(
             scaleX = s
             scaleY = s
         },
+        shape = RoundedCornerShape(24.dp),
         containerColor = colors.surfaceGlassElevated,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
@@ -464,6 +491,7 @@ internal fun RenameSessionDialog(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
                 singleLine = true,
                 placeholder = { Text("Session title") },
             )
@@ -511,6 +539,7 @@ internal fun DeleteSessionDialog(
             scaleX = s
             scaleY = s
         },
+        shape = RoundedCornerShape(24.dp),
         containerColor = colors.surfaceGlassElevated,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
@@ -595,7 +624,7 @@ internal fun DrawerSettingsEntry(
         reducedMotion = reducedMotion,
         pressedScale = 0.975f,
     )
-    val rowShape = remember { RoundedCornerShape(AgxRadius.md.coerceAtLeast(0.dp)) }
+    val rowShape = remember { RoundedCornerShape(20.dp) }
 
     Row(
         modifier = Modifier
@@ -608,8 +637,8 @@ internal fun DrawerSettingsEntry(
                 shape = rowShape
                 clip = true
             }
-            .background(colors.surfaceSubtle)
-            .border(width = 1.dp, color = colors.borderSubtle, shape = rowShape)
+            .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.85f))
+            .border(width = 1.dp, color = colors.borderHairline, shape = rowShape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -624,19 +653,29 @@ internal fun DrawerSettingsEntry(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
-                tint = colors.textPrimary,
-                modifier = Modifier.size(20.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceGlass)
+                    .border(1.dp, colors.borderHairline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = null,
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             Column {
                 Text(
                     text = "Settings",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1,
                 )
@@ -648,11 +687,22 @@ internal fun DrawerSettingsEntry(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(color = connectionDotColor(connectionState), shape = CircleShape),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(color = connectionDotColor(connectionState), shape = CircleShape),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

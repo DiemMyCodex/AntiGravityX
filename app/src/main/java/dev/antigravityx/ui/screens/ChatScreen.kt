@@ -54,6 +54,7 @@ import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ImageAttachment
+import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.QuotaBucket
@@ -61,11 +62,14 @@ import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.components.AgxProgressiveGlassScrim
+import dev.antigravityx.ui.components.AskQuestionCollapsedPill
+import dev.antigravityx.ui.components.AskQuestionDockPanel
 import dev.antigravityx.ui.components.ComposerBar
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.OpticalBackdrop
 import dev.antigravityx.ui.components.agxBlurSource
+import dev.antigravityx.ui.components.parseAskQuestionPrompt
 import dev.antigravityx.ui.components.rememberAgxBackdropState
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -124,6 +128,7 @@ fun ChatScreen(
     isSwarmStripDismissed: Boolean = false,
     onOpenSwarmBoard: () -> Unit = {},
     onDismissSwarmStrip: () -> Unit = {},
+    onAnswerAskQuestion: (String) -> Unit = {},
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -140,6 +145,16 @@ fun ChatScreen(
     var composerDockHeightPx by remember { mutableIntStateOf(0) }
     var showScrollToBottom by remember(activeSessionId) { mutableStateOf(false) }
     var scrollToLatestSignal by remember { mutableIntStateOf(0) }
+
+    val activeAskQuestion = remember(messages, turnState) {
+        val last = messages.lastOrNull()
+        if (!turnState.isActive && last != null && last.role == MessageRole.ASSISTANT && !last.isStreaming) {
+            parseAskQuestionPrompt(last)
+        } else {
+            null
+        }
+    }
+    var isAskQuestionMinimized by remember(activeAskQuestion?.messageId) { mutableStateOf(false) }
 
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -238,6 +253,7 @@ fun ChatScreen(
                             topPadding = topContentPadding,
                             bottomPadding = bottomContentPadding,
                             imeBottomPx = imeBottomPx,
+                            isTurnActive = turnState.isActive,
                             scrollToLatestSignal = scrollToLatestSignal,
                             onCanScrollForwardChange = { showScrollToBottom = it },
                             modifier = Modifier.fillMaxSize(),
@@ -330,49 +346,78 @@ fun ChatScreen(
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = swarmSnapshot?.active == true && !isSwarmStripDismissed,
-                    enter = pillEnter,
-                    exit = pillExit,
-                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { composerDockHeightPx = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val activeSwarm = swarmSnapshot
-                    if (activeSwarm != null) {
-                        dev.antigravityx.ui.components.SwarmStatusStrip(
-                            swarm = activeSwarm,
-                            onOpenBoard = onOpenSwarmBoard,
-                            onDismissStrip = onDismissSwarmStrip,
-                        )
+                    AnimatedVisibility(
+                        visible = swarmSnapshot?.active == true && !isSwarmStripDismissed,
+                        enter = pillEnter,
+                        exit = pillExit,
+                        modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                    ) {
+                        val activeSwarm = swarmSnapshot
+                        if (activeSwarm != null) {
+                            dev.antigravityx.ui.components.SwarmStatusStrip(
+                                swarm = activeSwarm,
+                                onOpenBoard = onOpenSwarmBoard,
+                                onDismissStrip = onDismissSwarmStrip,
+                            )
+                        }
                     }
-                }
 
-                ComposerBar(
-                    text = composerText,
-                    onTextChange = onComposerTextChange,
-                    onSend = onSendPrompt,
-                    onCancel = onCancelTurn,
-                    turnState = turnState,
-                    contextUsage = contextUsage,
-                    selectedModel = selectedModel,
-                    selectedEffort = selectedEffort,
-                    agentMode = agentMode,
-                    onOpenModelPicker = onOpenModelPicker,
-                    onCycleAgentMode = onCycleAgentMode,
-                    availableCommands = availableCommands,
-                    isSendEnabled = connectionState is ConnectionState.Ready,
-                    onContextVialClick = onOpenContextSheet,
-                    onQuickCompact = onQuickCompact,
-                    isModelPickerOpen = isModelPickerOpen,
-                    isContextOpen = isContextSheetOpen,
-                    pendingAttachments = pendingAttachments,
-                    onAttachImages = onAttachImages,
-                    onPasteImage = onPasteImage,
-                    onRemoveAttachment = onRemoveAttachment,
-                    quotaBuckets = quotaBuckets,
-                    isQuotaLoading = isQuotaLoading,
-                    onRefreshQuota = onRefreshQuota,
-                    onDockHeightChanged = { composerDockHeightPx = it },
-                )
+                    AnimatedVisibility(
+                        visible = activeAskQuestion != null,
+                        enter = pillEnter,
+                        exit = pillExit,
+                        modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                    ) {
+                        val currentPrompt = activeAskQuestion
+                        if (currentPrompt != null) {
+                            if (isAskQuestionMinimized) {
+                                AskQuestionCollapsedPill(
+                                    questionCount = currentPrompt.questions.size,
+                                    onExpand = { isAskQuestionMinimized = false },
+                                )
+                            } else {
+                                AskQuestionDockPanel(
+                                    prompt = currentPrompt,
+                                    onSubmit = onAnswerAskQuestion,
+                                    onMinimize = { isAskQuestionMinimized = true },
+                                )
+                            }
+                        }
+                    }
+
+                    ComposerBar(
+                        text = composerText,
+                        onTextChange = onComposerTextChange,
+                        onSend = onSendPrompt,
+                        onCancel = onCancelTurn,
+                        turnState = turnState,
+                        contextUsage = contextUsage,
+                        selectedModel = selectedModel,
+                        selectedEffort = selectedEffort,
+                        agentMode = agentMode,
+                        onOpenModelPicker = onOpenModelPicker,
+                        onCycleAgentMode = onCycleAgentMode,
+                        availableCommands = availableCommands,
+                        isSendEnabled = connectionState is ConnectionState.Ready,
+                        onContextVialClick = onOpenContextSheet,
+                        onQuickCompact = onQuickCompact,
+                        isModelPickerOpen = isModelPickerOpen,
+                        isContextOpen = isContextSheetOpen,
+                        pendingAttachments = pendingAttachments,
+                        onAttachImages = onAttachImages,
+                        onPasteImage = onPasteImage,
+                        onRemoveAttachment = onRemoveAttachment,
+                        quotaBuckets = quotaBuckets,
+                        isQuotaLoading = isQuotaLoading,
+                        onRefreshQuota = onRefreshQuota,
+                    )
+                }
             }
         }
     }

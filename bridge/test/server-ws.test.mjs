@@ -59,6 +59,28 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
     assert.equal(wsEvt.diff, '--- a/App.kt\n+++ b/App.kt\n-old\n+new');
     assert.equal(wsEvt.isError, false);
     assert.equal(wsEvt.status, 'completed');
+
+    const askEvt = normalizeEventForWs({
+      type: 'tool.call',
+      sessionId: 's1',
+      toolCallId: 'call-ask-1',
+      kind: 'ask_question',
+      title: 'ask_question',
+      rawInput: {
+        questions: [
+          {
+            question: 'Which option?',
+            options: ['Alpha', 'Beta'],
+            is_multi_select: false,
+          },
+        ],
+      },
+    });
+    assert.equal(askEvt.type, 'tool.call');
+    assert.equal(askEvt.name, 'ask_question');
+    const parsedAsk = JSON.parse(askEvt.argumentsSummary);
+    assert.equal(parsedAsk.questions.length, 1);
+    assert.equal(parsedAsk.questions[0].question, 'Which option?');
   });
 
   test('handles WebSocket upgrade auth, ping/pong, streaming events, and permission flow end-to-end', async () => {

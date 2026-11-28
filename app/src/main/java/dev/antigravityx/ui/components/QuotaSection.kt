@@ -23,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +50,7 @@ import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
+import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import java.time.Instant
@@ -75,9 +76,9 @@ internal fun QuotaSection(
             bucket !in gemini && bucket !in claude
         }
         buildList {
-            if (gemini.isNotEmpty()) add("Gemini" to gemini)
-            if (claude.isNotEmpty()) add("Claude / GPT" to claude)
-            if (others.isNotEmpty()) add("Other Models" to others)
+            if (gemini.isNotEmpty()) add(Triple("Gemini", "gemini", gemini))
+            if (claude.isNotEmpty()) add(Triple("Claude / GPT", "claude", claude))
+            if (others.isNotEmpty()) add(Triple("Other Models", "other", others))
         }
     }
 
@@ -88,20 +89,25 @@ internal fun QuotaSection(
         minRemaining == null -> Triple(
             if (isQuotaLoading) "Syncing" else "Idle",
             colors.textMuted,
-            colors.surfaceSubtle,
+            colors.surfaceGlass,
         )
         minRemaining >= 50 -> Triple(
             "Healthy",
             colors.success,
             colors.successSurface,
         )
-        minRemaining >= 15 -> Triple(
+        minRemaining >= 25 -> Triple(
+            "Moderate",
+            colors.accentPrismBlue,
+            colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f),
+        )
+        minRemaining >= 10 -> Triple(
             "Low",
             colors.warning,
             colors.warningSurface,
         )
         else -> Triple(
-            "Depleted",
+            "Critical",
             colors.error,
             colors.errorSurface,
         )
@@ -134,10 +140,11 @@ internal fun QuotaSection(
         reducedMotion = reducedMotion,
         pressedScale = 0.88f,
     )
+    val familyCardShape = remember { RoundedCornerShape(16.dp) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -146,11 +153,11 @@ internal fun QuotaSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
             ) {
                 Text(
                     text = "Usage Quota",
-                    style = AgxTextStyles.badge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1,
                 )
@@ -158,12 +165,17 @@ internal fun QuotaSection(
                     modifier = Modifier
                         .clip(RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)))
                         .background(statusBg)
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                        .border(
+                            width = 1.dp,
+                            color = statusColor.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = statusLabel,
-                        style = AgxTextStyles.badge.copy(fontSize = 9.5.sp),
+                        style = AgxTextStyles.badge.copy(fontWeight = FontWeight.SemiBold),
                         color = statusColor,
                         maxLines = 1,
                     )
@@ -172,14 +184,12 @@ internal fun QuotaSection(
 
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 34.dp, minHeight = 34.dp)
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .graphicsLayer {
                         scaleX = refreshScale.value
                         scaleY = refreshScale.value
                     }
                     .clip(CircleShape)
-                    .background(colors.surfaceSubtle)
-                    .border(width = 1.dp, color = colors.borderSubtle, shape = CircleShape)
                     .clickable(
                         interactionSource = refreshInteraction,
                         indication = null,
@@ -189,16 +199,25 @@ internal fun QuotaSection(
                     .semantics { contentDescription = "Refresh model quota" },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    tint = if (isQuotaLoading) colors.accentPrismBlue else colors.textSecondary,
+                Box(
                     modifier = Modifier
-                        .size(15.dp)
-                        .graphicsLayer {
-                            rotationZ = refreshSpinState.floatValue
-                        },
-                )
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceGlass)
+                        .border(width = 1.dp, color = colors.borderHairline, shape = CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = if (isQuotaLoading) colors.accentPrismBlue else colors.textSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer {
+                                rotationZ = refreshSpinState.floatValue
+                            },
+                    )
+                }
             }
         }
 
@@ -206,13 +225,14 @@ internal fun QuotaSection(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(AgxRadius.sm.coerceAtLeast(0.dp)))
-                    .background(colors.surfaceSubtle.copy(alpha = 0.7f))
+                    .clip(familyCardShape)
+                    .background(colors.surfaceGlass.copy(alpha = 0.72f))
+                    .border(1.dp, colors.borderSubtle, familyCardShape)
                     .clickable(
                         role = Role.Button,
                         onClick = onRefreshQuota,
                     )
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
@@ -221,7 +241,7 @@ internal fun QuotaSection(
                     } else {
                         "Tap refresh to load live agy quota"
                     },
-                    style = AgxTextStyles.badge,
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -230,25 +250,35 @@ internal fun QuotaSection(
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
             ) {
-                groupedBuckets.forEachIndexed { idx, (familyLabel, buckets) ->
-                    if (idx > 0) {
-                        HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.65f), thickness = 1.dp)
-                    }
+                groupedBuckets.forEach { (familyLabel, glyphKey, buckets) ->
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(familyCardShape)
+                            .background(colors.surfaceGlass.copy(alpha = if (colors.isDark) 0.72f else 0.90f))
+                            .border(width = 1.dp, color = colors.borderSubtle, shape = familyCardShape)
+                            .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = familyLabel,
-                            style = AgxTextStyles.badge.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ModelFamilyGlyph(
+                                family = glyphKey,
+                                modelId = glyphKey,
+                                isSelected = true,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = familyLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
                         buckets.forEach { bucket ->
                             QuotaBucketRow(
                                 bucket = bucket,
@@ -278,7 +308,8 @@ internal fun QuotaBucketRow(
 
     val barColor = when {
         clampedPct >= 50 -> colors.accentPrismBlue
-        clampedPct >= 15 -> colors.warning
+        clampedPct >= 25 -> if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+        clampedPct >= 10 -> colors.warning
         else -> colors.error
     }
     val baseWindowTitle = when {
@@ -304,7 +335,7 @@ internal fun QuotaBucketRow(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -313,31 +344,55 @@ internal fun QuotaBucketRow(
         ) {
             Text(
                 text = title,
-                style = AgxTextStyles.badge.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "$clampedPct% | $countdown",
-                style = AgxTextStyles.codeInline.copy(
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = colors.textPrimary,
-                maxLines = 1,
-                softWrap = false,
-            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "$clampedPct%",
+                    style = AgxTextStyles.codeInline.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)))
+                        .background(colors.surfaceSubtle)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = countdown,
+                        style = AgxTextStyles.codeInline.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
         }
 
         val trackRadius = AgxRadius.pill.coerceAtLeast(0.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(7.dp)
                 .clip(RoundedCornerShape(trackRadius))
                 .background(colors.surfaceSubtle),
         ) {
@@ -367,6 +422,7 @@ internal fun PopoverActionPill(
     isActive: Boolean,
     accentTint: Color,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     showStatusDot: Boolean = false,
 ) {
     val colors = AgxTheme.colors
@@ -376,28 +432,28 @@ internal fun PopoverActionPill(
     val scale = rememberPressScaleState(
         pressed = pressed,
         reducedMotion = reducedMotion,
-        pressedScale = 0.93f,
+        pressedScale = 0.94f,
     )
     val pillShape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
 
     val bgColor by animateColorAsState(
         targetValue = if (isActive) {
-            accentTint.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
+            accentTint.copy(alpha = if (colors.isDark) 0.22f else 0.13f)
         } else {
-            colors.surfaceSubtle
+            colors.surfaceGlass
         },
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "agx_popover_pill_bg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isActive) accentTint.copy(alpha = 0.55f) else colors.borderHairline,
+        targetValue = if (isActive) accentTint.copy(alpha = 0.50f) else colors.borderHairline,
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "agx_popover_pill_border",
     )
 
     Row(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 32.dp)
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -411,9 +467,9 @@ internal fun PopoverActionPill(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         if (showStatusDot) {
             Box(
@@ -427,7 +483,7 @@ internal fun PopoverActionPill(
             text = label,
             style = AgxTextStyles.badge.copy(
                 fontFamily = if (label.startsWith("/")) FontFamily.Monospace else FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
             ),
             color = if (isActive || label.startsWith("/")) accentTint else colors.textSecondary,
             maxLines = 1,
@@ -448,11 +504,11 @@ internal fun TelemetryMiniBadge(
     Row(
         modifier = Modifier
             .clip(shape)
-            .background(colors.surfaceSubtle)
+            .background(colors.surfaceGlass)
             .border(width = 1.dp, color = colors.borderSubtle, shape = shape)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         Box(
             modifier = Modifier
@@ -462,7 +518,7 @@ internal fun TelemetryMiniBadge(
         )
         Text(
             text = "$label $value",
-            style = AgxTextStyles.badge.copy(fontSize = 10.sp),
+            style = AgxTextStyles.badge.copy(fontSize = 10.5.sp),
             color = colors.textSecondary,
             maxLines = 1,
             softWrap = false,

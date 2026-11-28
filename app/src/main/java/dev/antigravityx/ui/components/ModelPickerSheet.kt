@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,13 +50,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +73,6 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
-import kotlin.math.sin
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.delay
 
@@ -164,6 +164,8 @@ fun ModelPickerSheetContent(
         }
     }
 
+    val headerBadgeShape = remember { RoundedCornerShape(11.dp) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -184,20 +186,20 @@ fun ModelPickerSheetContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .background(
                             brush = Brush.linearGradient(
                                 colors = listOf(
-                                    colors.accentPrismBlue.copy(alpha = 0.22f),
-                                    colors.accentPrimary.copy(alpha = 0.22f),
+                                    colors.accentPrismBlue.copy(alpha = 0.24f),
+                                    colors.accentPrimary.copy(alpha = 0.24f),
                                 ),
                             ),
-                            shape = RoundedCornerShape(AgxRadius.sm),
+                            shape = headerBadgeShape,
                         )
                         .border(
                             width = 1.dp,
-                            color = colors.accentPrimary.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(AgxRadius.sm),
+                            color = colors.accentPrimary.copy(alpha = 0.36f),
+                            shape = headerBadgeShape,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -225,7 +227,7 @@ fun ModelPickerSheetContent(
                             OpticalPill(
                                 containerColor = colors.surfaceSubtle.copy(alpha = 0.85f),
                                 borderColor = colors.borderHairline,
-                                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     text = "${groupedModels.size} live",
@@ -237,7 +239,7 @@ fun ModelPickerSheetContent(
                         }
                     }
                     Text(
-                        text = "Tap to select and slide reasoning intensity",
+                        text = "Tap a model · slide reasoning effort",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted,
                         maxLines = 1,
@@ -247,45 +249,44 @@ fun ModelPickerSheetContent(
             }
 
             if (onDone != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-                ) {
-                    OpticalPill(
-                        containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
-                        borderColor = colors.accentPrimary.copy(alpha = 0.45f),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDone()
-                        },
-                    ) {
-                        Text(
-                            text = "Done",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
-                            maxLines = 1,
+                val closeInteraction = remember { MutableInteractionSource() }
+                val closePressed by closeInteraction.collectIsPressedAsState()
+                val closeScale by rememberPressScaleState(
+                    pressed = closePressed,
+                    reducedMotion = reducedMotion,
+                    pressedScale = 0.90f,
+                )
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .graphicsLayer {
+                            scaleX = closeScale
+                            scaleY = closeScale
+                        }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = closeInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDone()
+                            },
                         )
-                    }
+                        .semantics { contentDescription = "Close models" },
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(colors.surfaceSubtle.copy(alpha = 0.75f))
-                            .border(1.dp, colors.borderHairline, CircleShape)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onDone()
-                                },
-                            ),
+                            .background(colors.surfaceSubtle.copy(alpha = 0.85f))
+                            .border(1.dp, colors.borderHairline, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close models",
+                            contentDescription = null,
                             tint = colors.textSecondary,
                             modifier = Modifier.size(17.dp),
                         )
@@ -299,7 +300,7 @@ fun ModelPickerSheetContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = AgxSpacing.sm),
-                cornerRadius = AgxRadius.md,
+                cornerRadius = 20.dp,
                 contentPadding = PaddingValues(AgxSpacing.lg),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs)) {
@@ -322,7 +323,7 @@ fun ModelPickerSheetContent(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .heightIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
             ) {
                 itemsIndexed(
                     items = groupedModels,
@@ -380,8 +381,8 @@ fun ModelPickerSheetContent(
         }
 
         Spacer(modifier = Modifier.height(AgxSpacing.sm))
-        HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-        Spacer(modifier = Modifier.height(AgxSpacing.xs))
+        HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
+        Spacer(modifier = Modifier.height(AgxSpacing.sm))
 
         ViewUsageRow(onClick = onViewUsage)
     }
@@ -401,7 +402,7 @@ private fun StaggeredModelEntrance(
             return@LaunchedEffect
         }
         if (progress.value < 1f) {
-            val delayMs = (index.coerceIn(0, 8) * 26L)
+            val delayMs = (index.coerceIn(0, 8) * 24L)
             if (delayMs > 0L) delay(delayMs)
             progress.animateTo(1f, AgxMotion.ondaSpring())
         }
@@ -437,8 +438,8 @@ private fun GroupedModelCard(
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
-    val rowCorner = AgxRadius.md.coerceAtLeast(0.dp)
-    val rowShape = remember(rowCorner) { RoundedCornerShape(rowCorner) }
+    val rowShape = remember { RoundedCornerShape(20.dp) }
+    val glyphShape = remember { RoundedCornerShape(11.dp) }
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -450,9 +451,9 @@ private fun GroupedModelCard(
 
     val backgroundColor by animateColorAsState(
         targetValue = when {
-            isSelected -> colors.surfaceHover.copy(alpha = if (colors.isDark) 0.85f else 0.92f)
-            isExpanded -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.85f)
-            else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.28f else 0.35f)
+            isSelected -> colors.surfaceHover.copy(alpha = if (colors.isDark) 0.88f else 0.94f)
+            isExpanded -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.74f else 0.86f)
+            else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.44f else 0.56f)
         },
         animationSpec = AgxMotion.snappySpec(reducedMotion),
         label = "model_card_bg",
@@ -461,16 +462,25 @@ private fun GroupedModelCard(
         when {
             isSelected -> Brush.linearGradient(
                 colors = listOf(
-                    colors.accentPrismBlue.copy(alpha = 0.75f),
-                    colors.accentPrimary.copy(alpha = 0.75f),
+                    colors.accentPrismBlue.copy(alpha = 0.78f),
+                    colors.accentPrimary.copy(alpha = 0.78f),
                 ),
             )
             isExpanded -> Brush.linearGradient(
                 colors = listOf(colors.borderHairline, colors.borderHairline),
             )
             else -> Brush.linearGradient(
-                colors = listOf(colors.borderSubtle.copy(alpha = 0.45f), colors.borderSubtle.copy(alpha = 0.45f)),
+                colors = listOf(colors.borderSubtle.copy(alpha = 0.75f), colors.borderSubtle.copy(alpha = 0.75f)),
             )
+        }
+    }
+    val glyphTint = remember(group.glyphFamily, group.baseId, colors) {
+        val key = "${group.glyphFamily.lowercase()} ${group.baseId.lowercase()}"
+        when {
+            key.contains("claude") || key.contains("anthropic") -> colors.warning
+            key.contains("gpt") || key.contains("openai") -> colors.success
+            key.contains("orchestrator") -> colors.accentPrismBlue
+            else -> colors.accentPrimary
         }
     }
     val chevronRotation by animateFloatAsState(
@@ -511,12 +521,28 @@ private fun GroupedModelCard(
             .fillMaxWidth()
             .clip(rowShape)
             .background(backgroundColor)
+            .drawBehind {
+                if (isSelected && size.width > 0f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.accentPrimary.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(36.dp.toPx(), 28.dp.toPx()),
+                            radius = size.width * 0.55f,
+                        ),
+                        radius = size.width * 0.55f,
+                        center = Offset(36.dp.toPx(), 28.dp.toPx()),
+                    )
+                }
+            }
             .border(width = if (isSelected) 1.25.dp else 1.dp, brush = borderBrush, shape = rowShape),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = AgxSpacing.minTapTarget)
+                .defaultMinSize(minHeight = 54.dp)
                 .graphicsLayer {
                     scaleX = headerScale.value
                     scaleY = headerScale.value
@@ -538,14 +564,22 @@ private fun GroupedModelCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(34.dp)
                     .background(
-                        color = if (isSelected) {
-                            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.12f)
-                        } else {
-                            Color.Transparent
-                        },
-                        shape = CircleShape,
+                        color = glyphTint.copy(
+                            alpha = when {
+                                isSelected && colors.isDark -> 0.24f
+                                isSelected -> 0.14f
+                                colors.isDark -> 0.12f
+                                else -> 0.08f
+                            },
+                        ),
+                        shape = glyphShape,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = glyphTint.copy(alpha = if (isSelected) 0.38f else 0.18f),
+                        shape = glyphShape,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -553,7 +587,7 @@ private fun GroupedModelCard(
                     family = group.glyphFamily,
                     modelId = group.baseId,
                     isSelected = isSelected,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
 
@@ -590,6 +624,20 @@ private fun GroupedModelCard(
                         badge = activeOrchestratorVariant.ifBlank { "Plan + Exec" },
                         colors = colors,
                     )
+                } else if (isSelected && !isExpanded && group.availableEfforts.isNotEmpty()) {
+                    OpticalPill(
+                        containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
+                        borderColor = colors.accentPrimary.copy(alpha = 0.38f),
+                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = previewEffort.label,
+                            style = AgxTextStyles.badge,
+                            color = if (colors.isDark) colors.accentSecondary else colors.accentPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
 
@@ -603,12 +651,20 @@ private fun GroupedModelCard(
                     scaleOut(targetScale = 0.70f, animationSpec = AgxMotion.snappySpec(reducedMotion)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
-                        tint = if (colors.isDark) colors.accentSecondary else colors.accentPrismBlue,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrismBlue,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(AgxSpacing.xs))
                 }
             }
@@ -657,7 +713,7 @@ private fun GroupedModelCard(
                         .padding(horizontal = AgxSpacing.md)
                         .padding(bottom = AgxSpacing.sm),
                 ) {
-                    HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                    HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
                     Spacer(modifier = Modifier.height(AgxSpacing.sm))
 
                     if (group.availableEfforts.size > 1) {
