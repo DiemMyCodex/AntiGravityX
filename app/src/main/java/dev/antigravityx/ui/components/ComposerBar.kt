@@ -122,6 +122,7 @@ fun ComposerBar(
     isQuotaLoading: Boolean = false,
     onRefreshQuota: (() -> Unit)? = null,
     onDockHeightChanged: ((Int) -> Unit)? = null,
+    isSwarmActive: Boolean = false,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -401,7 +402,11 @@ fun ComposerBar(
                 ) {
                     if (textFieldState.text.isEmpty()) {
                         Text(
-                            text = if (turnState.isActive) "Type to queue next message..." else "Ask Antigravity...",
+                            text = when {
+                                turnState.isActive && isSwarmActive -> "Message coordinator..."
+                                turnState.isActive -> "Type to queue next message..."
+                                else -> "Ask Antigravity..."
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.textMuted,
                             maxLines = 1,

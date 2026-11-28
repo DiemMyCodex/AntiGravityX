@@ -68,6 +68,7 @@ export function createBridgeTelemetry({
   fetchModelsFn,
   fetchQuotaFn,
   modelsCachePath = null,
+  modelsWarmDelayMs = 2500,
   state,
   activeTurns,
   broadcast,
@@ -81,6 +82,7 @@ export function createBridgeTelemetry({
     ? Math.min(initialDiskModels.updatedAtMs + MODELS_CACHE_TTL_MS, Date.now() + MODELS_CACHE_TTL_MS)
     : 0;
   let modelsInFlight = null;
+  let deferredModelsWarmTimer = null;
   let healthInFlight = null;
   let agyOneShotQueue = Promise.resolve();
 
@@ -103,11 +105,16 @@ export function createBridgeTelemetry({
     const tokenFilePath = path.join(agyHomeDir, 'antigravity-oauth-token');
     try {
       const st = fs.statSync(tokenFilePath);
-      if (!st.isFile()) return 'missing';
+      if (!st.isFile() || st.size <= 0) return 'missing';
       return `1:${st.mtimeMs}:${st.size}`;
     } catch {
       return 'missing';
     }
+  }
+
+  function hasOAuthToken() {
+    const sig = readOAuthTokenSignature();
+    return Boolean(sig) && sig !== 'missing';
   }
 
   let lastOAuthSig = readOAuthTokenSignature();
@@ -251,17 +258,44 @@ export function createBridgeTelemetry({
     return currentFetch;
   }
 
+  function clearDeferredModelsWarm() {
+    if (deferredModelsWarmTimer) {
+      clearTimeout(deferredModelsWarmTimer);
+      deferredModelsWarmTimer = null;
+    }
+  }
+
+  function scheduleDeferredModelsRefresh() {
+    if (modelsInFlight || deferredModelsWarmTimer) return;
+    if (modelsWarmDelayMs <= 0) {
+      void refreshModelsFromSource({ broadcastChanges: true }).catch(() => {});
+      return;
+    }
+    deferredModelsWarmTimer = setTimeout(() => {
+      deferredModelsWarmTimer = null;
+      void refreshModelsFromSource({ broadcastChanges: true }).catch(() => {});
+    }, modelsWarmDelayMs);
+    deferredModelsWarmTimer.unref?.();
+  }
+
+  function warmModels() {
+    const hasCached = Array.isArray(modelsCache) && modelsCache.length > 0;
+    const isFresh = hasCached && Date.now() < modelsCacheExpiresAt;
+    if (isFresh) return;
+    scheduleDeferredModelsRefresh();
+  }
+
   async function getCachedModels(forceRefresh = false) {
     const hasCached = Array.isArray(modelsCache) && modelsCache.length > 0;
     const isFresh = hasCached && Date.now() < modelsCacheExpiresAt;
     if (!forceRefresh && isFresh) {
       return modelsCache;
     }
-    // Stale-while-revalidate when disk cache exists: return immediately and refresh in background.
     if (!forceRefresh && hasCached && modelsCachePath) {
-      void refreshModelsFromSource({ broadcastChanges: true }).catch(() => {});
+      scheduleDeferredModelsRefresh();
       return modelsCache;
     }
+    clearDeferredModelsWarm();
     return refreshModelsFromSource({ broadcastChanges: false });
   }
 
@@ -274,7 +308,8 @@ export function createBridgeTelemetry({
       let ok = true;
       let agyVersion = state.agyVersion;
       let protocolVersion = state.protocolVersion;
-      let authenticated = state.authenticated;
+      const tokenPresent = hasOAuthToken();
+      let authenticated = tokenPresent ? true : state.authenticated;
 
       try {
         const initRes = await acpClient.ensureStarted();
@@ -283,17 +318,21 @@ export function createBridgeTelemetry({
         state.agyVersion = agyVersion;
         state.protocolVersion = protocolVersion;
 
-        try {
-          const listRes = await acpClient.sessionList({});
+        if (tokenPresent) {
           authenticated = true;
-          if (Array.isArray(listRes?.sessions)) {
-            state.sessions = applySessionMetaToList(listRes.sessions);
-          }
-        } catch (err) {
-          if (err instanceof AcpRpcError && err.isAuthRequired) {
-            authenticated = false;
-          } else {
-            authenticated = state.authenticated;
+        } else {
+          try {
+            const listRes = await acpClient.sessionList({});
+            authenticated = true;
+            if (Array.isArray(listRes?.sessions)) {
+              state.sessions = applySessionMetaToList(listRes.sessions);
+            }
+          } catch (err) {
+            if (err instanceof AcpRpcError && err.isAuthRequired) {
+              authenticated = false;
+            } else {
+              authenticated = state.authenticated;
+            }
           }
         }
         state.authenticated = authenticated;
@@ -341,11 +380,14 @@ export function createBridgeTelemetry({
 
   return {
     readOAuthTokenSignature,
+    hasOAuthToken,
     invalidateQuotaCache,
     broadcastQuotaAndState,
     syncOAuthChangeIfNeeded,
     getQuotaSnapshot,
     getCachedModels,
+    warmModels,
+    clearDeferredModelsWarm,
     probeHealth,
     completeOAuthLogin,
     setLastOAuthSig: (sig) => {

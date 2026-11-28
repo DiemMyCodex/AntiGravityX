@@ -58,6 +58,7 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
     when (event) {
         is BridgeEvent.StateSync -> {
             var sessionToRebind: Pair<String, Boolean>? = null
+            var transitionedFromAuthToReady = false
             _uiState.update { state ->
                 val updatedHealth = (state.healthStatus ?: HealthStatus()).copy(
                     ok = true,
@@ -122,6 +123,9 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     event.authenticated -> ConnectionState.Ready
                     else -> state.connectionState
                 }
+                if (state.connectionState is ConnectionState.AuthRequired && nextConn is ConnectionState.Ready) {
+                    transitionedFromAuthToReady = true
+                }
                 val cleanedMessages = if (bridgeLostSession) {
                     finishStreamingMessage(state.messages)
                 } else {
@@ -184,9 +188,17 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     val url = bridgeClient.startOAuthLogin().getOrNull()?.url.orEmpty()
                     _uiState.update { it.copy(connectionState = ConnectionState.AuthRequired(url)) }
                 }
-            } else if (event.authenticated && _uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
-                viewModelScope.launch {
-                    refreshQuotaInternal()
+            } else if (event.authenticated) {
+                if (transitionedFromAuthToReady) {
+                    viewModelScope.launch {
+                        refreshStatsInternal(_uiState.value.selectedStatsRange)
+                    }
+                    viewModelScope.launch {
+                        refreshModelsInternal()
+                    }
+                }
+                if (_uiState.value.quotaBuckets.isEmpty() && !_uiState.value.isQuotaLoading) {
+                    scheduleDeferredQuotaRefresh()
                 }
             }
             val syncedSessionId = _uiState.value.activeSessionId
@@ -495,21 +507,33 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     }
                 }
                 if (!isSessionLoaded) {
+                    cancelRequestedForActiveTurn = false
                     val currentSid = _uiState.value.activeSessionId
+                    val matchedPrompts = mutableListOf<String>()
+                    val matchedAttachments = mutableListOf<dev.antigravityx.model.ImageAttachment>()
                     while (pendingQueuedPrompts.isNotEmpty()) {
-                        val nextQueued = pendingQueuedPrompts.first()
+                        val nextQueued = pendingQueuedPrompts.removeFirst()
                         if (nextQueued.sessionId != null && currentSid != null && nextQueued.sessionId != currentSid) {
-                            pendingQueuedPrompts.removeFirst()
                             continue
                         }
-                        pendingQueuedPrompts.removeFirst()
+                        if (nextQueued.prompt.isNotBlank()) {
+                            matchedPrompts.add(nextQueued.prompt)
+                        }
+                        if (nextQueued.attachments.isNotEmpty()) {
+                            val remainingSlots = (MAX_PENDING_ATTACHMENTS - matchedAttachments.size).coerceAtLeast(0)
+                            if (remainingSlots > 0) {
+                                matchedAttachments.addAll(nextQueued.attachments.take(remainingSlots))
+                            }
+                        }
+                    }
+                    val combinedPrompt = matchedPrompts.joinToString("\n")
+                    if (combinedPrompt.isNotEmpty() || matchedAttachments.isNotEmpty()) {
                         dispatchPromptInternal(
-                            prompt = nextQueued.prompt,
-                            attachments = nextQueued.attachments,
+                            prompt = combinedPrompt,
+                            attachments = matchedAttachments.toImmutableList(),
                             clearComposer = false,
                             appendUserMessage = false,
                         )
-                        break
                     }
                 }
             }

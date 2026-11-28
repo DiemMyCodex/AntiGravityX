@@ -425,6 +425,7 @@ fun ChatScreen(
                         quotaBuckets = quotaBuckets,
                         isQuotaLoading = isQuotaLoading,
                         onRefreshQuota = onRefreshQuota,
+                        isSwarmActive = swarmSnapshot?.active == true,
                     )
                 }
             }

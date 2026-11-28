@@ -28,6 +28,7 @@ export function createSessionConfigController({
   isStopped,
 }) {
   let activeConfigBatch = null;
+  const sessionsRefreshInFlight = new Map();
 
   function resetAppliedConfig() {
     appliedConfig.sessionId = null;
@@ -91,21 +92,34 @@ export function createSessionConfigController({
     }
   }
 
-  async function refreshSessionsFromAcp({ cwd: filterCwd = '' } = {}) {
-    try {
-      const res = await acpClient.sessionList(filterCwd ? { cwd: filterCwd } : {});
-      let sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
-      if (state.sessionId && !deletedSet.has(state.sessionId)) {
-        const localEntry = state.sessions.find((s) => s && s.sessionId === state.sessionId);
-        if (localEntry && sessions.every((s) => s && s.sessionId !== state.sessionId)) {
-          sessions = [localEntry, ...sessions];
+  function refreshSessionsFromAcp({ cwd: filterCwd = '' } = {}) {
+    const key = String(filterCwd || '');
+    const existing = sessionsRefreshInFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+    const pending = (async () => {
+      try {
+        const res = await acpClient.sessionList(key ? { cwd: key } : {});
+        let sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
+        if (state.sessionId && !deletedSet.has(state.sessionId)) {
+          const localEntry = state.sessions.find((s) => s && s.sessionId === state.sessionId);
+          if (localEntry && sessions.every((s) => s && s.sessionId !== state.sessionId)) {
+            sessions = [localEntry, ...sessions];
+          }
+        }
+        state.sessions = sessions;
+        return sessions;
+      } catch {
+        return state.sessions;
+      } finally {
+        if (sessionsRefreshInFlight.get(key) === pending) {
+          sessionsRefreshInFlight.delete(key);
         }
       }
-      state.sessions = sessions;
-      return sessions;
-    } catch {
-      return state.sessions;
-    }
+    })();
+    sessionsRefreshInFlight.set(key, pending);
+    return pending;
   }
 
   function captureSessionResultState(res) {

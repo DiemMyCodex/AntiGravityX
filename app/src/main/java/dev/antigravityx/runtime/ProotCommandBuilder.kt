@@ -13,12 +13,14 @@ object ProotCommandBuilder {
     const val DEFAULT_BRIDGE_PORT: Int = 47292
     const val GUEST_WORKSPACES_DIR: String = "/root/workspaces"
     const val GUEST_BRIDGE_DIR: String = "/opt/agx-bridge"
+    const val GUEST_GEMINI_DIR: String = "/root/.gemini"
     const val GUEST_NODE_BINARY: String = "/usr/bin/node"
     const val GUEST_BRIDGE_ENTRY: String = "/opt/agx-bridge/bin/agx-bridge.mjs"
     const val GUEST_TOKEN_PATH: String = "/root/.gemini/antigravityx/bridge.token"
     const val GUEST_PID_PATH: String = "/root/.gemini/antigravityx/bridge.pid"
     const val GUEST_META_PATH: String = "/root/.gemini/antigravityx/session-meta.json"
     const val GUEST_AGY_HOME_DIR: String = "/root/.gemini/antigravity-cli"
+    const val GUEST_BRAIN_DIR: String = "/root/.gemini/antigravity-cli/brain"
     const val GUEST_PATH: String =
         "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -36,6 +38,7 @@ object ProotCommandBuilder {
         bridgeDir: File,
         prootTmpDir: File,
         port: Int = DEFAULT_BRIDGE_PORT,
+        geminiDir: File = File(rootfsDir.parentFile ?: rootfsDir, "gemini"),
     ): ProotLaunchSpec {
         require(nativeLibDir.isNotBlank()) { "nativeLibDir must not be blank" }
         require(port in 1..65535) { "port must be in 1..65535" }
@@ -78,6 +81,8 @@ object ProotCommandBuilder {
             "${workspacesDir.absolutePath}:$GUEST_WORKSPACES_DIR",
             "-b",
             "${bridgeDir.absolutePath}:$GUEST_BRIDGE_DIR",
+            "-b",
+            "${geminiDir.absolutePath}:$GUEST_GEMINI_DIR",
             "/usr/bin/env",
             "-i",
             "HOME=/root",
@@ -93,6 +98,7 @@ object ProotCommandBuilder {
             "AGX_PID_PATH=$GUEST_PID_PATH",
             "AGX_META_PATH=$GUEST_META_PATH",
             "AGX_AGY_HOME_DIR=$GUEST_AGY_HOME_DIR",
+            "AGX_BRAIN_DIR=$GUEST_BRAIN_DIR",
             GUEST_NODE_BINARY,
             GUEST_BRIDGE_ENTRY,
         )
@@ -115,6 +121,7 @@ object ProotCommandBuilder {
             bridgeDir = AgxPaths.bridgeDir(context),
             prootTmpDir = AgxPaths.prootTmpDir(context),
             port = port,
+            geminiDir = AgxPaths.geminiDir(context),
         )
         return ProcessBuilder(spec.command).apply {
             directory(spec.workingDirectory)

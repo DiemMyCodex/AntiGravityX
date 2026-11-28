@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,6 +88,16 @@ export {
   writeTokenFile,
 };
 
+function hasMatchingTokenFile(targetPath, expectedToken) {
+  try {
+    const st = fs.statSync(targetPath);
+    if (!st.isFile() || (st.mode & 0o777) !== 0o600) return false;
+    return fs.readFileSync(targetPath, 'utf8').trim() === expectedToken;
+  } catch {
+    return false;
+  }
+}
+
 export function createBridgeServer(options = {}) {
   const host = assertLoopbackHost(options.host ?? DEFAULT_HOST);
   const port = options.port ?? DEFAULT_PORT;
@@ -96,9 +107,12 @@ export function createBridgeServer(options = {}) {
   const modelsCachePath = options.modelsCachePath === undefined
     ? (metaPath ? path.join(path.dirname(metaPath), 'models-cache.json') : null)
     : options.modelsCachePath;
+  const modelsWarmDelayMs = Math.max(0, Number(options.modelsWarmDelayMs ?? 2500));
   const agyHomeDir = options.agyHomeDir === undefined ? DEFAULT_AGY_HOME_DIR : options.agyHomeDir;
   const cwd = options.cwd ?? process.cwd();
-  const brainDir = options.brainDir;
+  const brainDir = options.brainDir === undefined
+    ? (agyHomeDir ? path.join(agyHomeDir, 'brain') : undefined)
+    : options.brainDir;
 
   const ownsAcpClient = !options.acpClient;
   const ownsAuthManager = !options.authManager;
@@ -214,6 +228,7 @@ export function createBridgeServer(options = {}) {
     fetchModelsFn,
     fetchQuotaFn,
     modelsCachePath,
+    modelsWarmDelayMs,
     state,
     activeTurns,
     broadcast,
@@ -221,6 +236,10 @@ export function createBridgeServer(options = {}) {
     applySessionMetaToList: sessionController.applySessionMetaToList,
     resetAppliedConfig: sessionController.resetAppliedConfig,
   });
+
+  if (telemetry.hasOAuthToken()) {
+    state.authenticated = true;
+  }
 
   const externalSync = createExternalSyncController({
     agyHomeDir,
@@ -348,7 +367,7 @@ export function createBridgeServer(options = {}) {
 
     async start() {
       stopped = false;
-      if (tokenPath) {
+      if (tokenPath && !hasMatchingTokenFile(tokenPath, token)) {
         writeTokenFile(tokenPath, token);
       }
       externalSync.refreshSummariesSignature();
@@ -371,7 +390,7 @@ export function createBridgeServer(options = {}) {
             }
           })
           .catch(() => {});
-        void telemetry.getCachedModels().catch(() => {});
+        telemetry.warmModels();
       }
       return server.address();
     },
@@ -382,6 +401,7 @@ export function createBridgeServer(options = {}) {
 
     async stop() {
       stopped = true;
+      telemetry.clearDeferredModelsWarm();
       externalSync.clearPollTimer();
       acpClient.off('event', sessionController.onAcpEvent);
       acpClient.off('exit', sessionController.onAcpExit);

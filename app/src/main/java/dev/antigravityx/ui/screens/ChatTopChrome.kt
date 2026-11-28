@@ -58,9 +58,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.TurnState
+import dev.antigravityx.runtime.AgxRuntimeService
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
@@ -256,6 +259,8 @@ internal fun ConnectionBanner(
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
+    val activePort by AgxRuntimeService.activePort.collectAsStateWithLifecycle()
+    val bridgeEndpoint = "${BridgeProtocol.LOOPBACK_HOST}:$activePort"
     val title: String
     val subtitle: String
     val actionLabel: String?
@@ -265,7 +270,7 @@ internal fun ConnectionBanner(
     when (state) {
         ConnectionState.Disconnected -> {
             title = "Embedded runtime stopped"
-            subtitle = "Start the Ubuntu PRoot bridge on 127.0.0.1:47291."
+            subtitle = "Start the Ubuntu PRoot bridge on $bridgeEndpoint."
             actionLabel = "Start Runtime"
             onAction = onStartRuntime
             accent = colors.warning
@@ -279,7 +284,7 @@ internal fun ConnectionBanner(
         }
         ConnectionState.StartingRuntime -> {
             title = "Starting Ubuntu PRoot runtime..."
-            subtitle = "Launching embedded bridge on 127.0.0.1:47291..."
+            subtitle = "Launching embedded bridge on $bridgeEndpoint..."
             actionLabel = null
             onAction = null
             accent = colors.accentPrismBlue

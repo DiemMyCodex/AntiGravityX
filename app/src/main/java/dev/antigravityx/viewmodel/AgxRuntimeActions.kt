@@ -12,13 +12,15 @@ import dev.antigravityx.runtime.AgxRuntimeService
 import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.RootfsInstaller
+import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
     val currentState = _uiState.value
@@ -29,22 +31,38 @@ internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
     if (hasBootstrapped && daemonRunning && currentState.connectionState is ConnectionState.Ready && currentState.hasBridgeToken) {
         return
     }
+    if (hasBootstrapped && runtimeBootstrapJob?.isActive == true) {
+        return
+    }
     hasBootstrapped = true
     val appContext = context.applicationContext
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
-    _uiState.update { it.copy(activeBridgePort = embeddedPort) }
+    _uiState.update { state ->
+        val nextConn = if (state.connectionState is ConnectionState.Disconnected) {
+            if (daemonRunning) ConnectionState.Connecting else ConnectionState.StartingRuntime
+        } else {
+            state.connectionState
+        }
+        state.copy(
+            activeBridgePort = embeddedPort,
+            connectionState = nextConn,
+        )
+    }
     runtimeBootstrapJob?.cancel()
     runtimeBootstrapJob = viewModelScope.launch {
         val (storageOk, rootfsReady, localBundle) = withContext(Dispatchers.IO) {
             AgxPaths.ensureDirectoriesExist(appContext)
             RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
             RootfsInstaller.refreshState(appContext)
-            Triple(
-                AgxPaths.hasExternalStoragePermission(),
-                RootfsInstaller.isRootfsReady(appContext),
-                RootfsInstaller.hasLocalImportBundle(),
-            )
+            val ready = RootfsInstaller.installState.value is RuntimeInstallState.Ready
+            val storage = AgxPaths.hasExternalStoragePermission()
+            val bundle = if (!storage || !ready || _uiState.value.showSetupWizard) {
+                RootfsInstaller.hasLocalImportBundle()
+            } else {
+                _uiState.value.hasLocalImportBundle
+            }
+            Triple(storage, ready, bundle)
         }
         _uiState.update {
             it.copy(
@@ -81,16 +99,28 @@ internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
 }
 
 internal fun AgxViewModel.performOnResumeCheck(context: Context) {
+    if (runtimeBootstrapJob?.isActive == true) {
+        return
+    }
     val appContext = context.applicationContext
     viewModelScope.launch {
+        if (runtimeBootstrapJob?.isActive == true) {
+            return@launch
+        }
         val (storageOk, rootfsReady, localBundle) = withContext(Dispatchers.IO) {
             AgxPaths.ensureDirectoriesExist(appContext)
             RootfsInstaller.refreshState(appContext)
-            Triple(
-                AgxPaths.hasExternalStoragePermission(),
-                RootfsInstaller.isRootfsReady(appContext),
-                RootfsInstaller.hasLocalImportBundle(),
-            )
+            val ready = RootfsInstaller.installState.value is RuntimeInstallState.Ready
+            val storage = AgxPaths.hasExternalStoragePermission()
+            val bundle = if (!storage || !ready || _uiState.value.showSetupWizard) {
+                RootfsInstaller.hasLocalImportBundle()
+            } else {
+                _uiState.value.hasLocalImportBundle
+            }
+            Triple(storage, ready, bundle)
+        }
+        if (runtimeBootstrapJob?.isActive == true) {
+            return@launch
         }
         _uiState.update {
             it.copy(
@@ -112,7 +142,11 @@ internal fun AgxViewModel.performOnResumeCheck(context: Context) {
             conn is ConnectionState.Disconnected || (conn is ConnectionState.Error && conn.code != "unauthorized") -> {
                 val daemon = AgxRuntimeService.daemonState.value
                 if (daemon is DaemonState.Stopped || daemon is DaemonState.Error) {
-                    startEmbeddedRuntime(appContext)
+                    if (!hasBootstrapped) {
+                        bootstrapRuntime(appContext)
+                    } else {
+                        startEmbeddedRuntime(appContext)
+                    }
                 } else {
                     retryConnection()
                 }
@@ -227,14 +261,20 @@ internal fun AgxViewModel.performStartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
-    _uiState.update { it.copy(activeBridgePort = embeddedPort) }
+    val alreadyRunning = AgxRuntimeService.daemonState.value is DaemonState.Running
+    _uiState.update {
+        it.copy(
+            activeBridgePort = embeddedPort,
+            connectionState = if (alreadyRunning) ConnectionState.Connecting else ConnectionState.StartingRuntime,
+        )
+    }
     runtimeBootstrapJob?.cancel()
     runtimeBootstrapJob = viewModelScope.launch {
         val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
             AgxPaths.ensureDirectoriesExist(appContext)
             RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
             RootfsInstaller.refreshState(appContext)
-            AgxPaths.hasExternalStoragePermission() to RootfsInstaller.isRootfsReady(appContext)
+            AgxPaths.hasExternalStoragePermission() to (RootfsInstaller.installState.value is RuntimeInstallState.Ready)
         }
         if (!storageOk || !rootfsReady) {
             _uiState.update {
@@ -260,13 +300,19 @@ internal fun AgxViewModel.performRestartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
-    _uiState.update { it.copy(activeBridgePort = embeddedPort) }
+    _uiState.update {
+        it.copy(
+            activeBridgePort = embeddedPort,
+            connectionState = ConnectionState.StartingRuntime,
+        )
+    }
     runtimeBootstrapJob?.cancel()
     runtimeBootstrapJob = viewModelScope.launch {
         val (storageOk, rootfsReady) = withContext(Dispatchers.IO) {
             AgxPaths.ensureDirectoriesExist(appContext)
             RootfsInstaller.ensureBridgeAssetsExtracted(appContext)
-            AgxPaths.hasExternalStoragePermission() to RootfsInstaller.isRootfsReady(appContext)
+            RootfsInstaller.refreshState(appContext)
+            AgxPaths.hasExternalStoragePermission() to (RootfsInstaller.installState.value is RuntimeInstallState.Ready)
         }
         if (!storageOk || !rootfsReady) {
             _uiState.update {
@@ -337,7 +383,8 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
         bridgeClient.disconnect()
     }
     val initialPort = AgxRuntimeService.activePort.value
-    val alreadyRunning = !restart && AgxRuntimeService.daemonState.value is DaemonState.Running
+    val priorDaemonState = AgxRuntimeService.daemonState.value
+    val alreadyRunning = !restart && priorDaemonState is DaemonState.Running
     bridgeClient.updatePort(initialPort)
     _uiState.update {
         it.copy(
@@ -357,55 +404,40 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
         return
     }
 
-    repeat(45) { attempt ->
-        val daemon = AgxRuntimeService.daemonState.value
-        if (daemon is DaemonState.Error) {
+    if ((restart && priorDaemonState is DaemonState.Running) || priorDaemonState is DaemonState.Error) {
+        withTimeoutOrNull(2_000L) {
+            AgxRuntimeService.daemonState.first { it != priorDaemonState }
+        }
+    }
+
+    val awaitedDaemon = withTimeoutOrNull(8_500L) {
+        AgxRuntimeService.daemonState.first { it is DaemonState.Running || it is DaemonState.Error }
+    } ?: AgxRuntimeService.daemonState.value
+
+    val livePort = AgxRuntimeService.activePort.value
+    bridgeClient.updatePort(livePort)
+    if (_uiState.value.activeBridgePort != livePort) {
+        _uiState.update { it.copy(activeBridgePort = livePort) }
+    }
+
+    when (awaitedDaemon) {
+        is DaemonState.Error -> {
             _uiState.update {
                 it.copy(
                     connectionState = ConnectionState.Error(
                         code = "runtime_error",
-                        message = daemon.message,
+                        message = awaitedDaemon.message,
                     ),
                 )
             }
-            return
         }
-        val livePort = AgxRuntimeService.activePort.value
-        bridgeClient.updatePort(livePort)
-        if (_uiState.value.activeBridgePort != livePort) {
-            _uiState.update { it.copy(activeBridgePort = livePort) }
-        }
-        if (daemon is DaemonState.Running) {
+        is DaemonState.Running -> {
             bootstrapBridge(connectImmediately = true)
-            return
         }
-        if (attempt >= 5) {
-            val health = bridgeClient.fetchHealth().getOrNull()
-            if (health != null) {
-                bootstrapBridge(prefetchedHealth = health)
-                return
-            }
+        else -> {
+            bootstrapBridge()
         }
-        delay(if (attempt < 15) 100L else 180L)
     }
-    val finalDaemon = AgxRuntimeService.daemonState.value
-    if (finalDaemon is DaemonState.Error) {
-        _uiState.update {
-            it.copy(
-                connectionState = ConnectionState.Error(
-                    code = "runtime_error",
-                    message = finalDaemon.message,
-                ),
-            )
-        }
-        return
-    }
-    val finalPort = AgxRuntimeService.activePort.value
-    bridgeClient.updatePort(finalPort)
-    if (_uiState.value.activeBridgePort != finalPort) {
-        _uiState.update { it.copy(activeBridgePort = finalPort) }
-    }
-    bootstrapBridge()
 }
 
 internal fun AgxViewModel.performSignInWithGoogle(context: Context, urlOverride: String? = null) {

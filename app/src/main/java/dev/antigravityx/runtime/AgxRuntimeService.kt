@@ -145,10 +145,11 @@ class AgxRuntimeService : Service() {
 
         supervisorJob = serviceScope.launch {
             var consecutiveFailures = 0
+            var preflightVerified = false
             while (isActive && !wantsToStop.get()) {
                 _daemonState.value = DaemonState.Starting
 
-                val setupError = prepareRuntimePreflight()
+                val setupError = prepareRuntimePreflight(skipSetupChecks = preflightVerified)
                 if (setupError != null) {
                     appendLog("Preflight failed: $setupError")
                     _daemonState.value = DaemonState.Error(setupError)
@@ -157,6 +158,7 @@ class AgxRuntimeService : Service() {
                     stopSelf()
                     return@launch
                 }
+                preflightVerified = true
 
                 val chosenPort = findAvailableLoopbackPort()
                 _activePort.value = chosenPort
@@ -239,19 +241,22 @@ class AgxRuntimeService : Service() {
         }
     }
 
-    private suspend fun prepareRuntimePreflight(): String? {
-        AgxPaths.ensureDirectoriesExist(this)
-        AgxPaths.workspacesDir().mkdirs()
+    private suspend fun prepareRuntimePreflight(skipSetupChecks: Boolean = false): String? {
+        if (!skipSetupChecks) {
+            AgxPaths.ensureDirectoriesExist(this)
 
-        if (!RootfsInstaller.ensureBridgeAssetsExtracted(this)) {
-            return "Failed to extract bridge assets from APK"
-        }
-        if (!RootfsInstaller.isRootfsReady(this)) {
+            if (!RootfsInstaller.ensureBridgeAssetsExtracted(this)) {
+                return "Failed to extract bridge assets from APK"
+            }
+            if (!RootfsInstaller.isRootfsReady(this)) {
+                return "Ubuntu rootfs is not installed"
+            }
+            val repaired = RootfsInstaller.ensureExecutablePermissions(this)
+            if (repaired > 0) {
+                appendLog("Repaired execute permissions on $repaired rootfs binaries")
+            }
+        } else if (!RootfsInstaller.isRootfsReady(this)) {
             return "Ubuntu rootfs is not installed"
-        }
-        val repaired = RootfsInstaller.ensureExecutablePermissions(this)
-        if (repaired > 0) {
-            appendLog("Repaired execute permissions on $repaired rootfs binaries")
         }
         RootfsInstaller.ensureBridgeToken(this)
 
@@ -275,7 +280,7 @@ class AgxRuntimeService : Service() {
                 return resolveBridgePid(process)
             }
             attempt++
-            delay(if (attempt < 10) 50L else 120L)
+            delay(if (attempt < 20) 25L else 80L)
         }
         return resolveBridgePid(process)
     }

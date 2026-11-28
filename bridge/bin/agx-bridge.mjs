@@ -32,7 +32,7 @@ const tokenPath = process.env.AGX_TOKEN_PATH || DEFAULT_TOKEN_PATH;
 const pidPath = process.env.AGX_PID_PATH || DEFAULT_PID_PATH;
 const metaPath = process.env.AGX_META_PATH || DEFAULT_META_PATH;
 const agyHomeDir = process.env.AGX_AGY_HOME_DIR || DEFAULT_AGY_HOME_DIR;
-const brainDir = process.env.AGX_BRAIN_DIR || undefined;
+const brainDir = process.env.AGX_BRAIN_DIR || path.join(agyHomeDir, 'brain');
 const cwd = process.env.AGX_CWD || process.cwd();
 
 let pairFileToken = '';

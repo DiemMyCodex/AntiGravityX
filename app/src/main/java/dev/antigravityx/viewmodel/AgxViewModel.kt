@@ -20,6 +20,8 @@ import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OrchestratorConfig
+import dev.antigravityx.model.OverviewStats
+import dev.antigravityx.model.OverviewStatsDto
 import dev.antigravityx.model.PermissionDecision
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SessionSummary
@@ -30,6 +32,7 @@ import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.runtime.AgxRuntimeService
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.RootfsInstaller
+import dev.antigravityx.runtime.RuntimeInstallState
 import dev.antigravityx.ui.screens.StatsRange
 import dev.antigravityx.ui.screens.clearAttachmentBitmapCache
 import kotlinx.collections.immutable.ImmutableList
@@ -67,6 +70,14 @@ class AgxViewModel(
             ?.takeIf { it.isNotBlank() }
             ?.let(BridgeProtocol::parseModels)
     }.getOrNull() ?: persistentListOf()
+    private val initialSelectedStatsRange = runCatching {
+        StatsRange.valueOf(prefs.getString(KEY_SELECTED_STATS_RANGE, StatsRange.DAYS_30.name).orEmpty())
+    }.getOrDefault(StatsRange.DAYS_30)
+    private val initialCachedOverviewStats: OverviewStats = runCatching {
+        prefs.getString(KEY_CACHED_OVERVIEW_STATS_JSON, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(BridgeProtocol::parseStats)
+    }.getOrNull() ?: OverviewStats()
     private val initialActiveSessionId = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty().trim()
 
     internal val bridgeClient = BridgeClient(
@@ -80,6 +91,8 @@ class AgxViewModel(
             models = initialCachedModels,
             selectedModelId = initialSelectedModelId,
             selectedEffort = initialSelectedEffort,
+            overviewStats = initialCachedOverviewStats,
+            selectedStatsRange = initialSelectedStatsRange,
             themePreset = initialPreset,
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
@@ -136,6 +149,34 @@ class AgxViewModel(
             }
     }
 
+    private fun persistCachedOverviewStats(stats: OverviewStats) {
+        runCatching {
+            val dto = OverviewStatsDto(
+                conversations = stats.conversations,
+                messages = stats.messages,
+                totalTokens = stats.totalTokens,
+                activeDays = stats.activeDays,
+                cacheHitRate = stats.cacheHitRate,
+                topModel = stats.topModel,
+                heatmap = stats.heatmap.toList(),
+                bookEquivalent = stats.bookEquivalent,
+            )
+            BridgeProtocol.json.encodeToString(OverviewStatsDto.serializer(), dto)
+        }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { encoded ->
+                if (prefs.getString(KEY_CACHED_OVERVIEW_STATS_JSON, null) != encoded) {
+                    prefs.edit().putString(KEY_CACHED_OVERVIEW_STATS_JSON, encoded).apply()
+                }
+            }
+    }
+
+    private fun persistSelectedStatsRange(range: StatsRange) {
+        if (prefs.getString(KEY_SELECTED_STATS_RANGE, null) != range.name) {
+            prefs.edit().putString(KEY_SELECTED_STATS_RANGE, range.name).apply()
+        }
+    }
+
     internal fun persistActiveSessionId(sessionId: String?) {
         val cleaned = sessionId?.trim().orEmpty()
         prefs.edit().apply {
@@ -150,7 +191,10 @@ class AgxViewModel(
     internal var pendingDeltaMessageId: String = ""
     private var deltaFlushJob: Job? = null
     internal val pendingQueuedPrompts = ArrayDeque<PendingQueuedPrompt>()
+    internal var cancelRequestedForActiveTurn: Boolean = false
     internal var runtimeBootstrapJob: Job? = null
+    internal var deferredQuotaJob: Job? = null
+    internal var statsRefreshJob: Job? = null
 
     @Volatile
     private var lastAskSubmittedMessageId: String = ""
@@ -205,7 +249,11 @@ class AgxViewModel(
     private fun observeRuntimeState() {
         viewModelScope.launch {
             RootfsInstaller.installState.collect { install ->
-                val localBundle = withContext(Dispatchers.IO) { RootfsInstaller.hasLocalImportBundle() }
+                val localBundle = if (install is RuntimeInstallState.NeedsSetup || install is RuntimeInstallState.Error) {
+                    withContext(Dispatchers.IO) { RootfsInstaller.hasLocalImportBundle() }
+                } else {
+                    _uiState.value.hasLocalImportBundle
+                }
                 _uiState.update { state ->
                     state.copy(
                         runtimeInstallState = install,
@@ -223,12 +271,13 @@ class AgxViewModel(
             AgxRuntimeService.daemonState.collect { daemon ->
                 var shouldDisconnect = false
                 var shouldReconnectWs = false
+                val bootstrapActive = runtimeBootstrapJob?.isActive == true
                 _uiState.update { state ->
                     val canSurfaceRuntimeError =
                         state.connectionState is ConnectionState.StartingRuntime ||
                             state.connectionState is ConnectionState.Connecting ||
                             (state.connectionState is ConnectionState.Error && state.connectionState.code == "ws_failure")
-                    val nextConnection = when {
+                    var nextConnection = when {
                         daemon is DaemonState.Error && canSurfaceRuntimeError -> {
                             shouldDisconnect = true
                             ConnectionState.Error(code = "runtime_error", message = daemon.message)
@@ -239,9 +288,13 @@ class AgxViewModel(
                     }
                     if (daemon is DaemonState.Running &&
                         (nextConnection is ConnectionState.Disconnected ||
+                            (!bootstrapActive && nextConnection is ConnectionState.StartingRuntime) ||
                             (nextConnection is ConnectionState.Error && nextConnection.code != "unauthorized"))
                     ) {
                         shouldReconnectWs = true
+                        if (nextConnection is ConnectionState.StartingRuntime) {
+                            nextConnection = ConnectionState.Connecting
+                        }
                     }
                     state.copy(
                         daemonState = daemon,
@@ -251,6 +304,11 @@ class AgxViewModel(
                 if (shouldDisconnect) {
                     bridgeClient.disconnect()
                 } else if (shouldReconnectWs && bridgeClient.connectionState.value !is ConnectionState.Ready) {
+                    val livePort = AgxRuntimeService.activePort.value
+                    bridgeClient.updatePort(livePort)
+                    _uiState.update { state ->
+                        if (state.activeBridgePort == livePort) state else state.copy(activeBridgePort = livePort)
+                    }
                     bridgeClient.connectWebSocket()
                 }
             }
@@ -600,8 +658,10 @@ class AgxViewModel(
     }
 
     fun selectStatsRange(range: StatsRange) {
+        persistSelectedStatsRange(range)
         _uiState.update { it.copy(selectedStatsRange = range) }
-        viewModelScope.launch {
+        statsRefreshJob?.cancel()
+        statsRefreshJob = viewModelScope.launch {
             refreshStatsInternal(range)
         }
     }
@@ -632,8 +692,24 @@ class AgxViewModel(
     }
 
     fun refreshQuota(forceRefresh: Boolean = false) {
+        deferredQuotaJob?.cancel()
+        deferredQuotaJob = null
         viewModelScope.launch {
             refreshQuotaInternal(forceRefresh = forceRefresh)
+        }
+    }
+
+    internal fun scheduleDeferredQuotaRefresh(delayMs: Long = 1_800L) {
+        if (deferredQuotaJob?.isActive == true) return
+        deferredQuotaJob = viewModelScope.launch {
+            delay(delayMs)
+            val state = _uiState.value
+            if (state.connectionState is ConnectionState.Ready &&
+                state.quotaBuckets.isEmpty() &&
+                !state.isQuotaLoading
+            ) {
+                refreshQuotaInternal(forceRefresh = false)
+            }
         }
     }
 
@@ -683,6 +759,7 @@ class AgxViewModel(
                 prompt = cleaned,
                 attachments = persistentListOf(),
                 clearComposer = false,
+                interruptActiveTurn = current.swarmSnapshot?.active == true,
             )
             return
         }
@@ -718,6 +795,7 @@ class AgxViewModel(
                 prompt = cleaned,
                 attachments = persistentListOf(),
                 clearComposer = false,
+                interruptActiveTurn = updatedState.swarmSnapshot?.active == true,
             )
             return
         }
@@ -849,9 +927,10 @@ class AgxViewModel(
                         bridgeClient.listSessions(cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() })
                     }
                     launch { refreshModelsInternal() }
-                    launch { refreshStatsInternal(currentState.selectedStatsRange) }
+                    statsRefreshJob?.cancel()
+                    statsRefreshJob = launch { refreshStatsInternal(currentState.selectedStatsRange) }
                     if (currentState.quotaBuckets.isEmpty() && !currentState.isQuotaLoading) {
-                        launch { refreshQuotaInternal() }
+                        scheduleDeferredQuotaRefresh()
                     }
                     if (userLockedModel && currentState.selectedModelId.isNotBlank() && !currentState.turnState.isActive) {
                         val outgoingEffort = resolveOutgoingEffort(
@@ -919,11 +998,30 @@ class AgxViewModel(
 
     internal suspend fun refreshStatsInternal(range: StatsRange) {
         _uiState.update { it.copy(isStatsLoading = true) }
-        val result = bridgeClient.fetchStats(days = range.days)
-        result.onSuccess { stats ->
-            _uiState.update { it.copy(overviewStats = stats, isStatsLoading = false) }
-        }.onFailure {
-            _uiState.update { it.copy(isStatsLoading = false) }
+        val retryDelaysMs = longArrayOf(800L, 1_800L)
+        var attempt = 0
+        while (true) {
+            val result = bridgeClient.fetchStats(days = range.days)
+            val stats = result.getOrNull()
+            if (stats != null) {
+                if (_uiState.value.selectedStatsRange == range) {
+                    _uiState.update { it.copy(overviewStats = stats, isStatsLoading = false) }
+                    persistCachedOverviewStats(stats)
+                } else {
+                    _uiState.update { it.copy(isStatsLoading = false) }
+                }
+                return
+            }
+            val current = _uiState.value
+            val canRetry = attempt < retryDelaysMs.size &&
+                current.connectionState is ConnectionState.Ready &&
+                current.selectedStatsRange == range
+            if (!canRetry) {
+                _uiState.update { it.copy(isStatsLoading = false) }
+                return
+            }
+            delay(retryDelaysMs[attempt])
+            attempt += 1
         }
     }
 

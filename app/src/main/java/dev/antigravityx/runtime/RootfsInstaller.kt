@@ -8,6 +8,7 @@ import android.system.OsConstants
 import androidx.compose.runtime.Immutable
 import dev.antigravityx.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
@@ -40,12 +42,15 @@ sealed interface RuntimeInstallState {
 object RootfsInstaller {
     private const val BRIDGE_ASSET_ROOT = "bridge"
     private const val BRIDGE_VERSION_FILE = ".bridge_version"
+    private const val GEMINI_MIGRATION_MARKER = ".agx_gemini_migrated_v1"
     private const val UBUNTU_BASE_URL =
         "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.4-base-arm64.tar.gz"
     private const val NODE_ARM64_URL =
         "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-arm64.tar.gz"
 
     private val installMutex = Mutex()
+    private val bridgeExtractMutex = Mutex()
+    private val geminiMigrationLock = Any()
     private val secureRandom = SecureRandom()
 
     private val downloadClient: OkHttpClient by lazy {
@@ -90,51 +95,55 @@ object RootfsInstaller {
     }
 
     suspend fun ensureBridgeAssetsExtracted(context: Context): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val bridgeDir = AgxPaths.bridgeDir(context)
-            val markerFile = File(bridgeDir, BRIDGE_VERSION_FILE)
-            val entryFile = File(bridgeDir, "bin/agx-bridge.mjs")
-            val targetVersion = BuildConfig.VERSION_CODE.toString()
+        bridgeExtractMutex.withLock {
+            withContext(NonCancellable) {
+                runCatching {
+                    val bridgeDir = AgxPaths.bridgeDir(context)
+                    val markerFile = File(bridgeDir, BRIDGE_VERSION_FILE)
+                    val entryFile = File(bridgeDir, "bin/agx-bridge.mjs")
+                    val targetVersion = BuildConfig.VERSION_CODE.toString()
 
-            if (markerFile.exists() &&
-                entryFile.exists() &&
-                runCatching { markerFile.readText().trim() == targetVersion }.getOrDefault(false)
-            ) {
-                return@withContext true
-            }
+                    if (markerFile.exists() &&
+                        entryFile.exists() &&
+                        runCatching { markerFile.readText().trim() == targetVersion }.getOrDefault(false)
+                    ) {
+                        return@runCatching true
+                    }
 
-            val stagingDir = File(context.filesDir, "bridge-staging")
-            if (stagingDir.exists()) {
-                stagingDir.deleteRecursively()
-            }
-            if (!stagingDir.mkdirs()) {
-                throw IOException("Failed to create bridge staging directory")
-            }
+                    val stagingDir = File(context.filesDir, "bridge-staging")
+                    if (stagingDir.exists()) {
+                        stagingDir.deleteRecursively()
+                    }
+                    if (!stagingDir.mkdirs()) {
+                        throw IOException("Failed to create bridge staging directory")
+                    }
 
-            copyAssetTree(context, BRIDGE_ASSET_ROOT, stagingDir)
-            if (!File(stagingDir, "bin/agx-bridge.mjs").exists()) {
-                throw IOException("Bridge entrypoint missing from APK assets/$BRIDGE_ASSET_ROOT")
-            }
-            File(stagingDir, BRIDGE_VERSION_FILE).writeText(targetVersion)
+                    copyAssetTree(context, BRIDGE_ASSET_ROOT, stagingDir)
+                    if (!File(stagingDir, "bin/agx-bridge.mjs").exists()) {
+                        throw IOException("Bridge entrypoint missing from APK assets/$BRIDGE_ASSET_ROOT")
+                    }
+                    File(stagingDir, BRIDGE_VERSION_FILE).writeText(targetVersion)
 
-            val backupDir = File(context.filesDir, "bridge-old")
-            if (backupDir.exists()) {
-                backupDir.deleteRecursively()
+                    val backupDir = File(context.filesDir, "bridge-old")
+                    if (backupDir.exists()) {
+                        backupDir.deleteRecursively()
+                    }
+                    if (bridgeDir.exists() && !bridgeDir.renameTo(backupDir)) {
+                        bridgeDir.deleteRecursively()
+                    }
+                    if (!stagingDir.renameTo(bridgeDir)) {
+                        if (backupDir.exists()) {
+                            backupDir.renameTo(bridgeDir)
+                        }
+                        throw IOException("Failed to swap bridge staging directory into ${bridgeDir.absolutePath}")
+                    }
+                    if (backupDir.exists()) {
+                        backupDir.deleteRecursively()
+                    }
+                    true
+                }.getOrDefault(false)
             }
-            if (bridgeDir.exists() && !bridgeDir.renameTo(backupDir)) {
-                bridgeDir.deleteRecursively()
-            }
-            if (!stagingDir.renameTo(bridgeDir)) {
-                if (backupDir.exists()) {
-                    backupDir.renameTo(bridgeDir)
-                }
-                throw IOException("Failed to swap bridge staging directory into ${bridgeDir.absolutePath}")
-            }
-            if (backupDir.exists()) {
-                backupDir.deleteRecursively()
-            }
-            true
-        }.getOrDefault(false)
+        }
     }
 
     suspend fun installFromLocalBundle(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
@@ -247,7 +256,28 @@ object RootfsInstaller {
         }
     }
 
+    fun migrateLegacyGeminiStateIfNeeded(context: Context): Boolean {
+        val geminiDir = AgxPaths.geminiDir(context)
+        val marker = File(geminiDir, GEMINI_MIGRATION_MARKER)
+        if (marker.exists()) return false
+
+        return synchronized(geminiMigrationLock) {
+            if (marker.exists()) return@synchronized false
+            AgxPaths.ensureDirectoriesExist(context)
+            val legacyDir = AgxPaths.legacyGeminiDir(context)
+            var migrated = false
+            if (legacyDir.exists() && legacyDir.isDirectory) {
+                migrated = mergeDirectoryMovePreservingExisting(legacyDir, geminiDir)
+                legacyDir.mkdirs()
+            }
+            enforceGeminiPermissions(context)
+            runCatching { marker.writeText("1\n") }
+            migrated
+        }
+    }
+
     fun ensureBridgeToken(context: Context): String {
+        migrateLegacyGeminiStateIfNeeded(context)
         val tokenFile = AgxPaths.bridgeTokenFile(context)
         val existing = readBridgeToken(context)
         if (existing.length >= 32) {
@@ -291,6 +321,12 @@ object RootfsInstaller {
         configureGuestEnvironment(stagingDir)
 
         val targetDir = AgxPaths.rootfsDir(context)
+        preserveAndMergeGeminiStateForRootfsSwap(
+            context = context,
+            existingRootfs = targetDir,
+            stagingDir = stagingDir,
+        )
+
         val backupDir = File(context.filesDir, "rootfs-old")
         if (backupDir.exists()) {
             backupDir.deleteRecursively()
@@ -314,6 +350,104 @@ object RootfsInstaller {
             throw IOException("Extracted rootfs is incomplete (missing node, sh/bash, or ld-linux-aarch64.so.1)")
         }
         _installState.value = RuntimeInstallState.Ready
+    }
+
+    private fun preserveAndMergeGeminiStateForRootfsSwap(
+        context: Context,
+        existingRootfs: File,
+        stagingDir: File,
+    ) {
+        synchronized(geminiMigrationLock) {
+            AgxPaths.ensureDirectoriesExist(context)
+            val geminiDir = AgxPaths.geminiDir(context)
+            if (existingRootfs.exists() && existingRootfs.isDirectory) {
+                val existingLegacy = File(existingRootfs, "root/.gemini")
+                if (existingLegacy.exists() && existingLegacy.isDirectory) {
+                    mergeDirectoryMovePreservingExisting(existingLegacy, geminiDir)
+                }
+            }
+            val stagedLegacy = File(stagingDir, "root/.gemini")
+            if (stagedLegacy.exists() && stagedLegacy.isDirectory) {
+                mergeDirectoryMovePreservingExisting(stagedLegacy, geminiDir)
+            }
+            File(stagingDir, "root/.gemini").mkdirs()
+            enforceGeminiPermissions(context)
+            runCatching { File(geminiDir, GEMINI_MIGRATION_MARKER).writeText("1\n") }
+        }
+    }
+
+    private fun enforceGeminiPermissions(context: Context) {
+        val geminiDir = AgxPaths.geminiDir(context)
+        val cliDir = AgxPaths.antigravityCliDir(context)
+        val agxDir = AgxPaths.antigravityxDir(context)
+        listOf(geminiDir, cliDir, agxDir).forEach { dir ->
+            if (dir.exists()) {
+                runCatching { Os.chmod(dir.absolutePath, 0b111_000_000) }
+            }
+        }
+        val privateFiles = listOf(
+            AgxPaths.bridgeTokenFile(context),
+            AgxPaths.sessionMetaFile(context),
+            File(cliDir, "antigravity-oauth-token"),
+        )
+        privateFiles.forEach { file ->
+            if (!isSymlink(file) && file.exists() && file.isFile) {
+                runCatching { Os.chmod(file.absolutePath, 0b110_000_000) }
+            }
+        }
+    }
+
+    internal fun mergeDirectoryMovePreservingExisting(srcDir: File, dstDir: File): Boolean {
+        if (!srcDir.exists() || !srcDir.isDirectory) return false
+        if (!dstDir.exists() && !isSymlink(dstDir)) {
+            dstDir.mkdirs()
+        }
+        val children = srcDir.listFiles() ?: return false
+        var movedAny = false
+        for (child in children) {
+            val dstChild = File(dstDir, child.name)
+            val childIsLink = isSymlink(child)
+            if (!existsOrSymlink(dstChild)) {
+                if (child.renameTo(dstChild)) {
+                    movedAny = true
+                } else if (childIsLink) {
+                    val copied = runCatching {
+                        val target = Os.readlink(child.absolutePath)
+                        Os.symlink(target, dstChild.absolutePath)
+                        child.delete()
+                        true
+                    }.getOrDefault(false)
+                    if (copied) movedAny = true
+                } else if (child.isDirectory) {
+                    dstChild.mkdirs()
+                    if (mergeDirectoryMovePreservingExisting(child, dstChild)) {
+                        movedAny = true
+                    }
+                    runCatching { child.delete() }
+                } else if (child.isFile) {
+                    val mode = runCatching { Os.lstat(child.absolutePath).st_mode and 0xFFF }.getOrDefault(0b110_000_000)
+                    val copied = runCatching {
+                        FileInputStream(child).use { input ->
+                            FileOutputStream(dstChild).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (mode > 0) {
+                            runCatching { Os.chmod(dstChild.absolutePath, mode) }
+                        }
+                        child.delete()
+                        true
+                    }.getOrDefault(false)
+                    if (copied) movedAny = true
+                }
+            } else if (!childIsLink && child.isDirectory && !isSymlink(dstChild) && dstChild.isDirectory) {
+                if (mergeDirectoryMovePreservingExisting(child, dstChild)) {
+                    movedAny = true
+                }
+                runCatching { child.delete() }
+            }
+        }
+        return movedAny
     }
 
     private fun configureGuestEnvironment(rootfs: File) {

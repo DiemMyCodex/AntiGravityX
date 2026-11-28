@@ -33,8 +33,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
@@ -48,7 +53,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,7 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -69,6 +75,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -335,11 +343,13 @@ private fun SwarmQuickLauncher(
 
     var selectedPresetId by rememberSaveable { mutableStateOf(SWARM_PRESETS.first().id) }
     var taskDraft by rememberSaveable { mutableStateOf("") }
+    var isDraftFocused by remember { mutableStateOf(false) }
     val selectedPreset = SWARM_PRESETS.firstOrNull { it.id == selectedPresetId } ?: SWARM_PRESETS.first()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
     ) {
@@ -434,19 +444,56 @@ private fun SwarmQuickLauncher(
             }
         }
 
-        OutlinedTextField(
-            value = taskDraft,
-            onValueChange = { taskDraft = it },
-            modifier = Modifier.fillMaxWidth(),
-            maxLines = 3,
-            placeholder = {
+        val launchGoal: () -> Unit = {
+            val goal = taskDraft.trim()
+            if (goal.isNotEmpty()) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val prompt = "/swarm $goal (${selectedPreset.rolesPrompt})"
+                taskDraft = ""
+                onLaunch(prompt)
+            }
+        }
+        val draftShape = RoundedCornerShape(AgxRadius.lg)
+        val draftBorderColor by animateColorAsState(
+            targetValue = if (isDraftFocused) colors.accentPrismBlue.copy(alpha = 0.56f) else colors.borderHairline,
+            animationSpec = AgxMotion.snappySpec(reducedMotion),
+            label = "swarm_launcher_draft_border",
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(draftShape)
+                .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.90f))
+                .border(1.dp, draftBorderColor, draftShape)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (taskDraft.isEmpty()) {
                 Text(
                     text = "Describe your goal (e.g. build login screen and tests)...",
                     style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            },
-            textStyle = MaterialTheme.typography.bodySmall,
-        )
+            }
+            BasicTextField(
+                value = taskDraft,
+                onValueChange = { taskDraft = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isDraftFocused = it.isFocused },
+                maxLines = 3,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.accentPrimary),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Send,
+                ),
+                keyboardActions = KeyboardActions(onSend = { launchGoal() }),
+            )
+        }
 
         val canLaunch = taskDraft.trim().isNotEmpty()
         val launchInteraction = remember { MutableInteractionSource() }
@@ -472,15 +519,7 @@ private fun SwarmQuickLauncher(
                     interactionSource = launchInteraction,
                     indication = null,
                     role = Role.Button,
-                    onClick = {
-                        val goal = taskDraft.trim()
-                        if (goal.isNotEmpty()) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val prompt = "/swarm $goal (${selectedPreset.rolesPrompt})"
-                            taskDraft = ""
-                            onLaunch(prompt)
-                        }
-                    },
+                    onClick = launchGoal,
                 )
                 .padding(horizontal = AgxSpacing.md),
             horizontalArrangement = Arrangement.Center,
@@ -818,6 +857,9 @@ fun SwarmBoardSheet(
 
                 AnimatedContent(
                     targetState = selectedTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
                     transitionSpec = {
                         if (reducedMotion) {
                             EnterTransition.None togetherWith ExitTransition.None
@@ -928,33 +970,79 @@ fun SwarmBoardSheet(
                     }
                 }
 
+                var isNoteFocused by remember { mutableStateOf(false) }
+                val canSend = draftNote.trim().isNotEmpty()
+                val submitNote: () -> Unit = {
+                    val text = draftNote.trim()
+                    if (text.isNotEmpty()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        draftNote = ""
+                        dismiss()
+                        onSendToSwarm(text)
+                    }
+                }
+                val noteBarShape = RoundedCornerShape(22.dp)
+                val noteBorderColor by animateColorAsState(
+                    targetValue = if (isNoteFocused) {
+                        colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.56f else 0.46f)
+                    } else {
+                        colors.borderHairline
+                    },
+                    animationSpec = AgxMotion.snappySpec(reducedMotion),
+                    label = "swarm_note_bar_border",
+                )
+                val sendInteraction = remember { MutableInteractionSource() }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(noteBarShape)
+                        .background(colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.90f))
+                        .border(if (isNoteFocused) 1.25.dp else 0.75.dp, noteBorderColor, noteBarShape)
+                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
                 ) {
-                    OutlinedTextField(
-                        value = draftNote,
-                        onValueChange = { draftNote = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (draftNote.isEmpty()) {
                             Text(
                                 text = if (isTurnActive) {
-                                    "Queue instruction for coordinator..."
+                                    "Send instruction to coordinator..."
                                 } else {
                                     "Tap @chip above or type instruction..."
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                        textStyle = MaterialTheme.typography.bodySmall,
-                    )
-                    val canSend = draftNote.trim().isNotEmpty()
-                    val sendInteraction = remember { MutableInteractionSource() }
+                        }
+                        BasicTextField(
+                            value = draftNote,
+                            onValueChange = { draftNote = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isNoteFocused = it.isFocused },
+                            maxLines = 3,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = colors.textPrimary,
+                            ),
+                            cursorBrush = SolidColor(colors.accentPrimary),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Send,
+                            ),
+                            keyboardActions = KeyboardActions(onSend = { submitNote() }),
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .agxPressScale(
                                 interactionSource = sendInteraction,
                                 pressedScale = 0.92f,
@@ -962,32 +1050,31 @@ fun SwarmBoardSheet(
                                 reducedMotion = reducedMotion,
                             )
                             .clip(CircleShape)
-                            .background(
-                                if (canSend) colors.accentPrimary else colors.surfaceSubtle,
-                            )
                             .clickable(
                                 enabled = canSend,
                                 interactionSource = sendInteraction,
                                 indication = null,
                                 role = Role.Button,
-                                onClick = {
-                                    val text = draftNote.trim()
-                                    if (text.isNotEmpty()) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        draftNote = ""
-                                        dismiss()
-                                        onSendToSwarm(text)
-                                    }
-                                },
+                                onClick = submitNote,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Send,
-                            contentDescription = "Send to swarm",
-                            tint = if (canSend) colors.textOnAccent else colors.textMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (canSend) colors.accentPrimary else colors.surfaceGlassElevated,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Send,
+                                contentDescription = "Send to swarm",
+                                tint = if (canSend) colors.textOnAccent else colors.textMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }

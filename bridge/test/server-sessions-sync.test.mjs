@@ -542,4 +542,59 @@ describe('server.mjs sessions, live transcript sync, lifecycle & swarm', () => {
       await acpClient.close();
     }
   });
+
+  test('coalesces concurrent session.list requests into a single ACP sessionList call', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+
+    let sessionListCalls = 0;
+    let releaseList;
+    const listGate = new Promise((resolve) => {
+      releaseList = resolve;
+    });
+    const origSessionList = acpClient.sessionList.bind(acpClient);
+    acpClient.sessionList = async (params) => {
+      sessionListCalls += 1;
+      await listGate;
+      return origSessionList(params);
+    };
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws1 = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      const ws2 = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws1.nextMessage();
+      await ws2.nextMessage();
+
+      ws1.sendJson({ type: 'session.list' });
+      ws2.sendJson({ type: 'session.list' });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(sessionListCalls, 1);
+
+      releaseList();
+      const [evt1, evt2] = await Promise.all([ws1.nextMessage(), ws2.nextMessage()]);
+      assert.equal(evt1.type, 'session.list');
+      assert.equal(evt2.type, 'session.list');
+      assert.equal(evt1.sessions.length, 2);
+      assert.equal(evt2.sessions.length, 2);
+
+      ws1.close();
+      ws2.close();
+    } finally {
+      releaseList?.();
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
 });

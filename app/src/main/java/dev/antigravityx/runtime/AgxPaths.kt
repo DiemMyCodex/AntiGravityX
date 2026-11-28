@@ -2,6 +2,7 @@ package dev.antigravityx.runtime
 
 import android.content.Context
 import android.os.Environment
+import android.system.Os
 import java.io.File
 
 object AgxPaths {
@@ -40,11 +41,21 @@ object AgxPaths {
 
     fun bridgeLogFile(context: Context): File = File(logsDir(context), "bridge.log")
 
+    fun geminiDir(context: Context): File = File(context.filesDir, "gemini")
+
+    fun legacyGeminiDir(context: Context): File = File(rootfsDir(context), "root/.gemini")
+
+    fun antigravityCliDir(context: Context): File = File(geminiDir(context), "antigravity-cli")
+
+    fun antigravityxDir(context: Context): File = File(geminiDir(context), "antigravityx")
+
+    fun sessionMetaFile(context: Context): File = File(antigravityxDir(context), "session-meta.json")
+
     fun bridgeTokenFile(context: Context): File =
-        File(rootfsDir(context), "root/.gemini/antigravityx/bridge.token")
+        File(antigravityxDir(context), "bridge.token")
 
     fun bridgePidFile(context: Context): File =
-        File(rootfsDir(context), "root/.gemini/antigravityx/bridge.pid")
+        File(antigravityxDir(context), "bridge.pid")
 
     fun nodeBinary(context: Context): File = File(rootfsDir(context), "usr/bin/node")
 
@@ -55,6 +66,9 @@ object AgxPaths {
         bridgeDir(context).mkdirs()
         prootTmpDir(context).mkdirs()
         logsDir(context).mkdirs()
+        ensurePrivateDir(geminiDir(context))
+        ensurePrivateDir(antigravityCliDir(context))
+        ensurePrivateDir(antigravityxDir(context))
 
         if (hasExternalStoragePermission()) {
             val externalDirs = listOf(
@@ -68,6 +82,13 @@ object AgxPaths {
                 ensureNomediaFile(dir)
             }
         }
+    }
+
+    private fun ensurePrivateDir(dir: File) {
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        runCatching { Os.chmod(dir.absolutePath, 0b111_000_000) }
     }
 
     private fun ensureNomediaFile(dir: File) {

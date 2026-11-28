@@ -148,6 +148,7 @@ internal fun AgxViewModel.performSendPrompt() {
             prompt = prompt,
             attachments = attachments,
             clearComposer = true,
+            interruptActiveTurn = current.swarmSnapshot?.active == true,
         )
         return
     }
@@ -164,6 +165,7 @@ internal fun AgxViewModel.performEnqueuePromptDuringActiveTurn(
     prompt: String,
     attachments: ImmutableList<ImageAttachment> = persistentListOf(),
     clearComposer: Boolean,
+    interruptActiveTurn: Boolean = false,
 ) {
     val current = _uiState.value
     if (prompt.isEmpty() && attachments.isEmpty()) return
@@ -187,10 +189,16 @@ internal fun AgxViewModel.performEnqueuePromptDuringActiveTurn(
             composerText = if (clearComposer) "" else state.composerText,
             pendingAttachments = if (clearComposer) persistentListOf() else state.pendingAttachments,
             messages = (state.messages + userMsg).toImmutableList(),
-            statusNotice = "Queued — will send right after current turn finishes.",
+            statusNotice = if (interruptActiveTurn) null else "Queued — will send right after current turn finishes.",
         )
         saveActiveSessionSnapshot(next)
         next
+    }
+    if (interruptActiveTurn && !cancelRequestedForActiveTurn) {
+        cancelRequestedForActiveTurn = true
+        viewModelScope.launch {
+            bridgeClient.cancelTurn(sessionId = current.activeSessionId)
+        }
     }
 }
 
@@ -202,6 +210,7 @@ internal fun AgxViewModel.performDispatchPromptInternal(
 ) {
     val current = _uiState.value
     if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
+    cancelRequestedForActiveTurn = false
 
     val lowerPrompt = prompt.lowercase()
     val now = System.currentTimeMillis()
@@ -276,6 +285,7 @@ internal fun AgxViewModel.performDispatchPromptInternal(
 
 internal fun AgxViewModel.performNewConversation() {
     pendingQueuedPrompts.clear()
+    cancelRequestedForActiveTurn = false
     flushPendingDeltas()
     val current = _uiState.value
     saveActiveSessionSnapshot(current)
@@ -322,6 +332,7 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
         return
     }
     pendingQueuedPrompts.clear()
+    cancelRequestedForActiveTurn = false
     saveActiveSessionSnapshot(current)
     pendingRestoreSessionId = null
     persistActiveSessionId(session.sessionId)
@@ -481,6 +492,7 @@ internal fun AgxViewModel.performRenameSession(session: SessionSummary, newTitle
 
 internal fun AgxViewModel.performDeleteSession(session: SessionSummary) {
     pendingQueuedPrompts.clear()
+    cancelRequestedForActiveTurn = false
     sessionSnapshots.remove(session.sessionId)
     val wasActive = _uiState.value.activeSessionId == session.sessionId
     if (wasActive) {

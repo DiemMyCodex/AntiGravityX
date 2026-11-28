@@ -403,6 +403,7 @@ describe('server.mjs security, HTTP routes, quota & orchestrator settings', () =
       assert.equal(fastRes.statusCode, 200);
       assert.equal(fastRes.json.models.length, 1);
       assert.equal(fastRes.json.models[0].id, 'gemini-4-neon-high');
+      assert.equal(warmStartedOrder.includes('fetchModels'), false);
 
       await fetchStarted;
       assert.equal(warmStartedOrder.includes('fetchModels'), true);
@@ -423,6 +424,82 @@ describe('server.mjs security, HTTP routes, quota & orchestrator settings', () =
       ws.close();
     } finally {
       fetchGate?.();
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('seeds auth from oauth token file, skips sessionList in /health, derives brainDir from agyHomeDir, and skips redundant token write', async () => {
+    const token = generateSessionToken();
+    const tokenPath = path.join(env.tmpDir, 'skip-write.token');
+    writeTokenFile(tokenPath, token);
+    const pastTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(tokenPath, pastTime, pastTime);
+    const beforeStat = fs.statSync(tokenPath);
+
+    const agyHomeDir = path.join(env.tmpDir, 'agy-home-derived');
+    const localBrainConv = path.join(agyHomeDir, 'brain', 'conv-derived');
+    fs.mkdirSync(localBrainConv, { recursive: true });
+    fs.writeFileSync(path.join(agyHomeDir, 'antigravity-oauth-token'), 'oauth-token-present', 'utf8');
+    fs.writeFileSync(
+      path.join(localBrainConv, 'transcript.jsonl'),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date().toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 1000,
+        cache_read_tokens: 200,
+        output_tokens: 34,
+      }) + '\n',
+      'utf8',
+    );
+
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    let sessionListCalls = 0;
+    const origSessionList = acpClient.sessionList.bind(acpClient);
+    acpClient.sessionList = async (...args) => {
+      sessionListCalls += 1;
+      return origSessionList(...args);
+    };
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      tokenPath,
+      agyHomeDir,
+      acpClient,
+      fetchModelsFn: async () => [],
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const afterStat = fs.statSync(tokenPath);
+      assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs);
+      assert.equal(afterStat.ino, beforeStat.ino);
+
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      const initialSync = await ws.nextMessage();
+      assert.equal(initialSync.type, 'state.sync');
+      assert.equal(initialSync.authenticated, true);
+
+      const health = await httpRequest({ port, urlPath: '/health', headers: { 'X-AGX-Token': token } });
+      assert.equal(health.statusCode, 200);
+      assert.equal(health.json.ok, true);
+      assert.equal(health.json.authenticated, true);
+      assert.equal(sessionListCalls, 0);
+
+      const statsRes = await httpRequest({ port, urlPath: '/stats?days=30', headers: { 'X-AGX-Token': token } });
+      assert.equal(statsRes.statusCode, 200);
+      assert.equal(statsRes.json.conversations, 1);
+      assert.equal(statsRes.json.totalTokens, 1234);
+
+      ws.close();
+    } finally {
       await bridge.stop();
       await acpClient.close();
     }

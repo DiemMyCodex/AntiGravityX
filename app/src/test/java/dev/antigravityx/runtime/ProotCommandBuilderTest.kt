@@ -19,6 +19,7 @@ class ProotCommandBuilderTest {
         val workspacesDir = File("/storage/emulated/0/Documents/AntigravityX/workspaces")
         val bridgeDir = File("/data/user/0/dev.antigravityx/files/bridge")
         val prootTmpDir = File("/data/user/0/dev.antigravityx/files/tmp")
+        val geminiDir = File("/data/user/0/dev.antigravityx/files/gemini")
 
         assertEquals(47292, ProotCommandBuilder.DEFAULT_BRIDGE_PORT)
 
@@ -28,6 +29,7 @@ class ProotCommandBuilderTest {
             workspacesDir = workspacesDir,
             bridgeDir = bridgeDir,
             prootTmpDir = prootTmpDir,
+            geminiDir = geminiDir,
         )
 
         assertEquals(nativeLibDir, spec.environment["LD_LIBRARY_PATH"])
@@ -60,6 +62,8 @@ class ProotCommandBuilderTest {
             "${workspacesDir.absolutePath}:/root/workspaces",
             "-b",
             "${bridgeDir.absolutePath}:/opt/agx-bridge",
+            "-b",
+            "${geminiDir.absolutePath}:/root/.gemini",
             "/usr/bin/env",
             "-i",
             "HOME=/root",
@@ -75,11 +79,73 @@ class ProotCommandBuilderTest {
             "AGX_PID_PATH=/root/.gemini/antigravityx/bridge.pid",
             "AGX_META_PATH=/root/.gemini/antigravityx/session-meta.json",
             "AGX_AGY_HOME_DIR=/root/.gemini/antigravity-cli",
+            "AGX_BRAIN_DIR=/root/.gemini/antigravity-cli/brain",
             "/usr/bin/node",
             "/opt/agx-bridge/bin/agx-bridge.mjs",
         )
 
         assertEquals(expectedCommand, spec.command)
+    }
+
+    @Test
+    fun buildBridgeSpec_defaultsGeminiDirBesideRootfsAndSupportsCustomGeminiBindMount() {
+        val rootfsDir = File("/data/files/rootfs")
+        val spec = ProotCommandBuilder.buildBridgeSpec(
+            nativeLibDir = "/data/app/lib/arm64",
+            rootfsDir = rootfsDir,
+            workspacesDir = File("/sdcard/Documents/AntigravityX/workspaces"),
+            bridgeDir = File("/data/files/bridge"),
+            prootTmpDir = File("/data/files/tmp"),
+        )
+        assertTrue(spec.command.contains("/data/files/gemini:/root/.gemini"))
+        assertTrue(spec.command.contains("AGX_BRAIN_DIR=/root/.gemini/antigravity-cli/brain"))
+
+        val customGemini = File("/data/custom/gemini-persist")
+        val customSpec = ProotCommandBuilder.buildBridgeSpec(
+            nativeLibDir = "/data/app/lib/arm64",
+            rootfsDir = rootfsDir,
+            workspacesDir = File("/sdcard/Documents/AntigravityX/workspaces"),
+            bridgeDir = File("/data/files/bridge"),
+            prootTmpDir = File("/data/files/tmp"),
+            geminiDir = customGemini,
+        )
+        assertTrue(customSpec.command.contains("${customGemini.absolutePath}:/root/.gemini"))
+    }
+
+    @Test
+    fun rootfsInstaller_mergeDirectoryMovePreservingExisting_migratesMissingWithoutClobbering() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("agx-gemini-mig-test").toFile()
+        try {
+            val legacyDir = File(tempRoot, "rootfs/root/.gemini")
+            val legacyTranscriptDir = File(legacyDir, "antigravity-cli/brain/sess-1/.system_generated/logs")
+            legacyTranscriptDir.mkdirs()
+            val legacyTranscript = File(legacyTranscriptDir, "transcript.jsonl")
+            legacyTranscript.writeText("{\"type\":\"USER_INPUT\"}\n")
+            val legacyAgxDir = File(legacyDir, "antigravityx").apply { mkdirs() }
+            File(legacyAgxDir, "bridge.token").writeText("old-token-value\n")
+            val legacySettings = File(legacyDir, "antigravity-cli/settings.json")
+            legacySettings.writeText("{\"old\":true}\n")
+
+            val persistentDir = File(tempRoot, "gemini")
+            File(persistentDir, "antigravity-cli").mkdirs()
+            val persistentSettings = File(persistentDir, "antigravity-cli/settings.json")
+            persistentSettings.writeText("{\"keep\":true}\n")
+
+            val moved = RootfsInstaller.mergeDirectoryMovePreservingExisting(legacyDir, persistentDir)
+            assertTrue(moved)
+            assertEquals("{\"keep\":true}\n", persistentSettings.readText())
+            assertEquals(
+                "{\"type\":\"USER_INPUT\"}\n",
+                File(persistentDir, "antigravity-cli/brain/sess-1/.system_generated/logs/transcript.jsonl").readText(),
+            )
+            assertEquals(
+                "old-token-value\n",
+                File(persistentDir, "antigravityx/bridge.token").readText(),
+            )
+            assertFalse(legacyTranscript.exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     @Test
