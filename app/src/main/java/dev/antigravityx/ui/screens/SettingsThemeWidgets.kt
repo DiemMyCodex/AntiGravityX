@@ -419,12 +419,3 @@ internal fun SettingsActionRow(
         )
     }
 }
-
-internal fun buildUpdateSubtitle(healthStatus: HealthStatus?): String {
-    val version = healthStatus?.agyVersion?.takeIf { it.isNotBlank() }
-    return if (version != null) {
-        "Current agy $version - embedded PRoot bridge"
-    } else {
-        "Verify installed agy version in embedded PRoot runtime"
-    }
-}

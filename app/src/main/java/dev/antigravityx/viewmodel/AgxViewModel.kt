@@ -131,7 +131,6 @@ class AgxViewModel(
     private var deltaFlushJob: Job? = null
     internal val pendingQueuedPrompts = ArrayDeque<PendingQueuedPrompt>()
     internal var runtimeBootstrapJob: Job? = null
-    internal var externalBridgeOverride: Boolean = false
 
     internal fun saveActiveSessionSnapshot(state: AgxUiState = _uiState.value) {
         val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
@@ -209,8 +208,7 @@ class AgxViewModel(
                             ConnectionState.Disconnected
                         else -> state.connectionState
                     }
-                    if (!externalBridgeOverride &&
-                        daemon is DaemonState.Running &&
+                    if (daemon is DaemonState.Running &&
                         (nextConnection is ConnectionState.Disconnected ||
                             (nextConnection is ConnectionState.Error && nextConnection.code != "unauthorized"))
                     ) {
@@ -230,11 +228,9 @@ class AgxViewModel(
         }
         viewModelScope.launch {
             AgxRuntimeService.activePort.collect { port ->
-                if (!externalBridgeOverride) {
-                    bridgeClient.updatePort(port)
-                    _uiState.update { state ->
-                        if (state.activeBridgePort == port) state else state.copy(activeBridgePort = port)
-                    }
+                bridgeClient.updatePort(port)
+                _uiState.update { state ->
+                    if (state.activeBridgePort == port) state else state.copy(activeBridgePort = port)
                 }
             }
         }
@@ -597,15 +593,8 @@ class AgxViewModel(
         _uiState.update { it.copy(wallpaperOpacity = clamped) }
     }
 
-    fun setBridgeToken(rawToken: String) = performSetBridgeToken(rawToken)
-
     fun readRuntimeLogTail(context: Context): String =
         AgxRuntimeService.readRecentLogTail(context)
-
-    fun pairFromUri(uri: Uri?): Boolean = performPairFromUri(uri)
-
-    fun pasteBridgeTokenFromClipboard(context: Context): Boolean =
-        performPasteBridgeTokenFromClipboard(context)
 
     fun checkCliUpdate() = performCheckCliUpdate()
 

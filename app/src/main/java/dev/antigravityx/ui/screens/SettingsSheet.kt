@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -91,15 +89,12 @@ fun SettingsSheet(
     onStopRuntime: () -> Unit,
     onSyncAccountAndQuota: () -> Unit,
     onOpenSetupWizard: () -> Unit,
-    onShareOrCopyBridgeLogPath: () -> Unit,
-    onCheckCliUpdate: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     daemonState: DaemonState = DaemonState.Stopped,
     activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
     onReadRuntimeLog: (() -> String)? = null,
     workspacePath: String = "Documents/AntigravityX/workspaces",
-    bridgeLogPath: String = "files/logs/bridge.log",
     agentMode: AgentMode = AgentMode.DEFAULT,
     onSelectAgentMode: (AgentMode) -> Unit = {},
     hasBridgeToken: Boolean = false,
@@ -109,7 +104,6 @@ fun SettingsSheet(
     onRequestBatteryUnrestricted: () -> Unit = {},
     onOpenAutostartSettings: () -> Unit = {},
     onOpenBatterySettings: () -> Unit = {},
-    onOpenTokenPairing: (() -> Unit)? = null,
     wallpaperOpacity: Float = 1f,
     onWallpaperOpacityChange: ((Float) -> Unit)? = null,
 ) {
@@ -744,43 +738,12 @@ fun SettingsSheet(
                         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
                         SettingsActionRow(
-                            icon = Icons.Rounded.Description,
-                            iconTint = colors.accentPrismBlue,
-                            title = "Share / Copy Bridge Log Path",
-                            subtitle = bridgeLogPath,
-                            onClick = onShareOrCopyBridgeLogPath,
-                        )
-
-                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-
-                        SettingsActionRow(
                             icon = Icons.Rounded.Lock,
                             iconTint = colors.accentSecondary,
                             title = "Re-authenticate Google OAuth",
                             subtitle = "Launch official agy acp --login in external browser",
                             onClick = onReauthenticateOAuth,
                         )
-
-                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Update,
-                            iconTint = colors.warning,
-                            title = "Check CLI Status",
-                            subtitle = buildUpdateSubtitle(healthStatus),
-                            onClick = onCheckCliUpdate,
-                        )
-
-                        if (onOpenTokenPairing != null) {
-                            HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-                            SettingsActionRow(
-                                icon = Icons.Rounded.Key,
-                                iconTint = colors.textSecondary,
-                                title = "External Bridge Token Pairing",
-                                subtitle = "Optional manual token override for external bridge mode",
-                                onClick = onOpenTokenPairing,
-                            )
-                        }
                     }
                 }
             }

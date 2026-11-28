@@ -1,0 +1,423 @@
+import test, { after, before, describe } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { AcpClient } from '../src/acp-client.mjs';
+import {
+  MAX_WS_PAYLOAD_BYTES,
+  createBridgeServer,
+  extractConfigFromOptions,
+  formatToolOutput,
+  formatUnifiedDiff,
+  generateSessionToken,
+  normalizeAcpMode,
+  normalizeEventForWs,
+  normalizePromptBlocks,
+  redactLargeBase64,
+  resolveAcpEffortValue,
+  resolveAcpModelValue,
+} from '../src/server.mjs';
+import {
+  connectTestWs,
+  createServerTestEnv,
+  httpRequest,
+} from './helpers/server-harness.mjs';
+
+let env;
+
+before(() => {
+  env = createServerTestEnv();
+});
+
+after(() => {
+  env?.cleanup();
+});
+
+describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache', () => {
+  test('normalizes tool.result rawOutput -> string and structured diff -> unified diff string', () => {
+    const unified = formatUnifiedDiff({
+      path: 'Main.kt',
+      oldText: 'val a = 1',
+      newText: 'val a = 2',
+    });
+    assert.equal(unified, '--- a/Main.kt\n+++ b/Main.kt\n-val a = 1\n+val a = 2');
+
+    const outputStr = formatToolOutput({ stdout: 'ok Bearer secret_token_12345', stderr: '' }, null);
+    assert.equal(outputStr.includes('secret_token_12345'), false);
+    assert.ok(outputStr.includes('[REDACTED]'));
+
+    const wsEvt = normalizeEventForWs({
+      type: 'tool.result',
+      sessionId: 's1',
+      toolCallId: 'call-9',
+      status: 'completed',
+      rawOutput: { output: 'Done' },
+      diff: { path: 'App.kt', oldText: 'old', newText: 'new' },
+    });
+    assert.equal(wsEvt.type, 'tool.result');
+    assert.equal(wsEvt.callId, 'call-9');
+    assert.equal(wsEvt.output, 'Done');
+    assert.equal(wsEvt.diff, '--- a/App.kt\n+++ b/App.kt\n-old\n+new');
+    assert.equal(wsEvt.isError, false);
+    assert.equal(wsEvt.status, 'completed');
+  });
+
+  test('handles WebSocket upgrade auth, ping/pong, streaming events, and permission flow end-to-end', async () => {
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+
+      // Reject unauthorized WS upgrade
+      const denied = await connectTestWs({ port, pathWithQuery: '/ws?token=wrong' });
+      assert.equal(denied.statusCode, 401);
+
+      // Connect with valid token query param
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      assert.equal(ws.statusCode, 101);
+
+      // Immediate state.sync on connect
+      const sync1 = await ws.nextMessage();
+      assert.equal(sync1.type, 'state.sync');
+
+      // Ping -> Pong verification (matches OkHttp 25s pingInterval)
+      ws.sendPing('hb-1');
+      await new Promise((r) => setTimeout(r, 40));
+      assert.deepEqual(ws.receivedPongs, ['hb-1']);
+
+      // session.list
+      ws.sendJson({ type: 'session.list' });
+      const listEvt = await ws.nextMessage();
+      assert.equal(listEvt.type, 'session.list');
+      assert.equal(listEvt.sessions.length, 2);
+      assert.equal(listEvt.sessions[0].sessionId, 'sess-alpha');
+
+      // session.new -> state.sync
+      ws.sendJson({ type: 'session.new', modelId: 'gemini-4-neon-high', effort: 'high', mode: 'plan' });
+      const sync2 = await ws.nextMessage();
+      assert.equal(sync2.type, 'state.sync');
+      assert.equal(sync2.sessionId, 'sess-created');
+      assert.equal(sync2.effort, 'high');
+      assert.equal(sync2.mode, 'plan');
+
+      // session.prompt -> streaming normalized events
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-created', prompt: 'Apply edits' });
+      const streamed = [];
+      while (streamed.length < 7) {
+        streamed.push(await ws.nextMessage());
+      }
+      assert.deepEqual(
+        streamed.map((e) => e.type),
+        ['thought.delta', 'text.delta', 'tool.call', 'tool.result', 'context.usage', 'unknown.event', 'turn.done'],
+      );
+      assert.equal(streamed[0].delta, 'Planning edits');
+      assert.equal(streamed[1].delta, 'Applying diff now');
+      assert.equal(streamed[2].callId, 'call-edit-1');
+      assert.equal(streamed[2].status, 'running');
+      assert.equal(streamed[3].callId, 'call-edit-1');
+      assert.equal(streamed[3].output, 'Updated Main.kt cleanly');
+      assert.equal(streamed[3].diff, '--- a/Main.kt\n+++ b/Main.kt\n-val x = 1\n+val x = 2');
+      assert.equal(streamed[3].status, 'completed');
+      assert.equal(streamed[4].totalTokens, 32_000);
+      assert.equal(streamed[5].rawType, 'agy_v159_future_signal');
+      assert.equal(typeof streamed[5].payload, 'string');
+      assert.equal(streamed[6].stopReason, 'end_turn');
+
+      // permission.request -> permission.respond round-trip
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-created', prompt: 'NEED_PERMISSION' });
+      const permEvt = await ws.nextMessage();
+      assert.equal(permEvt.type, 'permission.request');
+      assert.equal(permEvt.requestId, 'perm-42');
+      assert.equal(permEvt.toolName, 'run_command');
+      assert.equal(permEvt.commandOrPath, 'node --test');
+      assert.equal(permEvt.options.length, 3);
+      assert.equal(permEvt.options[0].label, 'Approve Once');
+
+      ws.sendJson({ type: 'permission.respond', requestId: 'perm-42', decision: 'approve_session' });
+      const toolDone = await ws.nextMessage();
+      assert.equal(toolDone.type, 'tool.result');
+      assert.equal(toolDone.output, 'tests passed');
+      const turnDone = await ws.nextMessage();
+      assert.equal(turnDone.type, 'turn.done');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('normalizes v2 ACP events and resolves config helpers accurately', () => {
+    assert.equal(normalizeAcpMode('accept_edits'), 'accept-edits');
+    assert.equal(normalizeAcpMode('acceptedits'), 'accept-edits');
+    assert.equal(normalizeAcpMode('plan'), 'plan');
+    assert.equal(normalizeAcpMode(''), 'default');
+
+    const cfgOpts = [
+      { id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }, { value: 'claude-opus-5-5' }] },
+      { id: 'thought_level', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
+      { id: 'mode', currentValue: 'accept_edits', options: [{ value: 'default' }, { value: 'accept-edits' }] },
+    ];
+    assert.equal(resolveAcpModelValue('gemini-4-neon-high', cfgOpts), 'gemini-4-neon');
+    assert.equal(resolveAcpModelValue('claude-opus-5-5-xhigh', cfgOpts), 'claude-opus-5-5');
+    assert.equal(resolveAcpEffortValue('max', cfgOpts), 'xhigh');
+    assert.equal(resolveAcpEffortValue('high', cfgOpts), 'high');
+    assert.deepEqual(extractConfigFromOptions(cfgOpts), {
+      modelId: 'gemini-4-neon',
+      effort: 'medium',
+      mode: 'accept-edits',
+    });
+
+    const userEvt = normalizeEventForWs({ type: 'user.delta', sessionId: 's1', text: 'hello' }, { messageId: 'm1' });
+    assert.deepEqual(userEvt, { type: 'user.delta', sessionId: 's1', messageId: 'm1', delta: 'hello' });
+
+    const cmdEvt = normalizeEventForWs({
+      type: 'commands.updated',
+      sessionId: 's1',
+      commands: [{ name: '/plan', description: 'Plan', inputHint: '<goal>' }],
+    });
+    assert.deepEqual(cmdEvt, {
+      type: 'commands.updated',
+      sessionId: 's1',
+      commands: [{ name: 'plan', description: 'Plan', inputHint: '<goal>' }],
+    });
+
+    const infoEvt = normalizeEventForWs({
+      type: 'session.info',
+      sessionId: 's1',
+      title: 'My Chat',
+      updatedAt: '2026-11-26T16:00:00Z',
+    });
+    assert.deepEqual(infoEvt, {
+      type: 'session.info',
+      sessionId: 's1',
+      title: 'My Chat',
+      updatedAt: '2026-11-26T16:00:00Z',
+    });
+
+    const cfgEvt = normalizeEventForWs({
+      type: 'config.updated',
+      sessionId: 's1',
+      configOptions: cfgOpts,
+    });
+    assert.equal(cfgEvt.type, 'config.updated');
+    assert.equal(cfgEvt.modelId, 'gemini-4-neon');
+    assert.equal(cfgEvt.effort, 'medium');
+    assert.equal(cfgEvt.mode, 'accept-edits');
+
+    const modeEvt = normalizeEventForWs({
+      type: 'mode.updated',
+      sessionId: 's1',
+      modeId: 'accept_edits',
+    });
+    assert.deepEqual(modeEvt, {
+      type: 'mode.updated',
+      sessionId: 's1',
+      mode: 'accept-edits',
+      modeId: 'accept-edits',
+    });
+
+    // Raw ACP sessionUpdate names must never fall into unknown.event
+    for (const rawType of [
+      'user_message_chunk',
+      'available_commands_update',
+      'session_info_update',
+      'config_option_update',
+      'current_mode_update',
+    ]) {
+      const normalized = normalizeEventForWs({ type: rawType, sessionId: 's1' });
+      assert.notEqual(normalized.type, 'unknown.event');
+    }
+  });
+
+  test('validates multi-image session.prompt blocks, raises MAX_WS_PAYLOAD_BYTES to 24MB, and redacts base64 from events', async () => {
+    assert.equal(MAX_WS_PAYLOAD_BYTES, 24 * 1024 * 1024);
+
+    // Unit checks for normalizePromptBlocks and redactLargeBase64
+    const validMulti = normalizePromptBlocks([
+      { type: 'image', data: 'AQIDBA==', mimeType: 'IMAGE/JPEG' },
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+      { type: 'text', text: 'Compare these two screenshots' },
+    ]);
+    assert.equal(validMulti.ok, true);
+    assert.equal(validMulti.blocks.length, 3);
+    assert.equal(validMulti.blocks[0].mimeType, 'image/jpeg');
+    assert.equal(validMulti.blocks[1].mimeType, 'image/png');
+    assert.equal(validMulti.blocks[2].text, 'Compare these two screenshots');
+
+    assert.equal(normalizePromptBlocks([]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'audio', data: 'abc' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: 'AQID', mimeType: 'text/html' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: 'not!valid*base64', mimeType: 'image/png' }]).ok, false);
+    assert.equal(normalizePromptBlocks([{ type: 'image', data: '', mimeType: 'image/png' }]).ok, false);
+
+    const hugeFakeBase64 = 'A'.repeat(2048);
+    const sanitizedUnknown = normalizeEventForWs({
+      type: 'unknown.event',
+      rawType: 'debug_dump',
+      payload: { type: 'image', mimeType: 'image/jpeg', data: hugeFakeBase64 },
+    });
+    assert.equal(sanitizedUnknown.type, 'unknown.event');
+    assert.equal(sanitizedUnknown.payload.includes(hugeFakeBase64), false);
+    assert.equal(sanitizedUnknown.payload.includes('[BASE64_OMITTED]'), true);
+    assert.equal(redactLargeBase64(`data:image/jpeg;base64,${hugeFakeBase64}`).includes('[BASE64_OMITTED]'), true);
+
+    const token = generateSessionToken();
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.new' });
+      await ws.nextMessage(); // state.sync
+
+      // Reject malformed prompt array cleanly without invoking ACP
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: [{ type: 'image', data: 'bad!base64', mimeType: 'image/jpeg' }],
+      });
+      const invalidErr = await ws.nextMessage();
+      assert.equal(invalidErr.type, 'error');
+      assert.equal(invalidErr.code, 'invalid_prompt');
+      assert.equal(invalidErr.recoverable, true);
+
+      // Multi-image WS payload > 4MB (verifies 16MB MAX_WS_PAYLOAD_BYTES frame limit)
+      const largeValidBase64 = 'QUJD'.repeat(1_200_000); // ~4.8 MB valid base64 chars
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: [
+          { type: 'image', data: largeValidBase64, mimeType: 'image/jpeg' },
+          { type: 'image', data: 'AQIDBA==', mimeType: 'image/png' },
+          { type: 'text', text: 'Inspect both UI frames' },
+        ],
+      });
+
+      const streamed = [];
+      while (streamed.length < 7) {
+        streamed.push(await ws.nextMessage());
+      }
+      assert.equal(streamed[6].type, 'turn.done');
+
+      const logs = await acpClient.sendRequest('debug/get_logs', {});
+      assert.equal(logs.promptLog.length, 1);
+      assert.equal(logs.promptLog[0].prompt.length, 3);
+      assert.equal(logs.promptLog[0].prompt[0].type, 'image');
+      assert.equal(logs.promptLog[0].prompt[0].mimeType, 'image/jpeg');
+      assert.equal(logs.promptLog[0].prompt[0].data.length, largeValidBase64.length);
+      assert.equal(logs.promptLog[0].prompt[1].type, 'image');
+      assert.equal(logs.promptLog[0].prompt[1].mimeType, 'image/png');
+      assert.equal(logs.promptLog[0].prompt[2].type, 'text');
+      assert.equal(logs.promptLog[0].prompt[2].text, 'Inspect both UI frames');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+
+  test('caches and coalesces /models requests and preserves requested modelId across session.load and fresh session.prompt', async () => {
+    const token = generateSessionToken();
+    let modelFetchCount = 0;
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient,
+      fetchModelsFn: async () => {
+        modelFetchCount += 1;
+        await new Promise((r) => setTimeout(r, 40));
+        return [
+          { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', family: 'Gemini 4 Neon', effort: 'high', badge: 'New' },
+          { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', family: 'Gemini 4 Hydrogen', effort: 'medium', badge: null },
+        ];
+      },
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const authHeaders = { 'X-AGX-Token': token };
+
+      // Concurrent + sequential /models requests invoke fetchModelsFn only once
+      const [m1, m2] = await Promise.all([
+        httpRequest({ port, urlPath: '/models', headers: authHeaders }),
+        httpRequest({ port, urlPath: '/models', headers: authHeaders }),
+      ]);
+      const m3 = await httpRequest({ port, urlPath: '/models', headers: authHeaders });
+      assert.equal(m1.statusCode, 200);
+      assert.equal(m2.statusCode, 200);
+      assert.equal(m3.statusCode, 200);
+      assert.equal(modelFetchCount, 1);
+
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      // Fresh session.prompt with explicit modelId should emit state.sync with that modelId (never flash default neon)
+      ws.sendJson({
+        type: 'session.prompt',
+        prompt: 'hello',
+        modelId: 'gemini-4-hydrogen-medium',
+        effort: 'medium',
+      });
+      const promptSync = await ws.nextMessage();
+      assert.equal(promptSync.type, 'state.sync');
+      assert.equal(promptSync.modelId, 'gemini-4-hydrogen-medium');
+      assert.equal(promptSync.effort, 'medium');
+
+      let promptDone = await ws.nextMessage();
+      while (promptDone.type !== 'turn.done') {
+        promptDone = await ws.nextMessage();
+      }
+      assert.equal(promptDone.type, 'turn.done');
+
+      // session.load with explicit modelId/effort overrides loaded session default (claude-opus-5-5-high)
+      ws.sendJson({
+        type: 'session.load',
+        sessionId: 'sess-alpha',
+        modelId: 'gemini-4-hydrogen-medium',
+        effort: 'medium',
+      });
+      let loadSync = await ws.nextMessage();
+      while (loadSync.type !== 'state.sync') {
+        loadSync = await ws.nextMessage();
+      }
+      assert.equal(loadSync.type, 'state.sync');
+      assert.equal(loadSync.modelId, 'gemini-4-hydrogen-medium');
+      assert.equal(loadSync.effort, 'medium');
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+    }
+  });
+});

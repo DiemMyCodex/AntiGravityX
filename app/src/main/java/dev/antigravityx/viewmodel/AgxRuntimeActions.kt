@@ -1,6 +1,5 @@
 package dev.antigravityx.viewmodel
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
@@ -32,7 +31,6 @@ internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
     }
     hasBootstrapped = true
     val appContext = context.applicationContext
-    externalBridgeOverride = false
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
     _uiState.update { it.copy(activeBridgePort = embeddedPort) }
@@ -227,7 +225,6 @@ internal fun AgxViewModel.performDownloadCleanRootfs(context: Context) {
 
 internal fun AgxViewModel.performStartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
-    externalBridgeOverride = false
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
     _uiState.update { it.copy(activeBridgePort = embeddedPort) }
@@ -261,7 +258,6 @@ internal fun AgxViewModel.performStartEmbeddedRuntime(context: Context) {
 
 internal fun AgxViewModel.performRestartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
-    externalBridgeOverride = false
     val embeddedPort = AgxRuntimeService.activePort.value
     bridgeClient.updatePort(embeddedPort)
     _uiState.update { it.copy(activeBridgePort = embeddedPort) }
@@ -540,64 +536,6 @@ internal fun AgxViewModel.performSubmitOAuthCode(rawCode: String) {
     }
 }
 
-
-internal fun AgxViewModel.performSetBridgeToken(rawToken: String) {
-    val extracted = BridgeProtocol.extractPairingToken(rawToken)
-    val cleaned = extracted ?: rawToken.trim()
-    prefs.edit().putString(KEY_BRIDGE_TOKEN, cleaned).apply()
-    bridgeClient.updateToken(cleaned)
-    if (cleaned.isNotEmpty()) {
-        externalBridgeOverride = true
-        bridgeClient.updatePort(BridgeProtocol.DEFAULT_PORT)
-    } else {
-        externalBridgeOverride = false
-        bridgeClient.updatePort(AgxRuntimeService.activePort.value)
-    }
-    val activePort = if (externalBridgeOverride) {
-        BridgeProtocol.DEFAULT_PORT
-    } else {
-        AgxRuntimeService.activePort.value
-    }
-    _uiState.update {
-        it.copy(
-            activeBridgePort = activePort,
-            hasBridgeToken = cleaned.isNotEmpty(),
-            statusNotice = if (cleaned.isNotEmpty()) {
-                "Local bridge token saved. Reconnecting..."
-            } else {
-                "Local bridge token cleared."
-            },
-        )
-    }
-    bridgeClient.disconnect()
-    bootstrapBridge()
-}
-
-internal fun AgxViewModel.performPairFromUri(uri: Uri?): Boolean {
-    val token = BridgeProtocol.extractPairingToken(uri?.toString()) ?: return false
-    setBridgeToken(token)
-    _uiState.update { it.copy(statusNotice = "Paired external bridge token. Connecting...") }
-    return true
-}
-
-internal fun AgxViewModel.performPasteBridgeTokenFromClipboard(context: Context): Boolean {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val clip = clipboard?.primaryClip
-    if (clip == null || clip.itemCount <= 0) {
-        _uiState.update { it.copy(statusNotice = "Clipboard is empty.") }
-        return false
-    }
-    for (i in 0 until clip.itemCount) {
-        val text = clip.getItemAt(i).coerceToText(context)?.toString()?.trim().orEmpty()
-        val token = BridgeProtocol.extractPairingToken(text)
-        if (token != null) {
-            setBridgeToken(token)
-            return true
-        }
-    }
-    _uiState.update { it.copy(statusNotice = "No bridge token or pairing link found in clipboard.") }
-    return false
-}
 
 internal fun AgxViewModel.performCheckCliUpdate() {
     viewModelScope.launch {
