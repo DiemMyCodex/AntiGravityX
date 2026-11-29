@@ -1,8 +1,10 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 
 import { AcpClient } from '../src/acp-client.mjs';
+import { resolveOrchestratorAcpTarget } from '../src/event-normalizer.mjs';
 import {
   MAX_WS_PAYLOAD_BYTES,
   createBridgeServer,
@@ -558,6 +560,285 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       ws.close();
     } finally {
       await bridge.stop();
+    }
+  });
+
+  test('resolveOrchestratorAcpTarget maps custom planner to real ACP model/effort and preserves preset defaults', () => {
+    assert.equal(
+      resolveOrchestratorAcpTarget('gemini-4-neon-high', { planner: 'Claude Opus 5.5 (High)' }, []),
+      null,
+    );
+
+    const orchConfigOptsWithoutThought = [
+      {
+        id: 'model',
+        category: 'model',
+        currentValue: 'gemini-pro-orchestrator-neon',
+        options: [
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+          { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+          { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+          { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+          { value: 'gpt-oss-120b', name: 'GPT-OSS 120B' },
+        ],
+      },
+      {
+        id: 'mode',
+        category: 'mode',
+        currentValue: 'default',
+        options: [{ value: 'default', name: 'Default' }],
+      },
+    ];
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: '', executor: '' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator-neon',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator-neon',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator',
+        { planner: 'Gemini 4 Carbon (Medium)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
+
+    const modelsCatalog = [
+      { id: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)', family: 'Gemini 4 Argon', effort: 'high' },
+      { id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', family: 'Gemini 4 Hydrogen', effort: 'xhigh' },
+    ];
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-argon',
+        { planner: 'Gemini 4 Argon (High)' },
+        [],
+        modelsCatalog,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator-argon',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Claude Opus 5.5 (High)', executor: 'Gemini 4 Hydrogen (High)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'claude-opus-5-5',
+        effortValue: 'high',
+        routedFromOrchestrator: true,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Gemini 4 Hydrogen (XHigh)' },
+        orchConfigOptsWithoutThought,
+        modelsCatalog,
+      ),
+      {
+        modelValue: 'gemini-4-hydrogen',
+        effortValue: 'xhigh',
+        routedFromOrchestrator: true,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'GPT-OSS (Medium)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gpt-oss-120b',
+        effortValue: 'medium',
+        routedFromOrchestrator: true,
+      },
+    );
+  });
+
+  test('routes Orchestrator Neon with Claude Opus 5.5 (High) planner to real ACP model/effort while preserving orchestrator state.sync', async () => {
+    const token = generateSessionToken();
+    const agyHomeDir = path.join(env.tmpDir, `agy-orch-route-${Date.now()}`);
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      agyHomeDir,
+      acpClient,
+      watchExternal: false,
+      fetchModelsFn: async () => [],
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.type, 'state.sync');
+      assert.equal(syncNew.sessionId, 'sess-created');
+
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'gemini-pro-orchestrator-neon',
+        orchestrator: {
+          planner: 'Claude Opus 5.5 (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+
+      const cfgOrchEvt = await ws.nextMessage();
+      assert.equal(cfgOrchEvt.type, 'config.updated');
+      assert.equal(cfgOrchEvt.orchestrator.planner, 'Claude Opus 5.5 (High)');
+
+      const syncAfterOrch = await ws.nextMessage();
+      assert.equal(syncAfterOrch.type, 'state.sync');
+      assert.equal(syncAfterOrch.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(syncAfterOrch.effort, 'high');
+      assert.equal(bridge.getBridgeState().modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(bridge.getBridgeState().effort, 'high');
+
+      const logsAfterCfg = await acpClient.sendRequest('debug/get_logs', {});
+      assert.deepEqual(logsAfterCfg.configLog.slice(-2), [
+        { sessionId: 'sess-created', configId: 'model', value: 'claude-opus-5-5' },
+        { sessionId: 'sess-created', configId: 'thought_level', value: 'high' },
+      ]);
+
+      ws.sendJson({
+        type: 'session.prompt',
+        sessionId: 'sess-created',
+        prompt: 'EMIT_LIVE_V2_UPDATES',
+      });
+      const liveEvts = [];
+      while (liveEvts.length < 3) {
+        liveEvts.push(await ws.nextMessage());
+      }
+      assert.equal(liveEvts[0].type, 'config.updated');
+      assert.equal(liveEvts[0].modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(liveEvts[0].effort, 'xhigh');
+      assert.equal(bridge.getBridgeState().modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(bridge.getBridgeState().effort, 'xhigh');
+
+      ws.sendJson({
+        type: 'orchestrator.config',
+        orchestrator: {
+          planner: 'Gemini 4 Neon (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+      const presetCfgEvt = await ws.nextMessage();
+      assert.equal(presetCfgEvt.type, 'config.updated');
+      const syncAfterPreset = await ws.nextMessage();
+      assert.equal(syncAfterPreset.type, 'state.sync');
+      assert.equal(syncAfterPreset.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(syncAfterPreset.effort, '');
+
+      const logsAfterPreset = await acpClient.sendRequest('debug/get_logs', {});
+      assert.deepEqual(logsAfterPreset.configLog[logsAfterPreset.configLog.length - 1], {
+        sessionId: 'sess-created',
+        configId: 'model',
+        value: 'gemini-pro-orchestrator-neon',
+      });
+
+      ws.sendJson({
+        type: 'orchestrator.config',
+        orchestrator: {
+          planner: 'Claude Opus 5.5 (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+      await ws.nextMessage();
+      const syncBackToClaude = await ws.nextMessage();
+      assert.equal(syncBackToClaude.type, 'state.sync');
+      assert.equal(syncBackToClaude.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(syncBackToClaude.effort, 'high');
+
+      ws.sendJson({
+        type: 'session.resume',
+        sessionId: 'sess-created',
+      });
+      let resumeSync = null;
+      while (!resumeSync) {
+        const msg = await ws.nextMessage();
+        if (msg.type === 'state.sync') resumeSync = msg;
+      }
+      assert.equal(resumeSync.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(resumeSync.effort, 'high');
+
+      ws.sendJson({
+        type: 'session.delete',
+        sessionId: 'sess-created',
+      });
+      await ws.nextMessage();
+      await ws.nextMessage();
+
+      ws.sendJson({
+        type: 'session.prompt',
+        modelId: 'gemini-pro-orchestrator-neon',
+        prompt: 'Fresh orchestrator turn',
+      });
+      const freshSync = await ws.nextMessage();
+      assert.equal(freshSync.type, 'state.sync');
+      assert.equal(freshSync.modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(freshSync.effort, 'high');
+
+      let freshDone = await ws.nextMessage();
+      while (freshDone.type !== 'turn.done') {
+        freshDone = await ws.nextMessage();
+      }
+      assert.equal(freshDone.type, 'turn.done');
+
+      const finalLogs = await acpClient.sendRequest('debug/get_logs', {});
+      assert.deepEqual(finalLogs.configLog.slice(-2), [
+        { sessionId: 'sess-created', configId: 'model', value: 'claude-opus-5-5' },
+        { sessionId: 'sess-created', configId: 'thought_level', value: 'high' },
+      ]);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
     }
   });
 });

@@ -6,6 +6,7 @@ import {
   normalizeEventForWs,
   resolveAcpEffortValue,
   resolveAcpModelValue,
+  resolveOrchestratorAcpTarget,
 } from './event-normalizer.mjs';
 
 const SAFE_SESSION_ID_REGEX = /^[A-Za-z0-9._-]{3,80}$/;
@@ -126,19 +127,40 @@ export function createSessionConfigController({
     if (!res || typeof res !== 'object') return;
     if (Array.isArray(res.configOptions)) {
       state.configOptions = res.configOptions;
-      const extracted = extractConfigFromOptions(res.configOptions);
-      if (extracted.modelId) state.modelId = extracted.modelId;
+    }
+    const extracted = extractConfigFromOptions(res.configOptions);
+    const currentModelId = res.models?.currentModelId ?? res.models?.current_model_id;
+    const incomingModelId = (typeof currentModelId === 'string' && currentModelId.trim())
+      ? currentModelId.trim()
+      : extracted.modelId;
+
+    const orchTarget = /orchestrator/i.test(state.modelId)
+      ? resolveOrchestratorAcpTarget(state.modelId, state.orchestrator, state.configOptions, state.models)
+      : null;
+
+    if (incomingModelId) {
+      const incomingValue = resolveAcpModelValue(incomingModelId, state.configOptions);
+      if (!orchTarget?.routedFromOrchestrator || incomingValue !== orchTarget.modelValue) {
+        state.modelId = incomingModelId;
+      }
+    }
+
+    if (Array.isArray(res.configOptions)) {
       if (extracted.effort) {
         state.effort = extracted.effort;
-      } else if (res.configOptions.length > 0 && !res.configOptions.some((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'))) {
-        state.effort = '';
+      } else if (
+        res.configOptions.length > 0 &&
+        !res.configOptions.some((o) => o && (o.id === 'thought_level' || o.category === 'thought_level'))
+      ) {
+        if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
+          state.effort = orchTarget.effortValue;
+        } else {
+          state.effort = '';
+        }
       }
       if (extracted.mode) state.mode = extracted.mode;
     }
-    const currentModelId = res.models?.currentModelId ?? res.models?.current_model_id;
-    if (typeof currentModelId === 'string' && currentModelId.trim()) {
-      state.modelId = currentModelId.trim();
-    }
+
     const currentModeId = res.modes?.currentModeId ?? res.modes?.current_mode_id;
     if (typeof currentModeId === 'string' && currentModeId.trim()) {
       state.mode = normalizeAcpMode(currentModeId);
@@ -146,7 +168,8 @@ export function createSessionConfigController({
   }
 
   function syncAppliedConfigFromResult(sessionId, res) {
-    const extracted = extractConfigFromOptions(res?.configOptions);
+    const configOpts = Array.isArray(res?.configOptions) ? res.configOptions : state.configOptions;
+    const extracted = extractConfigFromOptions(configOpts);
     const resModel = String(
       res?.models?.currentModelId ?? res?.models?.current_model_id ?? extracted.modelId ?? '',
     ).trim();
@@ -156,8 +179,8 @@ export function createSessionConfigController({
     ).trim();
 
     appliedConfig.sessionId = sessionId;
-    appliedConfig.modelValue = resModel ? resolveAcpModelValue(resModel, state.configOptions) : '';
-    appliedConfig.effortValue = resEffort ? resolveAcpEffortValue(resEffort, state.configOptions) : '';
+    appliedConfig.modelValue = resModel ? resolveAcpModelValue(resModel, configOpts) : '';
+    appliedConfig.effortValue = resEffort ? resolveAcpEffortValue(resEffort, configOpts) : '';
     appliedConfig.modeValue = resModeRaw ? normalizeAcpMode(resModeRaw) : '';
   }
 
@@ -199,22 +222,33 @@ export function createSessionConfigController({
   }
 
   function resolveConfigStep(stepName, desired, onlyIfChanged, sameSession) {
+    const targetModelCandidate = desired.modelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
+    const orchTarget = targetModelCandidate
+      ? resolveOrchestratorAcpTarget(targetModelCandidate, state.orchestrator, state.configOptions, state.models)
+      : null;
+
     if (stepName === 'model' && desired.modelId) {
-      const value = resolveAcpModelValue(desired.modelId, state.configOptions);
+      const value = orchTarget?.routedFromOrchestrator
+        ? orchTarget.modelValue
+        : resolveAcpModelValue(desired.modelId, state.configOptions);
       if (value && (!onlyIfChanged || !sameSession || appliedConfig.modelValue !== value)) {
         return { configId: 'model', value, field: 'modelValue' };
       }
       return null;
     }
     if (stepName === 'thought_level') {
-      if (!desired.effort) {
+      const targetEffort = orchTarget?.routedFromOrchestrator
+        ? (orchTarget.effortValue || desired.effort || '')
+        : (desired.modelId && /orchestrator/i.test(desired.modelId) ? '' : (desired.effort || ''));
+
+      if (!targetEffort) {
         if (Array.isArray(state.configOptions) && state.configOptions.length > 0 && !hasThoughtLevelOption()) {
           appliedConfig.effortValue = '';
           state.effort = '';
         }
         return null;
       }
-      const value = resolveAcpEffortValue(desired.effort, state.configOptions);
+      const value = resolveAcpEffortValue(targetEffort, state.configOptions);
       if (!value) {
         appliedConfig.effortValue = '';
         if (Array.isArray(state.configOptions) && state.configOptions.length > 0 && !hasThoughtLevelOption()) {
@@ -225,6 +259,7 @@ export function createSessionConfigController({
       if (!onlyIfChanged || !sameSession || appliedConfig.effortValue !== value) {
         return { configId: 'thought_level', value, field: 'effortValue' };
       }
+      state.effort = value;
       return null;
     }
     if (stepName === 'mode' && desired.mode) {
@@ -246,6 +281,9 @@ export function createSessionConfigController({
 
     let attemptedReattach = false;
     appliedConfig.sessionId = sessionId;
+    if (desired.modelId) {
+      state.modelId = desired.modelId;
+    }
     activeConfigBatch = {
       sessionId,
       modelId: desired.modelId || '',
@@ -356,12 +394,31 @@ export function createSessionConfigController({
       ) {
         return;
       }
-      if (normalized.modelId) state.modelId = normalized.modelId;
-      if (normalized.effort) state.effort = normalized.effort;
+      const orchTarget = /orchestrator/i.test(state.modelId)
+        ? resolveOrchestratorAcpTarget(state.modelId, state.orchestrator, state.configOptions, state.models)
+        : null;
+      const incomingModelValue = normalized.modelId
+        ? resolveAcpModelValue(normalized.modelId, state.configOptions)
+        : '';
+      const matchesRoutedOrch =
+        Boolean(orchTarget?.routedFromOrchestrator) &&
+        Boolean(incomingModelValue) &&
+        incomingModelValue === orchTarget.modelValue;
+
+      if (normalized.modelId && !matchesRoutedOrch) {
+        state.modelId = normalized.modelId;
+      } else if (matchesRoutedOrch) {
+        normalized.modelId = state.modelId;
+      }
+      if (normalized.effort) {
+        state.effort = normalized.effort;
+      } else if (matchesRoutedOrch && orchTarget?.effortValue) {
+        state.effort = orchTarget.effortValue;
+      }
       if (normalized.mode) state.mode = normalized.mode;
       if (!normalized.sessionId || normalized.sessionId === state.sessionId) {
         if (normalized.modelId) {
-          appliedConfig.modelValue = resolveAcpModelValue(normalized.modelId, state.configOptions);
+          appliedConfig.modelValue = incomingModelValue;
         }
         if (normalized.effort) {
           appliedConfig.effortValue = resolveAcpEffortValue(normalized.effort, state.configOptions);

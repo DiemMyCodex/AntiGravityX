@@ -90,4 +90,93 @@ class SwarmAnalyticsTest {
         assertEquals(listOf("verifier", "coordinator"), extractRecipients(msg))
         assertEquals("3:04 PM", formatShortBoardTime(msg.time))
     }
+
+    @Test
+    fun deriveSwarmSummaryAndGraphFrame_excludeUtilityMonitorFromTaskTotals() {
+        val swarmWithMonitor = SwarmSnapshot(
+            active = true,
+            swarmId = "sw-mon",
+            members = persistentListOf(
+                SwarmMember(name = "coordinator", role = "coordinator", state = "waiting"),
+                SwarmMember(name = "bridge-check", role = "worker", state = "waiting"),
+                SwarmMember(name = "ui-audit", role = "worker", state = "working"),
+                SwarmMember(name = "apk-check", role = "worker", state = "waiting"),
+                SwarmMember(name = "verifier", role = "worker", state = "waiting"),
+                SwarmMember(name = "monitor", role = "worker", state = "waiting"),
+            ),
+            threads = persistentListOf(
+                SwarmThread(
+                    id = "t1",
+                    title = "Checks",
+                    tasks = persistentListOf("bridge-check", "ui-audit", "apk-check", "verifier"),
+                ),
+            ),
+            messages = persistentListOf(
+                SwarmBoardMessage(seq = 1, agent = "coordinator", text = "@all start"),
+                SwarmBoardMessage(seq = 2, agent = "bridge-check", text = "@verifier [done] Bridge ok"),
+                SwarmBoardMessage(seq = 3, agent = "verifier", text = "@coordinator [done] Verified bridge"),
+            ),
+        )
+        val summary = deriveSwarmSummary(swarmWithMonitor)
+        assertEquals(4, summary.totalTaskCount)
+        assertEquals(2, summary.doneTaskCount)
+        assertEquals(5, summary.workers.size)
+
+        val frame = computeGraphFrame(swarmWithMonitor, 2)
+        assertEquals(4, frame.totalTasks)
+        assertEquals(2, frame.doneTasks)
+        assertTrue(frame.restingMembers.none { it.name == "monitor" })
+        assertTrue(frame.workingMembers.none { it.name == "monitor" })
+        assertTrue(frame.doneMembers.none { it.name == "monitor" })
+
+        val withoutThreads = swarmWithMonitor.copy(threads = persistentListOf())
+        val summaryNoThreads = deriveSwarmSummary(withoutThreads)
+        val frameNoThreads = computeGraphFrame(withoutThreads, 2)
+        assertEquals(4, summaryNoThreads.totalTaskCount)
+        assertEquals(4, frameNoThreads.totalTasks)
+    }
+
+    @Test
+    fun computeGraphFrame_tracksSourceAndTargetBucketsForWorkerToWorkerMentions() {
+        val swarm = SwarmSnapshot(
+            active = true,
+            swarmId = "sw-edges",
+            members = persistentListOf(
+                SwarmMember(name = "coordinator", role = "coordinator", state = "waiting"),
+                SwarmMember(name = "bridge-check", role = "worker", state = "waiting"),
+                SwarmMember(name = "verifier", role = "worker", state = "working"),
+            ),
+            messages = persistentListOf(
+                SwarmBoardMessage(seq = 1, agent = "coordinator", text = "@all start"),
+                SwarmBoardMessage(seq = 2, agent = "bridge-check", text = "@verifier [done] ready for review"),
+                SwarmBoardMessage(seq = 3, agent = "verifier", text = "@coordinator [done] verified"),
+            ),
+        )
+
+        val frameStart = computeGraphFrame(swarm, 0)
+        assertEquals("coordinator", frameStart.sourceBucket)
+        assertEquals("working", frameStart.activeBucketTarget)
+        assertTrue(frameStart.coordinatorHasMessage)
+
+        val framePeer = computeGraphFrame(swarm, 1)
+        assertEquals("done", framePeer.sourceBucket)
+        assertEquals("working", framePeer.activeBucketTarget)
+        assertEquals(false, framePeer.coordinatorHasMessage)
+
+        val frameDoneToCoord = computeGraphFrame(swarm, 2)
+        assertEquals("done", frameDoneToCoord.sourceBucket)
+        assertEquals("coordinator", frameDoneToCoord.activeBucketTarget)
+        assertTrue(frameDoneToCoord.coordinatorHasMessage)
+    }
+
+    @Test
+    fun formatBoardPreviewMarkdown_stripsFencesAndBalancesBackticks() {
+        val fenced = "## Status\n```bash\nnode --test\n```\nCheck `bridge-store.mjs` ok"
+        assertEquals("Status node --test Check `bridge-store.mjs` ok", formatBoardPreviewMarkdown(fenced))
+
+        val truncatedInline = "Checked `app/src/main/java/dev/antigravityx/ui/screens/swarm/SwarmGraphTab.kt` and `SwarmAnalytics.kt` successfully"
+        val preview = formatBoardPreviewMarkdown(truncatedInline, maxChars = 48)
+        assertEquals(0, preview.count { it == '`' } % 2)
+        assertTrue(preview.endsWith("..."))
+    }
 }

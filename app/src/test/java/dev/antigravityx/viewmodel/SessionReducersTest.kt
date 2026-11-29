@@ -1,8 +1,12 @@
 package dev.antigravityx.viewmodel
 
+import dev.antigravityx.data.BridgeProtocol
+import dev.antigravityx.model.BridgeEvent
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ContextUsage
+import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.MessageRole
+import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
@@ -221,5 +225,103 @@ class SessionReducersTest {
         )
         assertEquals("run_command", upgraded[0].name)
         assertEquals("Run tests", upgraded[0].title)
+    }
+
+    @Test
+    fun resolveStateSyncModelAndEffort_blankEffortPreservesHighAndXHighEffort() {
+        val models = persistentListOf(
+            ModelInfo(
+                id = "gemini-pro-orchestrator-neon",
+                label = "Orchestrator (Neon)",
+                family = "Orchestrator",
+            ),
+            ModelInfo(
+                id = "gemini-4-hydrogen-medium",
+                label = "Gemini 4 Hydrogen (Medium)",
+                family = "Gemini 4 Hydrogen",
+                effort = "medium",
+            ),
+            ModelInfo(
+                id = "gemini-4-hydrogen-high",
+                label = "Gemini 4 Hydrogen (High)",
+                family = "Gemini 4 Hydrogen",
+                effort = "high",
+            ),
+            ModelInfo(
+                id = "gemini-4-hydrogen-xhigh",
+                label = "Gemini 4 Hydrogen (XHigh)",
+                family = "Gemini 4 Hydrogen",
+                effort = "xhigh",
+            ),
+        )
+        val syncWithBlankEffort = BridgeProtocol.parseEvent(
+            """{"type":"state.sync","sessionId":"s-orch","modelId":"gemini-pro-orchestrator-neon","effort":""}""",
+        ) as BridgeEvent.StateSync
+        assertFalse(syncWithBlankEffort.hasEffort)
+
+        val highDecision = resolveStateSyncModelAndEffort(
+            state = AgxUiState(
+                models = models,
+                selectedModelId = "gemini-4-hydrogen-high",
+                selectedEffort = EffortLevel.HIGH,
+            ),
+            event = syncWithBlankEffort,
+            userLockedModel = false,
+            lockedTargetEffort = null,
+            lockActive = false,
+        )
+        assertEquals("gemini-pro-orchestrator-neon", highDecision.selectedModelId)
+        assertEquals(EffortLevel.HIGH, highDecision.selectedEffort)
+
+        val xHighDecision = resolveStateSyncModelAndEffort(
+            state = AgxUiState(
+                models = models,
+                selectedModelId = "gemini-pro-orchestrator-neon",
+                selectedEffort = EffortLevel.XHIGH,
+            ),
+            event = syncWithBlankEffort,
+            userLockedModel = true,
+            lockedTargetEffort = null,
+            lockActive = true,
+        )
+        assertEquals("gemini-pro-orchestrator-neon", xHighDecision.selectedModelId)
+        assertEquals(EffortLevel.XHIGH, xHighDecision.selectedEffort)
+        assertTrue(xHighDecision.clearConfigLock)
+
+        val baseModelResolution = resolveStateSyncModelAndEffort(
+            state = AgxUiState(
+                models = models,
+                selectedModelId = "",
+                selectedEffort = EffortLevel.XHIGH,
+            ),
+            event = BridgeEvent.StateSync(
+                modelId = "gemini-4-hydrogen",
+                effort = EffortLevel.MEDIUM,
+                hasEffort = false,
+            ),
+            userLockedModel = false,
+            lockedTargetEffort = null,
+            lockActive = false,
+        )
+        assertEquals(EffortLevel.XHIGH, baseModelResolution.selectedEffort)
+        assertEquals("gemini-4-hydrogen-xhigh", baseModelResolution.selectedModelId)
+
+        val explicitEffortSync = resolveStateSyncModelAndEffort(
+            state = AgxUiState(
+                models = models,
+                selectedModelId = "gemini-4-hydrogen-high",
+                selectedEffort = EffortLevel.HIGH,
+            ),
+            event = BridgeEvent.StateSync(
+                modelId = "gemini-4-hydrogen-xhigh",
+                effort = EffortLevel.XHIGH,
+                hasEffort = true,
+            ),
+            userLockedModel = false,
+            lockedTargetEffort = null,
+            lockActive = false,
+        )
+        assertEquals(EffortLevel.XHIGH, explicitEffortSync.selectedEffort)
+        assertEquals("gemini-4-hydrogen-xhigh", explicitEffortSync.selectedModelId)
     }
 }

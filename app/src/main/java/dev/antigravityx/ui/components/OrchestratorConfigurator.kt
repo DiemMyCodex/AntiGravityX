@@ -133,22 +133,24 @@ internal fun OrchestratorRoleConfigurator(
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                         onClick = {
-                            onSelectPreset(preset)
-                            if (candidateGroups.isNotEmpty()) {
-                                val (presetPlannerSpec, presetExecutorSpec) =
-                                    resolveOrchestratorRoleDefaults(preset.id, candidateGroups)
-                                val parsedPlanner = parseRoleSpec(presetPlannerSpec, candidateGroups, fallbackIndex = 0)
-                                val parsedExecutor = parseRoleSpec(presetExecutorSpec, candidateGroups, fallbackIndex = 1)
-                                plannerTitle = parsedPlanner.first
-                                plannerEffort = parsedPlanner.second
-                                executorTitle = parsedExecutor.first
-                                executorEffort = parsedExecutor.second
-                                commitBoth(
-                                    nextPlannerTitle = parsedPlanner.first,
-                                    nextPlannerEffort = parsedPlanner.second,
-                                    nextExecutorTitle = parsedExecutor.first,
-                                    nextExecutorEffort = parsedExecutor.second,
-                                )
+                            if (!isPresetActive) {
+                                onSelectPreset(preset)
+                                if (candidateGroups.isNotEmpty()) {
+                                    val (presetPlannerSpec, presetExecutorSpec) =
+                                        resolveOrchestratorRoleDefaults(preset.id, candidateGroups)
+                                    val parsedPlanner = parseRoleSpec(presetPlannerSpec, candidateGroups, fallbackIndex = 0)
+                                    val parsedExecutor = parseRoleSpec(presetExecutorSpec, candidateGroups, fallbackIndex = 1)
+                                    plannerTitle = parsedPlanner.first
+                                    plannerEffort = parsedPlanner.second
+                                    executorTitle = parsedExecutor.first
+                                    executorEffort = parsedExecutor.second
+                                    commitBoth(
+                                        nextPlannerTitle = parsedPlanner.first,
+                                        nextPlannerEffort = parsedPlanner.second,
+                                        nextExecutorTitle = parsedExecutor.first,
+                                        nextExecutorEffort = parsedExecutor.second,
+                                    )
+                                }
                             }
                         },
                     ) {
@@ -226,6 +228,25 @@ internal fun OrchestratorRoleConfigurator(
                     commitBoth(nextExecutorEffort = tier)
                 },
             )
+
+            val (defaultPlannerSpec, _) = remember(selectedModelId, candidateGroups) {
+                resolveOrchestratorRoleDefaults(selectedModelId, candidateGroups)
+            }
+            val defaultPlannerTitle = remember(defaultPlannerSpec, candidateGroups) {
+                parseRoleSpec(defaultPlannerSpec, candidateGroups, fallbackIndex = 0).first
+            }
+            val isCustomPlanner = plannerTitle.isNotBlank() &&
+                defaultPlannerTitle.isNotBlank() &&
+                !plannerTitle.equals(defaultPlannerTitle, ignoreCase = true)
+            if (isCustomPlanner) {
+                Text(
+                    text = "Custom Planner routes ACP turns directly",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

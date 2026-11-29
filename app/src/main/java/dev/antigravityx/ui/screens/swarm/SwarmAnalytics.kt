@@ -77,14 +77,78 @@ data class SwarmGraphFrame(
     val latestRecipients: ImmutableList<String>,
     val coordinatorHasMessage: Boolean,
     val activeBucketTarget: String?,
+    val sourceBucket: String? = null,
 )
 
 private val MENTION_HANDLE_REGEX = Regex("@([A-Za-z0-9_#-]+)")
 private val TIME_HMS_REGEX = Regex("(\\d{2}):(\\d{2}):(\\d{2})")
+private val CODE_FENCE_MARKER_REGEX = Regex("```[A-Za-z0-9_-]*")
+private val LEADING_BLOCK_PREFIX_REGEX = Regex("^(?:#{1,6}\\s+|>+\\s+|[-*]\\s+|\\d+\\.\\s+)")
 
 internal fun isCoordinatorMember(member: SwarmMember): Boolean =
     member.role.equals("coordinator", ignoreCase = true) ||
         member.name.equals("coordinator", ignoreCase = true)
+
+internal fun isUtilityMonitorMember(
+    member: SwarmMember,
+    swarm: SwarmSnapshot,
+): Boolean {
+    if (isCoordinatorMember(member)) return false
+    val nameLower = member.name.trim().lowercase()
+    val isMonitorIdentity = member.role.equals("monitor", ignoreCase = true) ||
+        nameLower == "monitor" ||
+        nameLower.startsWith("monitor-") ||
+        nameLower.endsWith("-monitor")
+    if (!isMonitorIdentity) return false
+    if (swarm.threads.isEmpty()) return true
+    val trackedTasks = swarm.threads
+        .flatMap { it.tasks }
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+    if (trackedTasks.isEmpty()) return true
+    return nameLower !in trackedTasks
+}
+
+internal fun formatBoardPreviewMarkdown(
+    raw: String,
+    maxChars: Int = 180,
+): String {
+    val withoutFences = raw.replace(CODE_FENCE_MARKER_REGEX, " ")
+    var collapsed = withoutFences
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .replace(LEADING_BLOCK_PREFIX_REGEX, "")
+        .trim()
+    if (collapsed.isEmpty()) return ""
+    if (collapsed.length > maxChars) {
+        var cut = maxChars
+        val lastSpace = collapsed.lastIndexOf(' ', startIndex = maxChars)
+        if (lastSpace > maxChars / 2) {
+            cut = lastSpace
+        }
+        var prefix = collapsed.substring(0, cut).trimEnd()
+        if (prefix.count { it == '`' } % 2 != 0) {
+            val closeIdx = collapsed.indexOf('`', startIndex = prefix.length)
+            if (closeIdx in prefix.length..(maxChars + 28)) {
+                prefix = collapsed.substring(0, closeIdx + 1)
+            } else {
+                val lastTick = prefix.lastIndexOf('`')
+                if (lastTick >= 0) {
+                    prefix = prefix.removeRange(lastTick, lastTick + 1)
+                }
+            }
+        }
+        collapsed = "$prefix..."
+    }
+    if (collapsed.count { it == '`' } % 2 != 0) {
+        val lastTick = collapsed.lastIndexOf('`')
+        if (lastTick >= 0) {
+            collapsed = collapsed.removeRange(lastTick, lastTick + 1)
+        }
+    }
+    return collapsed
+}
 
 internal fun extractRecipients(msg: SwarmBoardMessage): ImmutableList<String> {
     val selfLower = msg.agent.trim().lowercase()
@@ -205,6 +269,7 @@ internal fun resolveMemberStage(
 internal fun deriveSwarmSummary(swarm: SwarmSnapshot): SwarmSummary {
     val coordinator = swarm.members.firstOrNull(::isCoordinatorMember)
     val workers = swarm.members.filterNot(::isCoordinatorMember).toImmutableList()
+    val taskWorkers = workers.filterNot { isUtilityMonitorMember(it, swarm) }
 
     val stageByName = LinkedHashMap<String, SwarmTaskStage>()
     val memberByLower = LinkedHashMap<String, SwarmMember>()
@@ -226,7 +291,7 @@ internal fun deriveSwarmSummary(swarm: SwarmSnapshot): SwarmSummary {
         )
     }
 
-    val workerTasks = workers.map(::toTaskSummary)
+    val workerTasks = taskWorkers.map(::toTaskSummary)
     val runningList = workerTasks.filter {
         it.stage == SwarmTaskStage.WORKING || it.stage == SwarmTaskStage.IN_REVIEW
     }.ifEmpty {
@@ -299,7 +364,9 @@ internal fun computeGraphFrame(
     swarm: SwarmSnapshot,
     messageIndex: Int,
 ): SwarmGraphFrame {
-    val workers = swarm.members.filterNot(::isCoordinatorMember)
+    val workers = swarm.members.filterNot {
+        isCoordinatorMember(it) || isUtilityMonitorMember(it, swarm)
+    }
     val totalTasks = workers.size
     val msgs = swarm.messages
 
@@ -328,6 +395,7 @@ internal fun computeGraphFrame(
             latestRecipients = persistentListOf(),
             coordinatorHasMessage = false,
             activeBucketTarget = null,
+            sourceBucket = null,
         )
     }
 
@@ -341,6 +409,10 @@ internal fun computeGraphFrame(
     val mentionCounts = LinkedHashMap<Pair<String, String>, Int>()
     val pendingReply = LinkedHashSet<Pair<String, String>>()
     val memberLowerNames = swarm.members.map { it.name.lowercase() }.toSet()
+    val coordinatorNames = swarm.members
+        .filter(::isCoordinatorMember)
+        .map { it.name.trim().lowercase() }
+        .toSet() + "coordinator"
 
     for (msg in slice) {
         val sender = msg.agent.trim().lowercase()
@@ -364,7 +436,7 @@ internal fun computeGraphFrame(
                     pendingReply.add(edgeKey)
                 }
             } else if (target in memberLowerNames) {
-                if (target in workerBuckets && sender == "coordinator") {
+                if (target in workerBuckets && sender in coordinatorNames) {
                     workerBuckets[target] = "working"
                 }
                 val edgeKey = sender to target
@@ -416,10 +488,22 @@ internal fun computeGraphFrame(
         )
     }.toImmutableList()
 
+    fun bucketFor(agentLower: String): String? = when {
+        agentLower in coordinatorNames -> "coordinator"
+        agentLower in workerBuckets -> workerBuckets[agentLower]
+        else -> null
+    }
+
+    val sourceBucket = bucketFor(latestSender)
     val activeBucket = when {
-        latestSender in workerBuckets -> workerBuckets[latestSender]
-        "all" in latestRecipLowers -> "working"
-        else -> latestRecipLowers.firstNotNullOfOrNull { workerBuckets[it] }
+        "all" in latestRecipLowers -> when {
+            sourceBucket != "coordinator" -> "coordinator"
+            workingList.isNotEmpty() -> "working"
+            restingList.isNotEmpty() -> "resting"
+            doneList.isNotEmpty() -> "done"
+            else -> "working"
+        }
+        else -> latestRecipLowers.firstNotNullOfOrNull(::bucketFor)
     }
 
     return SwarmGraphFrame(
@@ -433,7 +517,8 @@ internal fun computeGraphFrame(
         restingMembers = restingList.toImmutableList(),
         mentionEdges = edges,
         latestRecipients = latestRecips,
-        coordinatorHasMessage = latestSender == "coordinator" || "coordinator" in latestRecipLowers,
+        coordinatorHasMessage = sourceBucket == "coordinator" || activeBucket == "coordinator",
         activeBucketTarget = activeBucket,
+        sourceBucket = sourceBucket,
     )
 }

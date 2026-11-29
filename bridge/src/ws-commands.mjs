@@ -11,6 +11,7 @@ import {
   derivePromptTitle,
   normalizeAcpMode,
   normalizePromptBlocks,
+  resolveOrchestratorAcpTarget,
 } from './event-normalizer.mjs';
 
 const SAFE_SESSION_ID_REGEX = /^[A-Za-z0-9._-]{3,80}$/;
@@ -60,6 +61,15 @@ export function createWsCommandHandler({
   setPendingAuthReset,
 }) {
   let messageSeq = 1;
+
+  function needsOrchestratorConfigSync(sessionId, orchTarget, forceCheck = false) {
+    if (!orchTarget) return false;
+    if (forceCheck) return true;
+    if (appliedConfig.sessionId !== sessionId) return true;
+    if (appliedConfig.modelValue !== orchTarget.modelValue) return true;
+    if (orchTarget.effortValue && appliedConfig.effortValue !== orchTarget.effortValue) return true;
+    return false;
+  }
 
   return async function handleWsMessage(ws, rawText) {
     let msg;
@@ -159,24 +169,42 @@ export function createWsCommandHandler({
               : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
           }
 
+          const requestedModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
+          const requestedEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
+          const requestedMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+          const preLoadOrchId =
+            !requestedModelId && msg.type === 'session.resume' && /orchestrator/i.test(state.modelId)
+              ? state.modelId
+              : '';
+
           state.sessionId = String(res?.sessionId ?? requestedId);
           state.cwd = targetCwd;
           state.authenticated = true;
           captureSessionResultState(res);
+          if (preLoadOrchId && !/orchestrator/i.test(state.modelId)) {
+            state.modelId = preLoadOrchId;
+          }
           syncAppliedConfigFromResult(state.sessionId, res);
 
-          const requestedModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
-          const requestedEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
-          const requestedMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+          const effectiveModelId = requestedModelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
+          const orchTarget = effectiveModelId
+            ? resolveOrchestratorAcpTarget(effectiveModelId, state.orchestrator, state.configOptions, state.models)
+            : null;
+          const needsOrchSync = needsOrchestratorConfigSync(state.sessionId, orchTarget);
+
           if (requestedModelId) state.modelId = requestedModelId;
-          if (requestedEffort) state.effort = requestedEffort;
+          if (requestedEffort) {
+            state.effort = requestedEffort;
+          } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
+            state.effort = orchTarget.effortValue;
+          }
           if (requestedMode) state.mode = requestedMode;
-          if (state.sessionId && (requestedModelId || requestedEffort || requestedMode)) {
+          if (state.sessionId && (requestedModelId || requestedEffort || requestedMode || needsOrchSync)) {
             await applyAcpConfigOptions(
               ws,
               state.sessionId,
               {
-                ...(requestedModelId ? { modelId: requestedModelId } : {}),
+                ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
                 ...(requestedEffort ? { effort: requestedEffort } : {}),
                 ...(requestedMode ? { mode: requestedMode } : {}),
               },
@@ -331,6 +359,8 @@ export function createWsCommandHandler({
           const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
           const desiredEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
           const desiredMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;
+          const stickyOrchModelId = !desiredModelId && /orchestrator/i.test(state.modelId) ? state.modelId : '';
+          const effectiveModelId = desiredModelId || stickyOrchModelId;
 
           const createdFreshSession = !sessionId;
           if (!sessionId) {
@@ -339,7 +369,7 @@ export function createWsCommandHandler({
             state.sessionId = sessionId;
             captureSessionResultState(created);
             syncAppliedConfigFromResult(sessionId, created);
-            if (desiredModelId) state.modelId = desiredModelId;
+            if (effectiveModelId) state.modelId = effectiveModelId;
             if (desiredEffort) state.effort = desiredEffort;
             if (desiredMode) state.mode = desiredMode;
           }
@@ -352,23 +382,33 @@ export function createWsCommandHandler({
             cwd: state.cwd,
             title: derivePromptTitle(normalizedPrompt.blocks),
           });
+
+          if (effectiveModelId) state.modelId = effectiveModelId;
+          if (desiredEffort) state.effort = desiredEffort;
+          if (desiredMode) state.mode = desiredMode;
+
+          const orchTarget = effectiveModelId
+            ? resolveOrchestratorAcpTarget(effectiveModelId, state.orchestrator, state.configOptions, state.models)
+            : null;
+          if (orchTarget && !desiredEffort) {
+            state.effort = orchTarget.routedFromOrchestrator ? orchTarget.effortValue : '';
+          }
+
           if (createdFreshSession) {
             externalSync.seedTranscriptCursor(sessionId);
             externalSync.setLastSwarmSig('');
             broadcast(buildStateSync());
           }
 
-          if (desiredModelId) state.modelId = desiredModelId;
-          if (desiredEffort) state.effort = desiredEffort;
-          if (desiredMode) state.mode = desiredMode;
+          const needsOrchSync = needsOrchestratorConfigSync(sessionId, orchTarget);
 
-          if (desiredModelId || desiredEffort || desiredMode) {
+          if (desiredModelId || desiredEffort || desiredMode || needsOrchSync) {
             await acpClient.ensureStarted();
             await applyAcpConfigOptions(
               ws,
               sessionId,
               {
-                ...(desiredModelId ? { modelId: desiredModelId } : {}),
+                ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
                 ...(desiredEffort ? { effort: desiredEffort } : {}),
                 ...(desiredMode ? { mode: desiredMode } : {}),
               },
@@ -402,12 +442,13 @@ export function createWsCommandHandler({
             };
             acpClient.on('event', onPromptProgress);
             const reapplyConfig = async () => {
-              if (!desiredModelId && !desiredEffort && !desiredMode) return;
+              const retryModelId = desiredModelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
+              if (!retryModelId && !desiredEffort && !desiredMode) return;
               await applyAcpConfigOptions(
                 ws,
                 sessionId,
                 {
-                  ...(desiredModelId ? { modelId: desiredModelId } : {}),
+                  ...(retryModelId ? { modelId: retryModelId } : {}),
                   ...(desiredEffort ? { effort: desiredEffort } : {}),
                   ...(desiredMode ? { mode: desiredMode } : {}),
                 },
@@ -499,11 +540,16 @@ export function createWsCommandHandler({
           const nextEffort = msg.effort ? String(msg.effort).toLowerCase() : '';
           const nextMode = msg.mode ? normalizeAcpMode(msg.mode) : '';
 
+          let orchestratorChanged = false;
           if (msg.orchestrator && typeof msg.orchestrator === 'object') {
             const planner = typeof msg.orchestrator.planner === 'string' ? msg.orchestrator.planner.trim() : '';
             const executor = typeof msg.orchestrator.executor === 'string' ? msg.orchestrator.executor.trim() : '';
             if (planner || executor) {
+              const prevOrch = state.orchestrator || { planner: '', executor: '' };
               state.orchestrator = writeOrchestratorSettings(agyHomeDir, { planner, executor });
+              orchestratorChanged =
+                state.orchestrator.planner !== prevOrch.planner ||
+                state.orchestrator.executor !== prevOrch.executor;
               broadcast({
                 type: 'config.updated',
                 sessionId: state.sessionId || '',
@@ -512,33 +558,50 @@ export function createWsCommandHandler({
             }
           }
 
+          const effectiveModelId = nextModelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
+          const orchTarget = effectiveModelId
+            ? resolveOrchestratorAcpTarget(effectiveModelId, state.orchestrator, state.configOptions, state.models)
+            : null;
+
           if (nextModelId) {
             state.modelId = nextModelId;
-            if (!nextEffort && /orchestrator/i.test(nextModelId)) {
-              state.effort = '';
-            }
           }
-          if (nextEffort) state.effort = nextEffort;
+          if (nextEffort) {
+            state.effort = nextEffort;
+          } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
+            state.effort = orchTarget.effortValue;
+          } else if (nextModelId && /orchestrator/i.test(nextModelId)) {
+            state.effort = '';
+          }
           if (nextMode) state.mode = nextMode;
 
           const targetSessionId = msg.sessionId || state.sessionId;
+          const hasExplicitStep = Boolean(nextModelId || nextEffort || nextMode);
+          const needsOrchSync = needsOrchestratorConfigSync(targetSessionId, orchTarget, orchestratorChanged);
+
           if (targetSessionId && acpClient.getStatus().initialized) {
-            await applyAcpConfigOptions(
-              ws,
-              targetSessionId,
-              {
-                ...(nextModelId ? { modelId: nextModelId } : {}),
-                ...(nextEffort ? { effort: nextEffort } : {}),
-                ...(nextMode ? { mode: nextMode } : {}),
-              },
-              { onlyIfChanged: false },
-            );
+            if (hasExplicitStep || needsOrchSync) {
+              await applyAcpConfigOptions(
+                ws,
+                targetSessionId,
+                {
+                  ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+                  ...(nextEffort ? { effort: nextEffort } : {}),
+                  ...(nextMode ? { mode: nextMode } : {}),
+                },
+                { onlyIfChanged: !hasExplicitStep },
+              );
+            }
             if (nextModelId) pendingConfig.modelId = '';
             if (nextEffort) pendingConfig.effort = '';
             if (nextMode) pendingConfig.mode = '';
           } else {
-            if (nextModelId) pendingConfig.modelId = nextModelId;
-            if (nextEffort) pendingConfig.effort = nextEffort;
+            if (effectiveModelId) pendingConfig.modelId = effectiveModelId;
+            if (nextEffort) {
+              pendingConfig.effort = nextEffort;
+            } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
+              pendingConfig.effort = orchTarget.effortValue;
+            }
             if (nextMode) pendingConfig.mode = nextMode;
           }
           broadcast(buildStateSync());

@@ -458,6 +458,7 @@ sealed interface BridgeEvent {
         val cwd: String = "",
         val modelId: String = "",
         val effort: EffortLevel = EffortLevel.MEDIUM,
+        val hasEffort: Boolean = true,
         val mode: AgentMode = AgentMode.DEFAULT,
         val orchestrator: OrchestratorConfig = OrchestratorConfig(),
         val authenticated: Boolean = false,

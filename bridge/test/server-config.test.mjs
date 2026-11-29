@@ -1,5 +1,7 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { AcpClient } from '../src/acp-client.mjs';
 import {
@@ -209,6 +211,7 @@ describe('server.mjs session.config, effort clamping & mid-batch suppression', (
     assert.equal(resolveAcpEffortValue('max', carbonOpts), 'high');
 
     const token = generateSessionToken();
+    const agyHomeDir = path.join(env.tmpDir, `agy-home-config-${Date.now()}`);
     const acpClient = new AcpClient({
       command: process.execPath,
       args: [env.mockAcpPath],
@@ -218,6 +221,7 @@ describe('server.mjs session.config, effort clamping & mid-batch suppression', (
       host: '127.0.0.1',
       port: 0,
       token,
+      agyHomeDir,
       acpClient,
     });
 
@@ -256,6 +260,7 @@ describe('server.mjs session.config, effort clamping & mid-batch suppression', (
     } finally {
       await bridge.stop();
       await acpClient.close();
+      fs.rmSync(agyHomeDir, { recursive: true, force: true });
     }
   });
 });

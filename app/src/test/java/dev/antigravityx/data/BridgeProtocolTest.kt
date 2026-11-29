@@ -976,4 +976,25 @@ class BridgeProtocolTest {
         assertEquals(1, wsEvent.models.size)
         assertEquals("gemini-4-neon-high", wsEvent.models[0].id)
     }
+
+    @Test
+    fun parseStateSync_tracksHasEffortAcrossBlankOmittedAndExplicitValues() {
+        val blankEffort = BridgeProtocol.parseEvent(
+            """{"type":"state.sync","sessionId":"s-orch","modelId":"gemini-pro-orchestrator-neon","effort":""}""",
+        ) as BridgeEvent.StateSync
+        assertFalse(blankEffort.hasEffort)
+        assertEquals(EffortLevel.MEDIUM, blankEffort.effort)
+
+        val omittedEffort = BridgeProtocol.parseEvent(
+            """{"type":"state.sync","sessionId":"s-orch","modelId":"gemini-pro-orchestrator-neon"}""",
+        ) as BridgeEvent.StateSync
+        assertFalse(omittedEffort.hasEffort)
+        assertEquals(EffortLevel.MEDIUM, omittedEffort.effort)
+
+        val explicitEffort = BridgeProtocol.parseEvent(
+            """{"type":"state.sync","sessionId":"s-gem","modelId":"gemini-4-hydrogen-xhigh","reasoningEffort":"xhigh"}""",
+        ) as BridgeEvent.StateSync
+        assertTrue(explicitEffort.hasEffort)
+        assertEquals(EffortLevel.XHIGH, explicitEffort.effort)
+    }
 }

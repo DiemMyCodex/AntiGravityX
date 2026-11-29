@@ -408,11 +408,13 @@ object BridgeProtocol {
         } else {
             OrchestratorConfig()
         }
+        val rawEffort = body.stringOf("effort", "reasoningEffort", "reasoning_effort")
         return BridgeEvent.StateSync(
             sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id"),
             cwd = body.stringOf("cwd").orEmpty(),
             modelId = body.stringOf("modelId", "model_id", "model").orEmpty(),
-            effort = EffortLevel.fromWireValue(body.stringOf("effort", "reasoningEffort", "reasoning_effort")),
+            effort = EffortLevel.fromWireValue(rawEffort),
+            hasEffort = !rawEffort.isNullOrBlank(),
             mode = AgentMode.fromWireValue(body.stringOf("mode", "agentMode", "agent_mode")),
             orchestrator = orchestrator,
             authenticated = body.boolOf("authenticated") ?: false,

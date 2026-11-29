@@ -2,6 +2,8 @@ import { redactSecrets } from './acp-client.mjs';
 import { redactLargeBase64 } from './bridge-store.mjs';
 
 const EFFORT_SUFFIX_REGEX = /-(low|medium|high|xhigh|max)$/i;
+const PLANNER_EFFORT_PAREN_REGEX = /\s*\((low|medium|high|xhigh|max)\)\s*$/i;
+const MODEL_BADGE_PAREN_REGEX = /\s*[\[(]\s*(?:leaving\s+soon|new|notice|preview|beta|experimental|deprecated)\s*[\])]\s*/gi;
 export const MAX_PROMPT_BLOCKS = 16;
 export const MAX_PROMPT_IMAGES = 8;
 export const MAX_IMAGE_DATA_CHARS = 16 * 1024 * 1024;
@@ -50,6 +52,199 @@ export function resolveAcpModelValue(modelId, configOptions = []) {
   if (optionValues.includes(stripped)) return stripped;
   if (optionValues.length === 0 && stripped) return stripped;
   return stripped || raw;
+}
+
+function normalizeModelLookupKey(raw) {
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function stripModelLabel(label) {
+  return String(label ?? '')
+    .replace(MODEL_BADGE_PAREN_REGEX, ' ')
+    .replace(PLANNER_EFFORT_PAREN_REGEX, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function resolvePresetDefaultFamily(modelId) {
+  const raw = String(modelId ?? '').trim().toLowerCase().replace(EFFORT_SUFFIX_REGEX, '');
+  if (!raw || !/orchestrator/i.test(raw)) return '';
+  if (raw.includes('neon')) return 'gemini-4-neon';
+  if (raw.includes('argon')) return 'gemini-4-argon';
+  if (raw.includes('carbon') || raw === 'gemini-pro-orchestrator') return 'gemini-4-carbon';
+  return '';
+}
+
+export function resolveOrchestratorAcpTarget(modelId, orchestrator, configOptions = [], models = []) {
+  const rawModelId = String(modelId ?? '').trim();
+  if (!rawModelId || !/orchestrator/i.test(rawModelId)) return null;
+
+  const presetValue = resolveAcpModelValue(rawModelId, configOptions);
+  const rawPlanner = typeof orchestrator?.planner === 'string' ? orchestrator.planner.trim() : '';
+  if (!rawPlanner) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  let baseSpec = rawPlanner;
+  let effortRaw = '';
+  const parenMatch = rawPlanner.match(PLANNER_EFFORT_PAREN_REGEX);
+  if (parenMatch) {
+    effortRaw = parenMatch[1].toLowerCase();
+    baseSpec = rawPlanner.slice(0, parenMatch.index).trim();
+  } else {
+    const idSuffixMatch = rawPlanner.match(EFFORT_SUFFIX_REGEX);
+    if (idSuffixMatch) {
+      effortRaw = idSuffixMatch[1].toLowerCase();
+      baseSpec = rawPlanner.slice(0, idSuffixMatch.index).trim();
+    }
+  }
+
+  if (!baseSpec) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  const specExact = baseSpec.toLowerCase();
+  const specKey = normalizeModelLookupKey(baseSpec);
+
+  const modelOpt = Array.isArray(configOptions)
+    ? configOptions.find((o) => o && (o.id === 'model' || o.category === 'model'))
+    : null;
+  const rawOptions = Array.isArray(modelOpt?.options) ? modelOpt.options : [];
+  const optionEntries = rawOptions
+    .map((o) => {
+      if (!o || typeof o !== 'object') return null;
+      const value = String(o.value ?? o.id ?? '').trim();
+      if (!value) return null;
+      const name = String(o.name ?? o.label ?? '').trim();
+      return {
+        value,
+        name,
+        valueExact: value.toLowerCase(),
+        nameExact: name.toLowerCase(),
+        valueKey: normalizeModelLookupKey(value),
+        nameKey: normalizeModelLookupKey(name),
+      };
+    })
+    .filter(Boolean);
+
+  let matchedModelValue = '';
+  if (optionEntries.length > 0) {
+    const exactOpt = optionEntries.find(
+      (e) => e.valueExact === specExact || (e.nameExact && e.nameExact === specExact),
+    );
+    if (exactOpt) {
+      matchedModelValue = exactOpt.value;
+    } else if (specKey) {
+      const keyOpt = optionEntries.find(
+        (e) => e.valueKey === specKey || (e.nameKey && e.nameKey === specKey),
+      );
+      if (keyOpt) {
+        matchedModelValue = keyOpt.value;
+      } else {
+        const prefixOpt = optionEntries.find(
+          (e) =>
+            e.valueKey.startsWith(`${specKey}-`) ||
+            (e.nameKey && e.nameKey.startsWith(`${specKey}-`)) ||
+            specKey.startsWith(`${e.valueKey}-`),
+        );
+        if (prefixOpt) matchedModelValue = prefixOpt.value;
+      }
+    }
+  }
+
+  if (!matchedModelValue && Array.isArray(models) && models.length > 0) {
+    const modelCandidates = models
+      .map((m) => {
+        if (!m || typeof m !== 'object') return null;
+        const id = String(m.id ?? '').trim();
+        if (!id) return null;
+        const baseId = id.replace(EFFORT_SUFFIX_REGEX, '');
+        const family = String(m.family ?? '').trim();
+        const label = stripModelLabel(m.label ?? '');
+        return {
+          baseId,
+          idExact: id.toLowerCase(),
+          baseIdExact: baseId.toLowerCase(),
+          familyExact: family.toLowerCase(),
+          labelExact: label.toLowerCase(),
+          baseIdKey: normalizeModelLookupKey(baseId),
+          familyKey: normalizeModelLookupKey(family),
+          labelKey: normalizeModelLookupKey(label),
+        };
+      })
+      .filter(Boolean);
+
+    const exactModel = modelCandidates.find(
+      (m) =>
+        m.baseIdExact === specExact ||
+        m.idExact === specExact ||
+        (m.familyExact && m.familyExact === specExact) ||
+        (m.labelExact && m.labelExact === specExact),
+    );
+    const matchedModel =
+      exactModel ||
+      (specKey
+        ? modelCandidates.find(
+            (m) =>
+              m.baseIdKey === specKey ||
+              (m.familyKey && m.familyKey === specKey) ||
+              (m.labelKey && m.labelKey === specKey),
+          ) ||
+          modelCandidates.find(
+            (m) =>
+              m.baseIdKey.startsWith(`${specKey}-`) ||
+              (m.familyKey && m.familyKey.startsWith(`${specKey}-`)) ||
+              (m.labelKey && m.labelKey.startsWith(`${specKey}-`)),
+          )
+        : null);
+
+    if (matchedModel) {
+      if (optionEntries.length > 0) {
+        const optFromModel = optionEntries.find(
+          (e) => e.valueExact === matchedModel.baseIdExact || e.valueKey === matchedModel.baseIdKey,
+        );
+        matchedModelValue = optFromModel ? optFromModel.value : matchedModel.baseId;
+      } else {
+        matchedModelValue = matchedModel.baseId;
+      }
+    }
+  }
+
+  if (!matchedModelValue && optionEntries.length === 0) {
+    matchedModelValue = specKey;
+  }
+
+  if (!matchedModelValue) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  const defaultFamily = resolvePresetDefaultFamily(rawModelId);
+  const matchedKey = normalizeModelLookupKey(matchedModelValue);
+  if (defaultFamily && (matchedModelValue.toLowerCase() === defaultFamily || matchedKey === defaultFamily)) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  if (/orchestrator/i.test(matchedModelValue)) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  let effortValue = effortRaw;
+  if (effortRaw && Array.isArray(configOptions) && configOptions.length > 0) {
+    const extracted = extractConfigFromOptions(configOptions);
+    const hasThoughtOpt = configOptions.some(
+      (o) => o && (o.id === 'thought_level' || o.category === 'thought_level'),
+    );
+    const currentOptModel = extracted.modelId ? resolveAcpModelValue(extracted.modelId, configOptions) : '';
+    if (hasThoughtOpt && currentOptModel === matchedModelValue) {
+      effortValue = resolveAcpEffortValue(effortRaw, configOptions);
+    }
+  }
+
+  return {
+    modelValue: matchedModelValue,
+    effortValue,
+    routedFromOrchestrator: true,
+  };
 }
 
 const KNOWN_EFFORT_VALUES = new Set(['low', 'medium', 'high', 'xhigh', 'max']);

@@ -9,6 +9,7 @@ import dev.antigravityx.model.BridgeEvent
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
+import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.OrchestratorConfig
@@ -93,31 +94,19 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                 val matchedTitle = nextSessions.firstOrNull { it.sessionId == nextSessionId }?.title
                 val nowMs = System.currentTimeMillis()
                 val lockActive = nowMs < configLockExpiresAtMs
-                val lockedId = state.selectedModelId
-                val sameBaseModel = event.modelId.isNotBlank() &&
-                    lockedId.isNotBlank() &&
-                    stripEffortSuffix(event.modelId).equals(stripEffortSuffix(lockedId), ignoreCase = true)
-                val effortMatchesTarget = lockedTargetEffort == null || event.effort == lockedTargetEffort
-                val preserveLockedModel = userLockedModel && lockedId.isNotBlank() && (
-                    event.modelId.isBlank() ||
-                        !sameBaseModel ||
-                        (lockActive && !effortMatchesTarget)
-                    )
-                if (lockActive && sameBaseModel && effortMatchesTarget) {
+                val modelDecision = resolveStateSyncModelAndEffort(
+                    state = state,
+                    event = event,
+                    userLockedModel = userLockedModel,
+                    lockedTargetEffort = lockedTargetEffort,
+                    lockActive = lockActive,
+                )
+                if (modelDecision.clearConfigLock) {
                     lockedTargetEffort = null
                     configLockExpiresAtMs = 0L
                 }
-                val nextEffort = if (preserveLockedModel) state.selectedEffort else event.effort
-                val resolvedModelId = if (preserveLockedModel) {
-                    lockedId
-                } else {
-                    resolveModelId(
-                        candidateId = event.modelId,
-                        effort = event.effort,
-                        models = state.models,
-                        fallback = state.selectedModelId,
-                    )
-                }
+                val nextEffort = modelDecision.selectedEffort
+                val resolvedModelId = modelDecision.selectedModelId
                 val nextCommands = if (event.commands.isNotEmpty()) {
                     mergeSlashCommands(event.commands)
                 } else {
@@ -789,4 +778,51 @@ internal fun AgxViewModel.markActiveAssistantError(message: String) {
             messages = (finished + systemNotice).toImmutableList(),
         )
     }
+}
+
+internal data class StateSyncModelDecision(
+    val selectedModelId: String,
+    val selectedEffort: EffortLevel,
+    val clearConfigLock: Boolean,
+)
+
+internal fun resolveStateSyncModelAndEffort(
+    state: AgxUiState,
+    event: BridgeEvent.StateSync,
+    userLockedModel: Boolean,
+    lockedTargetEffort: EffortLevel?,
+    lockActive: Boolean,
+): StateSyncModelDecision {
+    val lockedId = state.selectedModelId
+    val sameBaseModel = event.modelId.isNotBlank() &&
+        lockedId.isNotBlank() &&
+        stripEffortSuffix(event.modelId).equals(stripEffortSuffix(lockedId), ignoreCase = true)
+    val effortMatchesTarget = lockedTargetEffort == null ||
+        (event.hasEffort && event.effort == lockedTargetEffort)
+    val preserveLockedModel = userLockedModel && lockedId.isNotBlank() && (
+        event.modelId.isBlank() ||
+            !sameBaseModel ||
+            (lockActive && !effortMatchesTarget)
+        )
+    val clearConfigLock = lockActive && sameBaseModel && effortMatchesTarget
+    val nextEffort = if (preserveLockedModel || !event.hasEffort) {
+        state.selectedEffort
+    } else {
+        event.effort
+    }
+    val resolvedModelId = if (preserveLockedModel) {
+        lockedId
+    } else {
+        resolveModelId(
+            candidateId = event.modelId,
+            effort = nextEffort,
+            models = state.models,
+            fallback = state.selectedModelId,
+        )
+    }
+    return StateSyncModelDecision(
+        selectedModelId = resolvedModelId,
+        selectedEffort = nextEffort,
+        clearConfigLock = clearConfigLock,
+    )
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,11 +59,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.SwarmMember
 import dev.antigravityx.model.SwarmSnapshot
+import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.motion.AgxMotion
@@ -530,12 +533,12 @@ internal fun SwarmGraphTab(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = cur.text.replace(Regex("\\s+"), " ").trim(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    MarkdownText(
+                        text = formatBoardPreviewMarkdown(cur.text),
+                        compact = true,
+                        useProseFont = false,
+                        baseColorOverride = colors.textSecondary,
+                        highlightSwarmTokens = true,
                     )
                 }
             }
@@ -616,20 +619,24 @@ private fun HoneycombHiveGraph(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(312.dp),
+            .height(396.dp),
     ) {
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val hexRadiusPx = (minOf(widthPx * 0.19f, heightPx * 0.24f)).coerceAtLeast(36f)
-        val dx = hexRadiusPx * sqrt(3f) * 0.56f
-        val dy = hexRadiusPx * 1.56f
-        val center = Offset(widthPx * 0.5f, heightPx * 0.52f)
+        val hexRadiusPx = minOf(widthPx * 0.205f, heightPx * 0.160f).coerceAtLeast(42f)
+        val dx = hexRadiusPx * 1.40f
+        val dy = hexRadiusPx * 2.30f
+        val lowerDy = hexRadiusPx * 1.52f
+        val center = Offset(widthPx * 0.5f, heightPx * 0.555f)
         val topCenter = Offset(center.x, center.y - dy)
-        val doneCenter = Offset(center.x - dx * 1.15f, center.y + dy * 0.56f)
-        val restingCenter = Offset(center.x + dx * 1.15f, center.y + dy * 0.56f)
+        val doneCenter = Offset(center.x - dx, center.y + lowerDy)
+        val restingCenter = Offset(center.x + dx, center.y + lowerDy)
 
         val doneGlow = frame.doneMembers.isNotEmpty()
         val hasWaitingOn = frame.mentionEdges.any { it.isWaitingOn }
+        val workingActive = frame.activeBucketTarget == "working" || frame.sourceBucket == "working"
+        val doneActive = frame.activeBucketTarget == "done" || frame.sourceBucket == "done"
+        val restingActive = frame.activeBucketTarget == "resting" || frame.sourceBucket == "resting"
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawHexagonCell(
@@ -645,11 +652,11 @@ private fun HoneycombHiveGraph(
                 fillColor = colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.85f else 0.92f),
                 borderColor = when {
                     selectedCluster == "working" -> colors.success
-                    frame.activeBucketTarget == "working" -> accent
+                    workingActive -> accent
                     frame.workingMembers.isNotEmpty() -> colors.accentPrismBlue.copy(alpha = 0.72f)
                     else -> colors.borderHairline
                 },
-                strokeWidth = if (selectedCluster == "working" || frame.activeBucketTarget == "working") 2.2.dp.toPx() else 1.2.dp.toPx(),
+                strokeWidth = if (selectedCluster == "working" || workingActive) 2.2.dp.toPx() else 1.2.dp.toPx(),
             )
             drawHexagonCell(
                 center = doneCenter,
@@ -661,11 +668,11 @@ private fun HoneycombHiveGraph(
                 },
                 borderColor = when {
                     selectedCluster == "done" -> colors.success
+                    doneActive -> accent
                     doneGlow -> colors.accentPrismBlue
-                    frame.activeBucketTarget == "done" -> accent
                     else -> colors.borderHairline
                 },
-                strokeWidth = if (doneGlow || selectedCluster == "done") 2.4.dp.toPx() else 1.2.dp.toPx(),
+                strokeWidth = if (doneGlow || selectedCluster == "done" || doneActive) 2.4.dp.toPx() else 1.2.dp.toPx(),
             )
             drawHexagonCell(
                 center = restingCenter,
@@ -673,49 +680,57 @@ private fun HoneycombHiveGraph(
                 fillColor = colors.surfaceSubtle.copy(alpha = 0.82f),
                 borderColor = when {
                     selectedCluster == "resting" -> accent
-                    frame.activeBucketTarget == "resting" -> accent
+                    restingActive -> accent
                     else -> colors.borderHairline
                 },
-                strokeWidth = if (selectedCluster == "resting" || frame.activeBucketTarget == "resting") 2.2.dp.toPx() else 1.2.dp.toPx(),
+                strokeWidth = if (selectedCluster == "resting" || restingActive) 2.2.dp.toPx() else 1.2.dp.toPx(),
             )
 
-            val targetCenter = when (frame.activeBucketTarget) {
-                "working" -> topCenter
-                "done" -> doneCenter
-                "resting" -> restingCenter
-                else -> null
-            }
-            if (targetCenter != null) {
-                drawLine(
-                    color = accent.copy(alpha = 0.85f),
-                    start = center,
-                    end = targetCenter,
-                    strokeWidth = 2.4.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
+            drawBucketConnector(
+                sourceBucket = frame.sourceBucket,
+                targetBucket = frame.activeBucketTarget,
+                coordinatorCenter = center,
+                workingCenter = topCenter,
+                doneCenter = doneCenter,
+                restingCenter = restingCenter,
+                hexRadiusPx = hexRadiusPx,
+                color = accent.copy(alpha = 0.88f),
+            )
+
             if (hasWaitingOn && frame.restingMembers.isNotEmpty()) {
+                val waitAngle = atan2((restingCenter.y - center.y).toDouble(), (restingCenter.x - center.x).toDouble())
+                val perp = Offset(-sin(waitAngle).toFloat(), cos(waitAngle).toFloat()) * 4.dp.toPx()
+                val waitStart = hexPerimeterPoint(center, hexRadiusPx + 2.dp.toPx(), waitAngle) + perp
+                val waitEnd = hexPerimeterPoint(restingCenter, hexRadiusPx + 2.dp.toPx(), waitAngle + PI) + perp
                 drawLine(
                     color = colors.textMuted.copy(alpha = 0.75f),
-                    start = center,
-                    end = restingCenter,
+                    start = waitStart,
+                    end = waitEnd,
                     strokeWidth = 1.6.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f),
                 )
             }
         }
 
-        val nodeBoxWidth = with(density) { (hexRadiusPx * 1.56f).toDp() }
-        val nodeBoxHeight = with(density) { (hexRadiusPx * 1.56f).toDp() }
+        val nodeBoxWidth = with(density) { (hexRadiusPx * 1.76f).toDp() }
+        val nodeBoxHeight = with(density) { (hexRadiusPx * 1.78f).toDp() }
         val halfW = with(density) { (nodeBoxWidth / 2).toPx() }
         val halfH = with(density) { (nodeBoxHeight / 2).toPx() }
+        val workingInteraction = remember { MutableInteractionSource() }
+        val coordInteraction = remember { MutableInteractionSource() }
+        val doneInteraction = remember { MutableInteractionSource() }
+        val restingInteraction = remember { MutableInteractionSource() }
 
         Box(
             modifier = Modifier
                 .offset { IntOffset((topCenter.x - halfW).roundToInt(), (topCenter.y - halfH).roundToInt()) }
                 .size(nodeBoxWidth, nodeBoxHeight)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = { onSelectCluster("working") }),
+                .clickable(
+                    interactionSource = workingInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { onSelectCluster("working") },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             HexBucketContent(
@@ -729,8 +744,12 @@ private fun HoneycombHiveGraph(
             modifier = Modifier
                 .offset { IntOffset((center.x - halfW).roundToInt(), (center.y - halfH).roundToInt()) }
                 .size(nodeBoxWidth, nodeBoxHeight)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = { onTapMember("coordinator") }),
+                .clickable(
+                    interactionSource = coordInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { onTapMember("coordinator") },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -741,7 +760,7 @@ private fun HoneycombHiveGraph(
                     name = "coordinator",
                     isCoordinator = true,
                     isWorking = swarm.workingCount > 0,
-                    size = 30.dp,
+                    size = 28.dp,
                 )
                 Text(
                     text = "Coordinator",
@@ -762,8 +781,12 @@ private fun HoneycombHiveGraph(
             modifier = Modifier
                 .offset { IntOffset((doneCenter.x - halfW).roundToInt(), (doneCenter.y - halfH).roundToInt()) }
                 .size(nodeBoxWidth, nodeBoxHeight)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = { onSelectCluster("done") }),
+                .clickable(
+                    interactionSource = doneInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { onSelectCluster("done") },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             HexBucketContent(
@@ -777,8 +800,12 @@ private fun HoneycombHiveGraph(
             modifier = Modifier
                 .offset { IntOffset((restingCenter.x - halfW).roundToInt(), (restingCenter.y - halfH).roundToInt()) }
                 .size(nodeBoxWidth, nodeBoxHeight)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = { onSelectCluster("resting") }),
+                .clickable(
+                    interactionSource = restingInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { onSelectCluster("resting") },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             HexBucketContent(
@@ -799,50 +826,282 @@ private fun HexBucketContent(
     val colors = AgxTheme.colors
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier.padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.padding(horizontal = 2.dp),
     ) {
         Text(
             text = title,
-            style = AgxTextStyles.badge.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+            style = AgxTextStyles.badge.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary,
             maxLines = 1,
+            softWrap = false,
         )
         Text(
             text = "${members.size}",
-            style = AgxTextStyles.badge.copy(fontSize = 9.5.sp),
+            style = AgxTextStyles.badge.copy(fontSize = 9.sp),
             color = colors.textMuted,
+            maxLines = 1,
         )
         if (members.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                members.take(3).forEach { member ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(34.dp)
-                            .clickable(onClick = { onTapMember(member.name) }),
+            when (members.size) {
+                1 -> {
+                    HexMemberBadge(
+                        member = members[0],
+                        itemWidth = 76.dp,
+                        avatarSize = 22.dp,
+                        fontSizeSp = 8.5f,
+                        onTapMember = onTapMember,
+                    )
+                }
+                2 -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SwarmPixelAvatar(
-                            name = member.name,
-                            isWorking = member.state.equals("working", ignoreCase = true),
-                            size = 22.dp,
-                        )
-                        Text(
-                            text = member.name,
-                            style = AgxTextStyles.badge.copy(fontSize = 8.sp),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+                        members.forEach { member ->
+                            HexMemberBadge(
+                                member = member,
+                                itemWidth = 48.dp,
+                                avatarSize = 20.dp,
+                                fontSizeSp = 8f,
+                                onTapMember = onTapMember,
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    val visible = if (members.size <= 4) members else members.take(3)
+                    val firstRow = visible.take(2)
+                    val secondRow = visible.drop(2)
+                    val extraCount = members.size - visible.size
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        firstRow.forEach { member ->
+                            HexMemberBadge(
+                                member = member,
+                                itemWidth = 46.dp,
+                                avatarSize = 18.dp,
+                                fontSizeSp = 7.5f,
+                                onTapMember = onTapMember,
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        secondRow.forEach { member ->
+                            HexMemberBadge(
+                                member = member,
+                                itemWidth = if (secondRow.size == 1 && extraCount == 0) 64.dp else 44.dp,
+                                avatarSize = 18.dp,
+                                fontSizeSp = 7.5f,
+                                onTapMember = onTapMember,
+                            )
+                        }
+                        if (extraCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceGlassElevated)
+                                    .border(1.dp, colors.borderHairline, CircleShape)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "+$extraCount",
+                                    style = AgxTextStyles.badge.copy(fontSize = 8.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HexMemberBadge(
+    member: SwarmMember,
+    itemWidth: Dp,
+    avatarSize: Dp,
+    fontSizeSp: Float,
+    onTapMember: (String) -> Unit,
+) {
+    val colors = AgxTheme.colors
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+        modifier = Modifier
+            .width(itemWidth)
+            .clickable(onClick = { onTapMember(member.name) }),
+    ) {
+        SwarmPixelAvatar(
+            name = member.name,
+            isWorking = member.state.equals("working", ignoreCase = true),
+            size = avatarSize,
+        )
+        Text(
+            text = member.name,
+            style = AgxTextStyles.badge.copy(fontSize = fontSizeSp.sp),
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private fun hexPerimeterPoint(
+    hexCenter: Offset,
+    radius: Float,
+    angleRad: Double,
+): Offset {
+    val sectorSpan = PI / 3.0
+    val halfSector = PI / 6.0
+    var sector = (angleRad + halfSector) % sectorSpan
+    if (sector < 0.0) sector += sectorSpan
+    sector -= halfSector
+    val dist = (radius * sqrt(3f) * 0.5f) / cos(sector).toFloat()
+    return Offset(
+        x = hexCenter.x + dist * cos(angleRad).toFloat(),
+        y = hexCenter.y + dist * sin(angleRad).toFloat(),
+    )
+}
+
+private fun DrawScope.drawArrowHead(
+    tip: Offset,
+    angleRad: Double,
+    color: Color,
+    strokeWidth: Float,
+    wingLength: Float,
+) {
+    drawLine(
+        color = color,
+        start = tip,
+        end = Offset(
+            x = tip.x - wingLength * cos(angleRad - 0.52).toFloat(),
+            y = tip.y - wingLength * sin(angleRad - 0.52).toFloat(),
+        ),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = color,
+        start = tip,
+        end = Offset(
+            x = tip.x - wingLength * cos(angleRad + 0.52).toFloat(),
+            y = tip.y - wingLength * sin(angleRad + 0.52).toFloat(),
+        ),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawBucketConnector(
+    sourceBucket: String?,
+    targetBucket: String?,
+    coordinatorCenter: Offset,
+    workingCenter: Offset,
+    doneCenter: Offset,
+    restingCenter: Offset,
+    hexRadiusPx: Float,
+    color: Color,
+) {
+    if (sourceBucket == null || targetBucket == null) return
+    fun centerFor(bucket: String): Offset? = when (bucket) {
+        "coordinator" -> coordinatorCenter
+        "working" -> workingCenter
+        "done" -> doneCenter
+        "resting" -> restingCenter
+        else -> null
+    }
+    val sourceCenter = centerFor(sourceBucket) ?: return
+    val targetCenter = centerFor(targetBucket) ?: return
+    val strokePx = 2.4.dp.toPx()
+    val wingPx = 5.5.dp.toPx()
+    val edgePad = 2.5.dp.toPx()
+
+    if (sourceBucket == targetBucket) {
+        val baseAngle = when (sourceBucket) {
+            "working" -> -PI / 6.0
+            "done" -> -5.0 * PI / 6.0
+            "resting" -> -PI / 6.0
+            else -> -PI / 6.0
+        }
+        val a1 = baseAngle - 0.36
+        val a2 = baseAngle + 0.36
+        val startPt = hexPerimeterPoint(sourceCenter, hexRadiusPx + edgePad, a1)
+        val endPt = hexPerimeterPoint(sourceCenter, hexRadiusPx + edgePad, a2)
+        val ctrlDist = hexRadiusPx + 20.dp.toPx()
+        val ctrl = Offset(
+            x = sourceCenter.x + ctrlDist * cos(baseAngle).toFloat(),
+            y = sourceCenter.y + ctrlDist * sin(baseAngle).toFloat(),
+        )
+        val loopPath = Path().apply {
+            moveTo(startPt.x, startPt.y)
+            quadraticTo(ctrl.x, ctrl.y, endPt.x, endPt.y)
+        }
+        drawPath(
+            path = loopPath,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+        val arrowAngle = atan2((endPt.y - ctrl.y).toDouble(), (endPt.x - ctrl.x).toDouble())
+        drawArrowHead(endPt, arrowAngle, color, strokePx, wingPx)
+        return
+    }
+
+    val involvesCoordinator = sourceBucket == "coordinator" || targetBucket == "coordinator"
+    if (involvesCoordinator) {
+        val angle = atan2((targetCenter.y - sourceCenter.y).toDouble(), (targetCenter.x - sourceCenter.x).toDouble())
+        val startPt = hexPerimeterPoint(sourceCenter, hexRadiusPx + edgePad, angle)
+        val endPt = hexPerimeterPoint(targetCenter, hexRadiusPx + edgePad + 1.5.dp.toPx(), angle + PI)
+        drawLine(
+            color = color,
+            start = startPt,
+            end = endPt,
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+        drawArrowHead(endPt, angle, color, strokePx, wingPx)
+        return
+    }
+
+    val mid = Offset((sourceCenter.x + targetCenter.x) * 0.5f, (sourceCenter.y + targetCenter.y) * 0.5f)
+    val outX = mid.x - coordinatorCenter.x
+    val outY = mid.y - coordinatorCenter.y
+    val outLen = sqrt(outX * outX + outY * outY).coerceAtLeast(1f)
+    val bowScale = if ((sourceBucket == "done" && targetBucket == "resting") || (sourceBucket == "resting" && targetBucket == "done")) {
+        hexRadiusPx * 0.44f
+    } else {
+        hexRadiusPx * 1.15f
+    }
+    val ctrl = Offset(
+        x = mid.x + (outX / outLen) * bowScale,
+        y = mid.y + (outY / outLen) * bowScale,
+    )
+    val startAngle = atan2((ctrl.y - sourceCenter.y).toDouble(), (ctrl.x - sourceCenter.x).toDouble())
+    val endAngle = atan2((ctrl.y - targetCenter.y).toDouble(), (ctrl.x - targetCenter.x).toDouble())
+    val startPt = hexPerimeterPoint(sourceCenter, hexRadiusPx + edgePad, startAngle)
+    val endPt = hexPerimeterPoint(targetCenter, hexRadiusPx + edgePad + 1.5.dp.toPx(), endAngle)
+    val arcPath = Path().apply {
+        moveTo(startPt.x, startPt.y)
+        quadraticTo(ctrl.x, ctrl.y, endPt.x, endPt.y)
+    }
+    drawPath(
+        path = arcPath,
+        color = color,
+        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+    )
+    val arrowAngle = atan2((endPt.y - ctrl.y).toDouble(), (endPt.x - ctrl.x).toDouble())
+    drawArrowHead(endPt, arrowAngle, color, strokePx, wingPx)
 }
 
 private fun DrawScope.drawHexagonCell(
