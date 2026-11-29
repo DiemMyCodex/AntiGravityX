@@ -584,6 +584,7 @@ fun AgxProgressiveBlurBackground(
     foundationColor: Color,
     tintColor: Color = foundationColor,
     blurEnabled: Boolean = true,
+    solidEdge: Boolean = false,
 ) {
     val isTopChrome = direction == AgxBlurDirection.TOP_TO_BOTTOM
     val growDown = !isTopChrome
@@ -599,20 +600,21 @@ fun AgxProgressiveBlurBackground(
         }
     }
 
-    val scrimBrush = remember(isTopChrome, tintColor) {
+    val scrimBrush = remember(isTopChrome, tintColor, solidEdge) {
         if (isTopChrome) {
+            val topAlpha = if (solidEdge) 1f else 0.98f
             Brush.verticalGradient(
-                0.00f to tintColor.copy(alpha = 0.96f),
-                0.54f to tintColor.copy(alpha = 0.84f),
-                0.82f to tintColor.copy(alpha = 0.44f),
+                0.00f to tintColor.copy(alpha = topAlpha),
+                0.78f to tintColor.copy(alpha = topAlpha),
+                0.90f to tintColor.copy(alpha = topAlpha * 0.52f),
                 1.00f to Color.Transparent,
             )
         } else {
             Brush.verticalGradient(
                 0.00f to Color.Transparent,
                 0.24f to tintColor.copy(alpha = 0.20f),
-                0.58f to tintColor.copy(alpha = 0.54f),
-                1.00f to tintColor.copy(alpha = 0.88f),
+                0.58f to tintColor.copy(alpha = if (solidEdge) 0.68f else 0.54f),
+                1.00f to tintColor.copy(alpha = if (solidEdge) 0.96f else 0.88f),
             )
         }
     }
@@ -715,6 +717,7 @@ fun AgxProgressiveGlassScrim(
     modifier: Modifier = Modifier,
     topToBottom: Boolean = true,
     scrimColor: Color,
+    solidEdge: Boolean = false,
 ) {
     AgxProgressiveBlurBackground(
         modifier = modifier,
@@ -724,6 +727,7 @@ fun AgxProgressiveGlassScrim(
         foundationColor = scrimColor,
         tintColor = scrimColor,
         blurEnabled = !LocalReducedMotion.current,
+        solidEdge = solidEdge,
     )
 }
 

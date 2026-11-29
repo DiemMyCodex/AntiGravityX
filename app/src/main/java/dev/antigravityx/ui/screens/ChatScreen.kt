@@ -298,17 +298,20 @@ fun ChatScreen(
                 }
             }
 
+            val isFlatCanvasTheme = colors.backdropGlow.alpha == 0f
             AgxProgressiveGlassScrim(
                 topToBottom = true,
                 scrimColor = colors.canvas,
+                solidEdge = isFlatCanvasTheme,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(topContentPadding + 14.dp),
+                    .height(topContentPadding + 18.dp),
             )
             AgxProgressiveGlassScrim(
                 topToBottom = false,
                 scrimColor = colors.canvas,
+                solidEdge = isFlatCanvasTheme,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

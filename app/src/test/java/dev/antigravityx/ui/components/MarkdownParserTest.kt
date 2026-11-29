@@ -1,10 +1,12 @@
 package dev.antigravityx.ui.components
 
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.sp
 import dev.antigravityx.ui.theme.AgxPalettes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -106,17 +108,27 @@ class MarkdownParserTest {
 
     @Test
     fun parseMarkdownBlocks_propagatesExtraBoldWeightForClaudeDark() {
+        val codeOverride = SpanStyle(
+            fontFamily = FontFamily.Monospace,
+            fontStyle = FontStyle.Normal,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = AgxPalettes.ClaudeDark.textPrimary,
+            background = AgxPalettes.ClaudeDark.surfaceSubtle,
+        )
         val blocks = parseMarkdownBlocks(
-            text = "- **Google:** Dòng Gemini 4\n\nĐoạn **in đậm** rõ nét.",
+            text = "- **Google:** Dòng `Gemini 4`\n\nĐoạn **in đậm** rõ nét.",
             colors = AgxPalettes.ClaudeDark,
             isError = false,
             boldWeight = FontWeight.ExtraBold,
+            codeSpanStyleOverride = codeOverride,
         )
 
         assertEquals(2, blocks.size)
         val listItem = blocks[0] as MarkdownBlock.ListItem
         val paragraph = blocks[1] as MarkdownBlock.Paragraph
         assertTrue(listItem.content.spanStyles.any { it.item.fontWeight == FontWeight.ExtraBold })
+        assertTrue(listItem.content.spanStyles.any { it.item.fontSize == 15.sp && it.item.background == AgxPalettes.ClaudeDark.surfaceSubtle })
         assertTrue(paragraph.content.spanStyles.any { it.item.fontWeight == FontWeight.ExtraBold })
     }
 }

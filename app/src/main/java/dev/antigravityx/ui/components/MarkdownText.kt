@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -96,6 +97,20 @@ fun MarkdownText(
     val useClaudeSerif = useProseFont && chatFontStyle == ChatFontStyle.ClaudeSerif
     val proseFamily = if (useClaudeSerif) AgxFonts.claudeSerif else FontFamily.SansSerif
     val boldWeight = if (isClaudeDark) FontWeight.ExtraBold else FontWeight.SemiBold
+    val codeSpanStyleOverride = remember(isClaudeDark, colors, isError) {
+        if (!isClaudeDark) {
+            null
+        } else {
+            SpanStyle(
+                fontFamily = FontFamily.Monospace,
+                fontStyle = FontStyle.Normal,
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                color = if (isError) colors.error else colors.textPrimary,
+                background = colors.surfaceSubtle,
+            )
+        }
+    }
     val bodyStyle = when {
         compact && isClaudeDark -> MaterialTheme.typography.bodySmall.copy(
             fontFamily = proseFamily,
@@ -149,13 +164,14 @@ fun MarkdownText(
         )
         else -> MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
     }
-    val blocks = remember(text, colors, isError, highlightSwarmTokens, boldWeight) {
+    val blocks = remember(text, colors, isError, highlightSwarmTokens, boldWeight, codeSpanStyleOverride) {
         parseMarkdownBlocks(
             text = text,
             colors = colors,
             isError = isError,
             highlightSwarmTokens = highlightSwarmTokens,
             boldWeight = boldWeight,
+            codeSpanStyleOverride = codeSpanStyleOverride,
         )
     }
     val baseColor = when {
