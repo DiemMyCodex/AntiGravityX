@@ -329,7 +329,7 @@ private fun countHeadingPrefix(trimmedLine: String): Int {
     }
 }
 
-private fun parseInlineMarkdown(
+internal fun parseInlineMarkdown(
     raw: String,
     colors: AgxColors,
     isError: Boolean,
@@ -403,35 +403,14 @@ private fun parseInlineMarkdown(
                 }
             }
 
-            if (ch == '*' && i + 2 < n && raw[i + 1] == '*' && raw[i + 2] == '*') {
-                val close = raw.indexOf("***", startIndex = i + 3)
-                if (close > i + 3) {
-                    withStyle(boldStyle.merge(italicStyle)) {
-                        append(raw.substring(i + 3, close))
+            if (ch == '*') {
+                val emphasis = matchEmphasis(raw, i, boldStyle, italicStyle)
+                if (emphasis != null) {
+                    val (markerLen, close, style) = emphasis
+                    withStyle(style) {
+                        append(parseInlineMarkdown(raw.substring(i + markerLen, close), colors, isError))
                     }
-                    i = close + 3
-                    continue
-                }
-            }
-
-            if (ch == '*' && i + 1 < n && raw[i + 1] == '*') {
-                val close = raw.indexOf("**", startIndex = i + 2)
-                if (close > i + 2) {
-                    withStyle(boldStyle) {
-                        append(parseInlineMarkdown(raw.substring(i + 2, close), colors, isError))
-                    }
-                    i = close + 2
-                    continue
-                }
-            }
-
-            if (ch == '*' && i + 1 < n && raw[i + 1] != ' ' && raw[i + 1] != '*') {
-                val close = raw.indexOf('*', startIndex = i + 1)
-                if (close > i + 1 && raw[close - 1] != ' ') {
-                    withStyle(italicStyle) {
-                        append(raw.substring(i + 1, close))
-                    }
-                    i = close + 1
+                    i = close + markerLen
                     continue
                 }
             }
@@ -440,6 +419,78 @@ private fun parseInlineMarkdown(
             i++
         }
     }
+}
+
+private fun matchEmphasis(
+    raw: String,
+    start: Int,
+    boldStyle: SpanStyle,
+    italicStyle: SpanStyle,
+): Triple<Int, Int, SpanStyle>? {
+    val n = raw.length
+    if (start + 2 < n && raw[start + 1] == '*' && raw[start + 2] == '*') {
+        val close = findClosingEmphasis(raw, start + 3, 3)
+        if (close > start + 3) {
+            return Triple(3, close, boldStyle.merge(italicStyle))
+        }
+    }
+    if (start + 1 < n && raw[start + 1] == '*') {
+        val close = findClosingEmphasis(raw, start + 2, 2)
+        if (close > start + 2) {
+            return Triple(2, close, boldStyle)
+        }
+    }
+    if (start + 1 < n && raw[start + 1] != ' ' && raw[start + 1] != '*') {
+        val close = findClosingEmphasis(raw, start + 1, 1)
+        if (close > start + 1) {
+            return Triple(1, close, italicStyle)
+        }
+    }
+    return null
+}
+
+private fun findClosingEmphasis(raw: String, openEnd: Int, markerLen: Int): Int {
+    val n = raw.length
+    var j = openEnd
+    while (j < n) {
+        if (raw[j] == '`') {
+            val codeClose = raw.indexOf('`', startIndex = j + 1)
+            if (codeClose > j + 1) {
+                j = codeClose + 1
+                continue
+            }
+        }
+        if (raw[j] == '[') {
+            val closeBracket = raw.indexOf(']', startIndex = j + 1)
+            if (closeBracket > j && closeBracket + 1 < n && raw[closeBracket + 1] == '(') {
+                val closeParen = raw.indexOf(')', startIndex = closeBracket + 2)
+                if (closeParen > closeBracket + 2) {
+                    j = closeParen + 1
+                    continue
+                }
+            }
+        }
+        if (raw[j] == '*') {
+            var starRun = 0
+            while (j + starRun < n && raw[j + starRun] == '*') {
+                starRun++
+            }
+            when (markerLen) {
+                3 -> if (starRun >= 3) return j
+                2 -> if (starRun >= 2) return j + starRun - 2
+                1 -> {
+                    val prevNonSpace = j > openEnd && raw[j - 1] != ' '
+                    if (prevNonSpace && (starRun == 1 || starRun >= 3)) {
+                        return j + starRun - 1
+                    }
+                }
+            }
+            j += starRun
+            continue
+        }
+        j++
+    }
+    return -1
 }
 
 private fun cleanLinkFallback(url: String): String {
