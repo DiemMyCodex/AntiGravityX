@@ -144,7 +144,7 @@ class SwarmAnalyticsTest {
             members = persistentListOf(
                 SwarmMember(name = "coordinator", role = "coordinator", state = "waiting"),
                 SwarmMember(name = "bridge-check", role = "worker", state = "waiting"),
-                SwarmMember(name = "verifier", role = "worker", state = "working"),
+                SwarmMember(name = "verifier", role = "worker", state = "waiting"),
             ),
             messages = persistentListOf(
                 SwarmBoardMessage(seq = 1, agent = "coordinator", text = "@all start"),
