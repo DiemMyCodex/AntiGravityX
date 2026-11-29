@@ -1,6 +1,5 @@
 package dev.antigravityx.ui.screens.swarm
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -261,7 +260,7 @@ internal fun SwarmBoardTab(
                 }
             }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = canJumpToBottom,
                 enter = fadeIn(AgxMotion.snappySpec(reducedMotion)),
                 exit = fadeOut(AgxMotion.snappySpec(reducedMotion)),
