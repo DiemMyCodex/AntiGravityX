@@ -267,6 +267,12 @@ fun SettingsSheet(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        ThemePresetCard(
+                            preset = ThemePreset.ClaudeDark,
+                            selected = currentPreset == ThemePreset.ClaudeDark,
+                            onSelect = { onSelectPreset(ThemePreset.ClaudeDark) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }

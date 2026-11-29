@@ -250,11 +250,58 @@ object AgxPalettes {
         ),
     )
 
+    val ClaudeDark: AgxColors = AgxColors(
+        isDark = true,
+        canvas = Color(0xFF0D0D0D),
+        backdropStart = Color(0xFF0D0D0D),
+        backdropMid = Color(0xFF10100F),
+        backdropEnd = Color(0xFF090909),
+        backdropGlow = Color.Transparent,
+        surfaceGlass = Color(0xEE181817),
+        surfaceGlassElevated = Color(0xF720201E),
+        surfaceSubtle = Color(0xFF1A1A19),
+        surfaceHover = Color(0xFF292927),
+        scrim = Color(0xB8000000),
+        borderHairline = Color(0xFF343431),
+        borderSubtle = Color(0xFF262624),
+        prismRimStart = Color(0xFF4C4C48),
+        prismRimEnd = Color(0xFF2E2E2B),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFD6D6D2),
+        textMuted = Color(0xFF9C9C97),
+        textOnAccent = Color(0xFFFFFFFF),
+        accentPrimary = Color(0xFFBC5534),
+        accentSecondary = Color(0xFFE59A7E),
+        accentPrismBlue = Color(0xFFE8E6DF),
+        nebulaTrackStart = Color(0xFF8C4A33),
+        nebulaTrackMid = Color(0xFFBC5534),
+        nebulaTrackEnd = Color(0xFFE59A7E),
+        nebulaStar = Color(0xFFFFFFFF),
+        success = Color(0xFF4ADE80),
+        successSurface = Color(0xFF11291B),
+        warning = Color(0xFFFBBF24),
+        warningSurface = Color(0xFF2E230E),
+        error = Color(0xFFF87171),
+        errorSurface = Color(0xFF331416),
+        diffAddBg = Color(0xFF11261B),
+        diffAddText = Color(0xFF86EFAC),
+        diffRemoveBg = Color(0xFF301417),
+        diffRemoveText = Color(0xFFFCA5A5),
+        heatmapLevels = persistentListOf(
+            Color(0xFF1E1E1C),
+            Color(0xFF47271C),
+            Color(0xFF753B27),
+            Color(0xFFA64F34),
+            Color(0xFFD97757),
+        ),
+    )
+
     fun forPreset(preset: ThemePreset): AgxColors = when (preset) {
         ThemePreset.CrystalLight -> CrystalLight
         ThemePreset.AlbumWarm -> AlbumWarm
         ThemePreset.ObsidianDark -> ObsidianDark
         ThemePreset.CharcoalWarm -> CharcoalWarm
+        ThemePreset.ClaudeDark -> ClaudeDark
     }
 }
 
@@ -298,6 +345,7 @@ object AgxFonts {
             FontWeight.Medium,
             FontWeight.SemiBold,
             FontWeight.Bold,
+            FontWeight.ExtraBold,
         )
         FontFamily(
             weights.flatMap { weight ->
@@ -430,5 +478,85 @@ val AgxTypography: Typography = Typography(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.3.sp,
+    ),
+)
+
+val AgxClaudeDarkTypography: Typography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.5).sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.3).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 17.sp,
+        lineHeight = 23.sp,
+        letterSpacing = 0.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.15.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.25.sp,
     ),
 )

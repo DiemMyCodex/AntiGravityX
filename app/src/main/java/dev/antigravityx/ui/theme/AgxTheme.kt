@@ -53,6 +53,9 @@ fun AgxTheme(
     val agxColors = remember(preset) { AgxPalettes.forPreset(preset) }
     val reducedMotion = rememberIsReducedMotion(override = reducedMotionOverride)
     val materialColorScheme = remember(agxColors) { agxColors.toMaterialColorScheme() }
+    val typography = remember(preset) {
+        if (preset == ThemePreset.ClaudeDark) AgxClaudeDarkTypography else AgxTypography
+    }
 
     CompositionLocalProvider(
         LocalAgxColors provides agxColors,
@@ -62,7 +65,7 @@ fun AgxTheme(
     ) {
         MaterialTheme(
             colorScheme = materialColorScheme,
-            typography = AgxTypography,
+            typography = typography,
             content = content,
         )
     }

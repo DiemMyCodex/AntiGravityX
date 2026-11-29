@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ChatFontStyle
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxFonts
@@ -89,10 +90,19 @@ fun MarkdownText(
     highlightSwarmTokens: Boolean = false,
 ) {
     val colors = AgxTheme.colors
+    val preset = AgxTheme.preset
+    val isClaudeDark = preset == ThemePreset.ClaudeDark
     val chatFontStyle = AgxTheme.chatFontStyle
     val useClaudeSerif = useProseFont && chatFontStyle == ChatFontStyle.ClaudeSerif
     val proseFamily = if (useClaudeSerif) AgxFonts.claudeSerif else FontFamily.SansSerif
+    val boldWeight = if (isClaudeDark) FontWeight.ExtraBold else FontWeight.SemiBold
     val bodyStyle = when {
+        compact && isClaudeDark -> MaterialTheme.typography.bodySmall.copy(
+            fontFamily = proseFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
         compact && useClaudeSerif -> MaterialTheme.typography.bodySmall.copy(
             fontFamily = proseFamily,
             fontSize = 13.sp,
@@ -101,6 +111,13 @@ fun MarkdownText(
         compact -> MaterialTheme.typography.bodySmall.copy(
             fontSize = 13.sp,
             lineHeight = 19.sp,
+        )
+        isClaudeDark -> MaterialTheme.typography.bodyLarge.copy(
+            fontFamily = proseFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            lineHeight = 29.sp,
+            letterSpacing = 0.sp,
         )
         useClaudeSerif -> MaterialTheme.typography.bodyLarge.copy(
             fontFamily = proseFamily,
@@ -113,8 +130,16 @@ fun MarkdownText(
     val quoteStyle = when {
         compact -> MaterialTheme.typography.bodySmall.copy(
             fontStyle = FontStyle.Italic,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            fontWeight = if (isClaudeDark) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = if (isClaudeDark) 13.5.sp else 12.5.sp,
+            lineHeight = if (isClaudeDark) 19.sp else 18.sp,
+        )
+        isClaudeDark -> MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = proseFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 16.5.sp,
+            lineHeight = 25.sp,
+            fontStyle = FontStyle.Italic,
         )
         useClaudeSerif -> MaterialTheme.typography.bodyMedium.copy(
             fontFamily = proseFamily,
@@ -124,12 +149,13 @@ fun MarkdownText(
         )
         else -> MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
     }
-    val blocks = remember(text, colors, isError, highlightSwarmTokens) {
+    val blocks = remember(text, colors, isError, highlightSwarmTokens, boldWeight) {
         parseMarkdownBlocks(
             text = text,
             colors = colors,
             isError = isError,
             highlightSwarmTokens = highlightSwarmTokens,
+            boldWeight = boldWeight,
         )
     }
     val baseColor = when {
@@ -151,6 +177,12 @@ fun MarkdownText(
                             1 -> MaterialTheme.typography.titleSmall
                             else -> MaterialTheme.typography.labelLarge
                         }
+                    } else if (isClaudeDark) {
+                        when (block.level) {
+                            1 -> MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp)
+                            2 -> MaterialTheme.typography.titleMedium.copy(fontSize = 19.5.sp, lineHeight = 26.sp)
+                            else -> MaterialTheme.typography.titleSmall.copy(fontSize = 18.sp, lineHeight = 25.sp)
+                        }
                     } else {
                         when (block.level) {
                             1 -> MaterialTheme.typography.headlineSmall
@@ -162,7 +194,7 @@ fun MarkdownText(
                         text = block.content,
                         style = headingStyle.copy(
                             fontFamily = proseFamily,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = boldWeight,
                         ),
                         color = baseColor,
                         modifier = Modifier.padding(top = if (index == 0) 0.dp else AgxSpacing.xs),
@@ -184,14 +216,20 @@ fun MarkdownText(
                 }
 
                 is MarkdownBlock.ListItem -> {
+                    val displayMarker = if (isClaudeDark && block.marker == "-") "\u2022" else block.marker
+                    val markerColor = when {
+                        isError -> colors.error
+                        isClaudeDark -> baseColor
+                        else -> colors.accentSecondary
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Top,
                     ) {
                         Text(
-                            text = block.marker,
-                            style = bodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (isError) colors.error else colors.accentSecondary,
+                            text = displayMarker,
+                            style = bodyStyle.copy(fontWeight = boldWeight),
+                            color = markerColor,
                             modifier = Modifier.padding(end = AgxSpacing.sm),
                         )
                         Text(

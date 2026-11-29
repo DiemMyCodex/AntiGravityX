@@ -82,6 +82,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.OndaMessageReveal
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.motion.AgxMotion
@@ -427,6 +428,7 @@ private fun UserMessageBubble(
     attachments: ImmutableList<ImageAttachment> = persistentListOf(),
 ) {
     val colors = AgxTheme.colors
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     var previewAttachment by remember { mutableStateOf<ImageAttachment?>(null) }
 
     Row(
@@ -438,7 +440,12 @@ private fun UserMessageBubble(
             cornerRadius = AgxRadius.lg,
             blurRadius = 0.dp,
             elevation = 0.dp,
-            containerColor = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f),
+            containerColor = if (isClaudeDark) {
+                colors.surfaceGlassElevated
+            } else {
+                colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)
+            },
+            borderColor = if (isClaudeDark) colors.borderHairline else Color.Unspecified,
             contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {

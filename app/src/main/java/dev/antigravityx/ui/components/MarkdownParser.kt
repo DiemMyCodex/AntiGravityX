@@ -91,8 +91,14 @@ internal fun parseMarkdownBlocks(
     colors: AgxColors,
     isError: Boolean,
     highlightSwarmTokens: Boolean = false,
+    boldWeight: FontWeight = FontWeight.SemiBold,
 ): List<MarkdownBlock> {
-    val rawBlocks = parseMarkdownBlocksCore(text = text, colors = colors, isError = isError)
+    val rawBlocks = parseMarkdownBlocksCore(
+        text = text,
+        colors = colors,
+        isError = isError,
+        boldWeight = boldWeight,
+    )
     if (!highlightSwarmTokens) return rawBlocks
     return rawBlocks.map { block ->
         when (block) {
@@ -109,6 +115,7 @@ private fun parseMarkdownBlocksCore(
     text: String,
     colors: AgxColors,
     isError: Boolean,
+    boldWeight: FontWeight = FontWeight.SemiBold,
 ): List<MarkdownBlock> {
     if (text.isEmpty()) return emptyList()
 
@@ -122,6 +129,7 @@ private fun parseMarkdownBlocksCore(
                 raw = paragraphBuffer.toString(),
                 colors = colors,
                 isError = isError,
+                boldWeight = boldWeight,
             )
             blocks.add(MarkdownBlock.Paragraph(content))
             paragraphBuffer.setLength(0)
@@ -178,7 +186,7 @@ private fun parseMarkdownBlocksCore(
                         alignments.getOrElse(col) { TableAlign.START }
                     }
                     val headerAnnotated = rawHeaderCells.map { cell ->
-                        parseInlineMarkdown(cell, colors, isError)
+                        parseInlineMarkdown(cell, colors, isError, boldWeight)
                     }
                     val rawLines = ArrayList<String>()
                     rawLines.add(rawLine)
@@ -200,7 +208,7 @@ private fun parseMarkdownBlocksCore(
                         val rawCells = splitTableRow(rowTrimmed)
                         val normalizedCells = List(colCount) { col ->
                             val rawCell = rawCells.getOrNull(col).orEmpty()
-                            parseInlineMarkdown(rawCell, colors, isError)
+                            parseInlineMarkdown(rawCell, colors, isError, boldWeight)
                         }
                         parsedRows.add(normalizedCells)
                         index++
@@ -235,7 +243,7 @@ private fun parseMarkdownBlocksCore(
             blocks.add(
                 MarkdownBlock.Heading(
                     level = headingLevel.coerceIn(1, 3),
-                    content = parseInlineMarkdown(headingText, colors, isError),
+                    content = parseInlineMarkdown(headingText, colors, isError, boldWeight),
                 ),
             )
             index++
@@ -255,7 +263,7 @@ private fun parseMarkdownBlocksCore(
             }
             blocks.add(
                 MarkdownBlock.BlockQuote(
-                    content = parseInlineMarkdown(quoteBuilder.toString(), colors, isError),
+                    content = parseInlineMarkdown(quoteBuilder.toString(), colors, isError, boldWeight),
                 ),
             )
             continue
@@ -269,7 +277,7 @@ private fun parseMarkdownBlocksCore(
             blocks.add(
                 MarkdownBlock.ListItem(
                     marker = "-",
-                    content = parseInlineMarkdown(itemText, colors, isError),
+                    content = parseInlineMarkdown(itemText, colors, isError, boldWeight),
                 ),
             )
             index++
@@ -282,7 +290,7 @@ private fun parseMarkdownBlocksCore(
             blocks.add(
                 MarkdownBlock.ListItem(
                     marker = numberedMatch.groupValues[1],
-                    content = parseInlineMarkdown(numberedMatch.groupValues[2], colors, isError),
+                    content = parseInlineMarkdown(numberedMatch.groupValues[2], colors, isError, boldWeight),
                 ),
             )
             index++
@@ -379,6 +387,7 @@ internal fun parseInlineMarkdown(
     raw: String,
     colors: AgxColors,
     isError: Boolean,
+    boldWeight: FontWeight = FontWeight.SemiBold,
 ): AnnotatedString {
     val codeSpanStyle = SpanStyle(
         fontFamily = FontFamily.Monospace,
@@ -387,7 +396,7 @@ internal fun parseInlineMarkdown(
         color = if (isError) colors.error else colors.textPrimary,
         background = colors.surfaceHover.copy(alpha = if (colors.isDark) 0.85f else 0.90f),
     )
-    val boldStyle = SpanStyle(fontWeight = FontWeight.SemiBold)
+    val boldStyle = SpanStyle(fontWeight = boldWeight)
     val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
     val linkColor = when {
         isError -> colors.error
@@ -455,7 +464,14 @@ internal fun parseInlineMarkdown(
                 if (emphasis != null) {
                     val (markerLen, close, style) = emphasis
                     withStyle(style) {
-                        append(parseInlineMarkdown(raw.substring(i + markerLen, close), colors, isError))
+                        append(
+                            parseInlineMarkdown(
+                                raw = raw.substring(i + markerLen, close),
+                                colors = colors,
+                                isError = isError,
+                                boldWeight = boldWeight,
+                            ),
+                        )
                     }
                     i = close + markerLen
                     continue

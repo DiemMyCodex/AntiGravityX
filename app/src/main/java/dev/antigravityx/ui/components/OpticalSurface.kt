@@ -116,26 +116,35 @@ fun OpticalBackdrop(
                             start = Offset(0f, 0f),
                             end = Offset(size.width, size.height),
                         )
-                        val topOrb = Brush.radialGradient(
-                            colors = listOf(
-                                colors.backdropGlow,
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.22f, size.height * 0.16f),
-                            radius = (size.minDimension * 0.65f).coerceAtLeast(1f),
-                        )
-                        val lowerOrb = Brush.radialGradient(
-                            colors = listOf(
-                                colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.14f else 0.12f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.84f, size.height * 0.78f),
-                            radius = (size.minDimension * 0.70f).coerceAtLeast(1f),
-                        )
+                        val showAmbientOrbs = colors.backdropGlow.alpha > 0f
+                        val topOrb = if (showAmbientOrbs) {
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colors.backdropGlow,
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.22f, size.height * 0.16f),
+                                radius = (size.minDimension * 0.65f).coerceAtLeast(1f),
+                            )
+                        } else {
+                            null
+                        }
+                        val lowerOrb = if (showAmbientOrbs) {
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.14f else 0.12f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.84f, size.height * 0.78f),
+                                radius = (size.minDimension * 0.70f).coerceAtLeast(1f),
+                            )
+                        } else {
+                            null
+                        }
                         onDrawBehind {
                             drawRect(brush = baseGradient)
-                            drawRect(brush = topOrb)
-                            drawRect(brush = lowerOrb)
+                            if (topOrb != null) drawRect(brush = topOrb)
+                            if (lowerOrb != null) drawRect(brush = lowerOrb)
                         }
                     },
             )

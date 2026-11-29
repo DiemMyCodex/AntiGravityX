@@ -103,4 +103,20 @@ class MarkdownParserTest {
         assertTrue(case3.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
         assertTrue(case3.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
     }
+
+    @Test
+    fun parseMarkdownBlocks_propagatesExtraBoldWeightForClaudeDark() {
+        val blocks = parseMarkdownBlocks(
+            text = "- **Google:** Dòng Gemini 4\n\nĐoạn **in đậm** rõ nét.",
+            colors = AgxPalettes.ClaudeDark,
+            isError = false,
+            boldWeight = FontWeight.ExtraBold,
+        )
+
+        assertEquals(2, blocks.size)
+        val listItem = blocks[0] as MarkdownBlock.ListItem
+        val paragraph = blocks[1] as MarkdownBlock.Paragraph
+        assertTrue(listItem.content.spanStyles.any { it.item.fontWeight == FontWeight.ExtraBold })
+        assertTrue(paragraph.content.spanStyles.any { it.item.fontWeight == FontWeight.ExtraBold })
+    }
 }

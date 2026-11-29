@@ -51,6 +51,7 @@ enum class ThemePreset(
     AlbumWarm("Album Warm", isDark = false),
     ObsidianDark("Obsidian Dark", isDark = true),
     CharcoalWarm("Charcoal Warm", isDark = true),
+    ClaudeDark("Claude Dark", isDark = true),
 }
 
 @Immutable

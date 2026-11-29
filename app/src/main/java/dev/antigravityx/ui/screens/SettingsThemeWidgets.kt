@@ -51,12 +51,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxFonts
 import dev.antigravityx.ui.theme.AgxPalettes
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -180,48 +182,101 @@ internal fun ThemePresetCard(
                 .border(width = 1.dp, color = preview.borderHairline, shape = swatchShape)
                 .padding(7.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(22.dp)
-                    .background(
-                        brush = Brush.radialGradient(
-                            listOf(preview.accentPrimary.copy(alpha = 0.45f), Color.Transparent),
-                        ),
-                        shape = CircleShape,
-                    ),
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.72f)
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(preview.surfaceGlassElevated)
-                        .border(0.75.dp, preview.prismRimStart.copy(alpha = 0.55f), RoundedCornerShape(5.dp)),
-                )
+            if (preset == ThemePreset.ClaudeDark) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Aa",
+                        fontFamily = AgxFonts.claudeSerif,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 22.sp,
+                        lineHeight = 24.sp,
+                        color = preview.textPrimary,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.78f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(AgxRadius.pill))
+                                .background(preview.textPrimary),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.54f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(AgxRadius.pill))
+                                .background(preview.textSecondary.copy(alpha = 0.85f)),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(AgxRadius.pill))
+                            .background(preview.surfaceGlassElevated)
+                            .border(0.75.dp, preview.borderHairline, RoundedCornerShape(AgxRadius.pill)),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(preview.textPrimary),
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(22.dp)
+                        .background(
+                            brush = Brush.radialGradient(
+                                listOf(preview.accentPrimary.copy(alpha = 0.45f), Color.Transparent),
+                            ),
+                            shape = CircleShape,
+                        ),
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(26.dp)
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(AgxRadius.pill))
-                            .background(preview.accentPrismBlue.copy(alpha = 0.75f)),
+                            .fillMaxWidth(0.72f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(preview.surfaceGlassElevated)
+                            .border(0.75.dp, preview.prismRimStart.copy(alpha = 0.55f), RoundedCornerShape(5.dp)),
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(AgxRadius.pill))
-                            .background(preview.accentPrimary.copy(alpha = 0.85f)),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(26.dp)
+                                .height(9.dp)
+                                .clip(RoundedCornerShape(AgxRadius.pill))
+                                .background(preview.accentPrismBlue.copy(alpha = 0.75f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(42.dp)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(AgxRadius.pill))
+                                .background(preview.accentPrimary.copy(alpha = 0.85f)),
+                        )
+                    }
                 }
             }
         }
