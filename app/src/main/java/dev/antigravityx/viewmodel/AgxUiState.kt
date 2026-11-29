@@ -64,6 +64,7 @@ val isStatsLoading: Boolean = false,
 val pendingPermission: PermissionRequest? = null,
 val themePreset: ThemePreset = ThemePreset.CrystalLight,
 val chatFontStyle: ChatFontStyle = ChatFontStyle.ClaudeSerif,
+val translateThinkingToVi: Boolean = true,
 val reducedMotionOverride: Boolean = false,
 val wallpaperOpacity: Float = 1f,
 val hasBridgeToken: Boolean = false,
@@ -115,6 +116,7 @@ internal data class PendingQueuedPrompt(
 internal const val PREFS_NAME = "agx_prefs"
 internal const val KEY_THEME_PRESET = "theme_preset"
 internal const val KEY_CHAT_FONT_STYLE = "chat_font_style"
+internal const val KEY_TRANSLATE_THINKING_VI = "translate_thinking_vi"
 internal const val KEY_REDUCED_MOTION = "reduced_motion"
 internal const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
 internal const val KEY_BRIDGE_TOKEN = "bridge_token"

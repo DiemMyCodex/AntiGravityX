@@ -66,16 +66,27 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     agyVersion = event.agyVersion.ifBlank { state.healthStatus?.agyVersion.orEmpty() },
                 )
                 val nextSessions = if (event.sessions.isNotEmpty()) event.sessions else state.sessions
-                val nextSessionId = if (state.activeSessionId.isNullOrBlank()) {
-                    event.sessionId
-                } else {
-                    state.activeSessionId
+                val incomingSessionId = event.sessionId?.trim()?.takeIf { it.isNotEmpty() }
+                val staleDiscardedSync = isAwaitingNewSession &&
+                    incomingSessionId != null &&
+                    incomingSessionId == discardedSessionIdBeforeNew
+                val nextSessionId = when {
+                    !state.activeSessionId.isNullOrBlank() -> state.activeSessionId
+                    staleDiscardedSync -> null
+                    incomingSessionId != null -> {
+                        isAwaitingNewSession = false
+                        discardedSessionIdBeforeNew = null
+                        incomingSessionId
+                    }
+                    else -> null
                 }
                 if (!nextSessionId.isNullOrBlank()) {
                     persistActiveSessionId(nextSessionId)
                     pendingRestoreSessionId = null
                 }
-                val bridgeLostSession = !state.activeSessionId.isNullOrBlank() && event.sessionId.isNullOrBlank()
+                val bridgeLostSession = !isAwaitingNewSession &&
+                    !state.activeSessionId.isNullOrBlank() &&
+                    event.sessionId.isNullOrBlank()
                 if (bridgeLostSession && !state.turnState.isActive) {
                     sessionToRebind = state.activeSessionId!! to state.messages.isEmpty()
                 }
@@ -211,13 +222,33 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
 
         is BridgeEvent.UserDelta -> {
             if (event.delta.isEmpty()) return
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+            val snapshot = _uiState.value
+            if (shouldIgnoreUnboundSessionEvent(
+                    eventSessionId = event.sessionId,
+                    activeSessionId = snapshot.activeSessionId,
+                    isAwaitingNewSession = isAwaitingNewSession,
+                    turnState = snapshot.turnState,
+                )
+            ) {
+                return
+            }
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = event.sessionId,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             if (isBackground) {
                 updateBackgroundSession(event.sessionId) { snap ->
                     snap.copy(messages = appendUserMessageDedup(snap.messages, event.delta, event.messageId))
                 }
             } else {
+                if (event.sessionId.isNotBlank() && isAwaitingNewSession) {
+                    isAwaitingNewSession = false
+                    discardedSessionIdBeforeNew = null
+                }
                 _uiState.update { state ->
                     val next = state.copy(
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
@@ -332,8 +363,24 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
 
         is BridgeEvent.ToolCall -> {
             val cappedItem = event.item.copy(output = capStoredToolOutput(event.item.output))
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+            val snapshot = _uiState.value
+            if (shouldIgnoreUnboundSessionEvent(
+                    eventSessionId = event.sessionId,
+                    activeSessionId = snapshot.activeSessionId,
+                    isAwaitingNewSession = isAwaitingNewSession,
+                    turnState = snapshot.turnState,
+                )
+            ) {
+                return
+            }
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = event.sessionId,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             fun applyToolCall(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
                 upsertToolCallAcrossMessages(list, cappedItem)
                     ?: mutateActiveAssistant(list, "") { msg ->
@@ -348,6 +395,10 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     )
                 }
             } else {
+                if (event.sessionId.isNotBlank() && isAwaitingNewSession) {
+                    isAwaitingNewSession = false
+                    discardedSessionIdBeforeNew = null
+                }
                 _uiState.update { state ->
                     val next = state.copy(
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
@@ -362,6 +413,16 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
 
         is BridgeEvent.ToolResult -> {
             val cappedOutput = capStoredToolOutput(event.output)
+            val snapshot = _uiState.value
+            if (shouldIgnoreUnboundSessionEvent(
+                    eventSessionId = event.sessionId,
+                    activeSessionId = snapshot.activeSessionId,
+                    isAwaitingNewSession = isAwaitingNewSession,
+                    turnState = snapshot.turnState,
+                )
+            ) {
+                return
+            }
             fun patchTools(list: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> =
                 patchToolResultAcrossMessages(
                     messages = list,
@@ -370,21 +431,44 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     diff = event.diff,
                     status = event.status,
                     isError = event.isError,
-                ) ?: mutateActiveAssistant(list, "") { msg ->
-                    val fallbackTools = (
-                        msg.toolCalls + ToolCallItem(
-                            callId = event.callId.ifBlank { "tool-${UUID.randomUUID()}" },
-                            name = "tool",
-                            output = cappedOutput,
-                            diff = event.diff,
-                            status = event.status,
-                            isError = event.isError,
-                        )
-                        ).toImmutableList()
-                    msg.copy(toolCalls = fallbackTools)
+                    name = event.name,
+                    title = event.title,
+                ) ?: run {
+                    if (cappedOutput.isBlank() &&
+                        event.diff.isNullOrBlank() &&
+                        isGenericToolPlaceholder(event.title) &&
+                        isGenericToolPlaceholder(event.name)
+                    ) {
+                        list
+                    } else {
+                        val resolvedTitle = event.title.takeIf { !isGenericToolPlaceholder(it) }
+                            ?: event.name.takeIf { !isGenericToolPlaceholder(it) }
+                            ?: "Tool step"
+                        val resolvedName = event.name.takeIf { !isGenericToolPlaceholder(it) } ?: resolvedTitle
+                        mutateActiveAssistant(list, "") { msg ->
+                            val fallbackTools = (
+                                msg.toolCalls + ToolCallItem(
+                                    callId = event.callId.ifBlank { "tool-${UUID.randomUUID()}" },
+                                    name = resolvedName,
+                                    title = resolvedTitle,
+                                    output = cappedOutput,
+                                    diff = event.diff,
+                                    status = event.status,
+                                    isError = event.isError,
+                                )
+                                ).toImmutableList()
+                            msg.copy(toolCalls = fallbackTools)
+                        }
+                    }
                 }
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = event.sessionId,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             if (isBackground) {
                 updateBackgroundSession(event.sessionId) { snap ->
                     snap.copy(messages = patchTools(snap.messages))
@@ -400,8 +484,15 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
 
         is BridgeEvent.PermissionRequestEvent -> {
             val targetSid = event.request.sessionId
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = targetSid.isNotBlank() && !activeId.isNullOrBlank() && targetSid != activeId
+            val snapshot = _uiState.value
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = targetSid,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             if (isBackground) {
                 updateBackgroundSession(targetSid) { snap ->
                     snap.copy(pendingPermission = event.request, turnState = TurnState.WaitingApproval)
@@ -419,15 +510,31 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
         }
 
         is BridgeEvent.ContextUsageEvent -> {
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+            val snapshot = _uiState.value
+            if (shouldIgnoreUnboundSessionEvent(
+                    eventSessionId = event.sessionId,
+                    activeSessionId = snapshot.activeSessionId,
+                    isAwaitingNewSession = isAwaitingNewSession,
+                    turnState = snapshot.turnState,
+                )
+            ) {
+                return
+            }
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = event.sessionId,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             if (isBackground) {
                 updateBackgroundSession(event.sessionId) { snap ->
-                    snap.copy(contextUsage = event.usage)
+                    snap.copy(contextUsage = mergeContextUsage(snap.contextUsage, event.usage))
                 }
             } else {
                 _uiState.update {
-                    val next = it.copy(contextUsage = event.usage)
+                    val next = it.copy(contextUsage = mergeContextUsage(it.contextUsage, event.usage))
                     saveActiveSessionSnapshot(next)
                     next
                 }
@@ -436,8 +543,25 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
 
         is BridgeEvent.TurnDone -> {
             val isSessionLoaded = event.stopReason.equals("session_loaded", ignoreCase = true)
-            val activeId = _uiState.value.activeSessionId
-            val isBackground = event.sessionId.isNotBlank() && !activeId.isNullOrBlank() && event.sessionId != activeId
+            val isCancelled = event.stopReason.equals("cancelled", ignoreCase = true)
+            val snapshot = _uiState.value
+            if (shouldIgnoreUnboundSessionEvent(
+                    eventSessionId = event.sessionId,
+                    activeSessionId = snapshot.activeSessionId,
+                    isAwaitingNewSession = isAwaitingNewSession,
+                    turnState = snapshot.turnState,
+                )
+            ) {
+                return
+            }
+            val isBackground = shouldRouteToBackgroundSession(
+                eventSessionId = event.sessionId,
+                activeSessionId = snapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                discardedSessionId = discardedSessionIdBeforeNew,
+                knownSessionIds = sessionSnapshots.keys,
+                sessions = snapshot.sessions,
+            )
             if (isBackground) {
                 updateBackgroundSession(event.sessionId) { snap ->
                     if (isSessionLoaded && snap.turnState.isActive) {
@@ -446,8 +570,8 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                         snap.copy(
                             turnState = TurnState.Idle,
                             pendingPermission = null,
-                            contextUsage = event.usage ?: snap.contextUsage,
-                            messages = finishStreamingMessage(snap.messages),
+                            contextUsage = mergeContextUsage(snap.contextUsage, event.usage),
+                            messages = finishStreamingMessage(snap.messages, cancelled = isCancelled),
                             completedInBackground = !isSessionLoaded,
                         )
                     }
@@ -458,8 +582,8 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
                         turnState = TurnState.Idle,
                         pendingPermission = null,
-                        contextUsage = event.usage ?: state.contextUsage,
-                        messages = finishStreamingMessage(state.messages),
+                        contextUsage = mergeContextUsage(state.contextUsage, event.usage),
+                        messages = finishStreamingMessage(state.messages, cancelled = isCancelled),
                     )
                     saveActiveSessionSnapshot(next)
                     next.copy(runningSessionIds = computeRunningSessionIds(next))

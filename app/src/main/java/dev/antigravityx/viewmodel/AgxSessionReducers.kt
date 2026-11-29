@@ -1,14 +1,18 @@
 package dev.antigravityx.viewmodel
 
 import androidx.compose.runtime.Immutable
+import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.ChatMessage
+import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.QuotaBucket
+import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
+import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.components.DEFAULT_SLASH_COMMANDS
 import dev.antigravityx.ui.components.familyEffortsForModel
 import dev.antigravityx.ui.components.isOrchestratorModel
@@ -62,11 +66,87 @@ internal fun mutateActiveAssistant(
     return mutable.toImmutableList()
 }
 
-internal fun finishStreamingMessage(messages: ImmutableList<ChatMessage>): ImmutableList<ChatMessage> {
-    if (messages.none { it.isStreaming }) return messages
+internal fun isGenericToolPlaceholder(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.isEmpty() ||
+        trimmed.equals("tool", ignoreCase = true) ||
+        trimmed.equals("tool call", ignoreCase = true) ||
+        trimmed.equals("other", ignoreCase = true)
+}
+
+internal fun mergeContextUsage(
+    current: ContextUsage,
+    incoming: ContextUsage?,
+): ContextUsage {
+    if (incoming == null) return current
+    if (incoming.usedTokens <= 0L && current.usedTokens > 0L) return current
+    return incoming
+}
+
+internal fun shouldRouteToBackgroundSession(
+    eventSessionId: String,
+    activeSessionId: String?,
+    isAwaitingNewSession: Boolean,
+    discardedSessionId: String?,
+    knownSessionIds: Set<String>,
+    sessions: List<SessionSummary>,
+): Boolean {
+    val cleanEventSid = eventSessionId.trim()
+    if (cleanEventSid.isEmpty()) return false
+    val activeId = activeSessionId?.trim().orEmpty()
+    if (activeId.isNotEmpty()) {
+        return cleanEventSid != activeId
+    }
+    if (!isAwaitingNewSession) return false
+    if (!discardedSessionId.isNullOrBlank() && cleanEventSid == discardedSessionId) return true
+    if (cleanEventSid in knownSessionIds) return true
+    return sessions.any { it.sessionId == cleanEventSid }
+}
+
+internal fun shouldIgnoreUnboundSessionEvent(
+    eventSessionId: String,
+    activeSessionId: String?,
+    isAwaitingNewSession: Boolean,
+    turnState: TurnState,
+): Boolean {
+    return eventSessionId.isBlank() &&
+        activeSessionId.isNullOrBlank() &&
+        isAwaitingNewSession &&
+        !turnState.isActive
+}
+
+internal fun finishStreamingMessage(
+    messages: ImmutableList<ChatMessage>,
+    cancelled: Boolean = false,
+): ImmutableList<ChatMessage> {
+    val hasActiveStream = messages.any { msg ->
+        msg.isStreaming || msg.toolCalls.any {
+            it.status == ToolCallStatus.RUNNING || it.status == ToolCallStatus.PENDING_APPROVAL
+        }
+    }
+    if (!hasActiveStream) return messages
+    val fallbackToolStatus = if (cancelled) ToolCallStatus.DENIED else ToolCallStatus.COMPLETED
     return messages.map { msg ->
-        if (msg.isStreaming) {
-            msg.copy(isStreaming = false, isThoughtComplete = true)
+        val updatedTools = if (msg.toolCalls.any {
+                it.status == ToolCallStatus.RUNNING || it.status == ToolCallStatus.PENDING_APPROVAL
+            }
+        ) {
+            msg.toolCalls.map { tool ->
+                if (tool.status == ToolCallStatus.RUNNING || tool.status == ToolCallStatus.PENDING_APPROVAL) {
+                    tool.copy(status = fallbackToolStatus)
+                } else {
+                    tool
+                }
+            }.toImmutableList()
+        } else {
+            msg.toolCalls
+        }
+        if (msg.isStreaming || updatedTools !== msg.toolCalls) {
+            msg.copy(
+                isStreaming = false,
+                isThoughtComplete = true,
+                toolCalls = updatedTools,
+            )
         } else {
             msg
         }
@@ -80,9 +160,19 @@ internal fun upsertToolCall(
     val idx = existing.indexOfFirst { it.callId == incoming.callId && incoming.callId.isNotBlank() }
     return if (idx >= 0) {
         val prev = existing[idx]
+        val resolvedName = when {
+            !isGenericToolPlaceholder(incoming.name) -> incoming.name
+            !isGenericToolPlaceholder(prev.name) -> prev.name
+            else -> incoming.name.ifBlank { prev.name }
+        }
+        val resolvedTitle = when {
+            !isGenericToolPlaceholder(incoming.title) -> incoming.title
+            !isGenericToolPlaceholder(prev.title) -> prev.title
+            else -> incoming.title.ifBlank { prev.title }
+        }
         val merged = incoming.copy(
-            name = incoming.name.ifBlank { prev.name },
-            title = incoming.title.ifBlank { prev.title },
+            name = resolvedName,
+            title = resolvedTitle,
             argumentsSummary = incoming.argumentsSummary.ifBlank { prev.argumentsSummary },
             output = incoming.output.ifBlank { prev.output },
             diff = incoming.diff ?: prev.diff,
@@ -115,6 +205,8 @@ internal fun patchToolResultAcrossMessages(
     diff: String?,
     status: ToolCallStatus,
     isError: Boolean,
+    name: String = "",
+    title: String = "",
 ): ImmutableList<ChatMessage>? {
     if (callId.isBlank()) return null
     val msgIdx = messages.indexOfLast { msg ->
@@ -126,7 +218,19 @@ internal fun patchToolResultAcrossMessages(
     val toolIdx = target.toolCalls.indexOfFirst { it.callId == callId }
     if (toolIdx < 0) return null
     val existing = target.toolCalls[toolIdx]
+    val nextName = if (!isGenericToolPlaceholder(name) && isGenericToolPlaceholder(existing.name)) {
+        name
+    } else {
+        existing.name
+    }
+    val nextTitle = if (!isGenericToolPlaceholder(title) && isGenericToolPlaceholder(existing.title)) {
+        title
+    } else {
+        existing.title
+    }
     val patched = existing.copy(
+        name = nextName,
+        title = nextTitle,
         output = output.ifBlank { existing.output },
         diff = diff ?: existing.diff,
         status = status,

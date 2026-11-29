@@ -1,13 +1,18 @@
 package dev.antigravityx.viewmodel
 
 import dev.antigravityx.model.ChatMessage
+import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.MessageRole
+import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.ToolCallItem
 import dev.antigravityx.model.ToolCallStatus
+import dev.antigravityx.model.TurnState
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionReducersTest {
@@ -132,5 +137,89 @@ class SessionReducersTest {
         )
         assertEquals(3, distinct.size)
         assertEquals("Follow up question", distinct[2].text)
+    }
+
+    @Test
+    fun finishStreamingMessage_closesLeftoverRunningTools() {
+        val msg = ChatMessage(
+            id = "asst-run",
+            role = MessageRole.ASSISTANT,
+            isStreaming = true,
+            toolCalls = persistentListOf(
+                ToolCallItem(callId = "t1", name = "run_command", title = "node -e ...", status = ToolCallStatus.RUNNING),
+                ToolCallItem(callId = "t2", name = "edit_file", title = "Edit", status = ToolCallStatus.PENDING_APPROVAL),
+            ),
+        )
+        val completed = finishStreamingMessage(persistentListOf(msg), cancelled = false)
+        assertFalse(completed[0].isStreaming)
+        assertEquals(ToolCallStatus.COMPLETED, completed[0].toolCalls[0].status)
+        assertEquals(ToolCallStatus.COMPLETED, completed[0].toolCalls[1].status)
+
+        val cancelled = finishStreamingMessage(persistentListOf(msg), cancelled = true)
+        assertEquals(ToolCallStatus.DENIED, cancelled[0].toolCalls[0].status)
+    }
+
+    @Test
+    fun sessionIsolation_routesOldSessionEventsAwayWhileAwaitingNewSession() {
+        assertTrue(
+            shouldRouteToBackgroundSession(
+                eventSessionId = "old-sess",
+                activeSessionId = null,
+                isAwaitingNewSession = true,
+                discardedSessionId = "old-sess",
+                knownSessionIds = emptySet(),
+                sessions = emptyList(),
+            ),
+        )
+        assertTrue(
+            shouldRouteToBackgroundSession(
+                eventSessionId = "known-sess",
+                activeSessionId = null,
+                isAwaitingNewSession = true,
+                discardedSessionId = null,
+                knownSessionIds = emptySet(),
+                sessions = listOf(SessionSummary(sessionId = "known-sess", title = "Old Chat")),
+            ),
+        )
+        assertFalse(
+            shouldRouteToBackgroundSession(
+                eventSessionId = "brand-new-sess",
+                activeSessionId = null,
+                isAwaitingNewSession = true,
+                discardedSessionId = "old-sess",
+                knownSessionIds = setOf("old-sess"),
+                sessions = listOf(SessionSummary(sessionId = "old-sess", title = "Old Chat")),
+            ),
+        )
+        assertTrue(
+            shouldIgnoreUnboundSessionEvent(
+                eventSessionId = "",
+                activeSessionId = null,
+                isAwaitingNewSession = true,
+                turnState = TurnState.Idle,
+            ),
+        )
+    }
+
+    @Test
+    fun mergeContextUsage_preservesNonZeroUsageAgainstZeroResetEvent() {
+        val current = ContextUsage(inputTokens = 50_000L, totalTokens = 95_000L, maxTokens = 512_000L)
+        val zeroed = ContextUsage(inputTokens = 0L, totalTokens = 0L, maxTokens = 512_000L)
+        assertEquals(95_000L, mergeContextUsage(current, zeroed).usedTokens)
+        val updated = ContextUsage(inputTokens = 60_000L, totalTokens = 110_000L, maxTokens = 512_000L)
+        assertEquals(110_000L, mergeContextUsage(current, updated).usedTokens)
+    }
+
+    @Test
+    fun upsertToolCall_upgradesGenericToolPlaceholder() {
+        val existing = persistentListOf(
+            ToolCallItem(callId = "c1", name = "tool", title = "Tool Call", status = ToolCallStatus.RUNNING),
+        )
+        val upgraded = upsertToolCall(
+            existing = existing,
+            incoming = ToolCallItem(callId = "c1", name = "run_command", title = "Run tests", status = ToolCallStatus.COMPLETED),
+        )
+        assertEquals("run_command", upgraded[0].name)
+        assertEquals("Run tests", upgraded[0].title)
     }
 }

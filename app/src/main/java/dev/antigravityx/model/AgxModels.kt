@@ -403,6 +403,11 @@ data class SwarmMember(
     val killed: Boolean = false,
     val task: String = "",
     val lastReadSeq: Int = 0,
+    val activity: String = "",
+    val status: String = "",
+    val lastPostSeq: Int = 0,
+    val lastPostPreview: String = "",
+    val conversationId: String = "",
 )
 
 @Immutable
@@ -411,6 +416,7 @@ data class SwarmThread(
     val title: String = "",
     val goal: String = "",
     val tasks: ImmutableList<String> = persistentListOf(),
+    val status: String = "",
 )
 
 @Immutable
@@ -420,6 +426,8 @@ data class SwarmBoardMessage(
     val text: String = "",
     val time: String = "",
     val kind: String = "post",
+    val mentions: ImmutableList<String> = persistentListOf(),
+    val timestampMs: Long = 0L,
 )
 
 @Immutable
@@ -430,12 +438,16 @@ data class SwarmSnapshot(
     val goalTitle: String = "",
     val goalLine: String = "",
     val head: Int = 0,
+    val totalMessages: Int = 0,
+    val startedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
     val members: ImmutableList<SwarmMember> = persistentListOf(),
     val threads: ImmutableList<SwarmThread> = persistentListOf(),
     val messages: ImmutableList<SwarmBoardMessage> = persistentListOf(),
 ) {
     val workingCount: Int get() = members.count { !it.killed && it.state.equals("working", ignoreCase = true) }
     val waitingCount: Int get() = members.count { !it.killed && it.state.equals("waiting", ignoreCase = true) }
+    val effectiveTotalMessages: Int get() = if (totalMessages > 0) totalMessages else messages.size
 }
 
 @Immutable
@@ -507,6 +519,8 @@ sealed interface BridgeEvent {
     data class ToolResult(
         val sessionId: String = "",
         val callId: String,
+        val name: String = "",
+        val title: String = "",
         val output: String = "",
         val diff: String? = null,
         val isError: Boolean = false,

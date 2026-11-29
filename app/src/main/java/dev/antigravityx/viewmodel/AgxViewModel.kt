@@ -65,6 +65,7 @@ class AgxViewModel(
     private val initialChatFontStyle = runCatching {
         ChatFontStyle.valueOf(prefs.getString(KEY_CHAT_FONT_STYLE, ChatFontStyle.ClaudeSerif.name).orEmpty())
     }.getOrDefault(ChatFontStyle.ClaudeSerif)
+    private val initialTranslateThinkingToVi = prefs.getBoolean(KEY_TRANSLATE_THINKING_VI, true)
     private val initialReducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
     private val initialSelectedModelId = prefs.getString(KEY_SELECTED_MODEL_ID, "").orEmpty().trim()
@@ -99,6 +100,7 @@ class AgxViewModel(
             selectedStatsRange = initialSelectedStatsRange,
             themePreset = initialPreset,
             chatFontStyle = initialChatFontStyle,
+            translateThinkingToVi = initialTranslateThinkingToVi,
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
             hasBridgeToken = initialToken.isNotEmpty(),
@@ -132,6 +134,12 @@ class AgxViewModel(
 
     @Volatile
     internal var pendingRestoreSessionId: String? = initialActiveSessionId.ifBlank { null }
+
+    @Volatile
+    internal var isAwaitingNewSession: Boolean = false
+
+    @Volatile
+    internal var discardedSessionIdBeforeNew: String? = null
 
     private fun persistSelectedModel(modelId: String, effort: EffortLevel?) {
         prefs.edit().apply {
@@ -375,7 +383,7 @@ class AgxViewModel(
         viewModelScope.launch {
             bridgeClient.cancelTurn(sessionId = sessionId)
             _uiState.update { state ->
-                val updatedMessages = finishStreamingMessage(state.messages)
+                val updatedMessages = finishStreamingMessage(state.messages, cancelled = true)
                 val next = state.copy(
                     turnState = TurnState.Idle,
                     pendingPermission = null,
@@ -684,6 +692,11 @@ class AgxViewModel(
     fun setChatFontStyle(style: ChatFontStyle) {
         prefs.edit().putString(KEY_CHAT_FONT_STYLE, style.name).apply()
         _uiState.update { it.copy(chatFontStyle = style) }
+    }
+
+    fun setTranslateThinkingToVi(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TRANSLATE_THINKING_VI, enabled).apply()
+        _uiState.update { it.copy(translateThinkingToVi = enabled) }
     }
 
     fun setReducedMotion(enabled: Boolean) {
@@ -1098,8 +1111,24 @@ class AgxViewModel(
         pendingDeltaSessionId = ""
         pendingDeltaMessageId = ""
 
-        val activeId = _uiState.value.activeSessionId
-        val isBackground = sessionId.isNotBlank() && !activeId.isNullOrBlank() && sessionId != activeId
+        val currentSnapshot = _uiState.value
+        if (shouldIgnoreUnboundSessionEvent(
+                eventSessionId = sessionId,
+                activeSessionId = currentSnapshot.activeSessionId,
+                isAwaitingNewSession = isAwaitingNewSession,
+                turnState = currentSnapshot.turnState,
+            )
+        ) {
+            return
+        }
+        val isBackground = shouldRouteToBackgroundSession(
+            eventSessionId = sessionId,
+            activeSessionId = currentSnapshot.activeSessionId,
+            isAwaitingNewSession = isAwaitingNewSession,
+            discardedSessionId = discardedSessionIdBeforeNew,
+            knownSessionIds = sessionSnapshots.keys,
+            sessions = currentSnapshot.sessions,
+        )
         val nextTurn = if (textChunk.isNotEmpty()) TurnState.Streaming else TurnState.Thinking
 
         if (isBackground) {
@@ -1115,6 +1144,11 @@ class AgxViewModel(
                 snap.copy(messages = nextMessages, turnState = nextTurn, completedInBackground = false)
             }
             return
+        }
+
+        if (sessionId.isNotBlank() && isAwaitingNewSession) {
+            isAwaitingNewSession = false
+            discardedSessionIdBeforeNew = null
         }
 
         _uiState.update { state ->

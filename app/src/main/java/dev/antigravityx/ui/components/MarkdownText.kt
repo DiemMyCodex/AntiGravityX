@@ -83,48 +83,80 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     isStreaming: Boolean = false,
+    compact: Boolean = false,
+    useProseFont: Boolean = true,
+    baseColorOverride: Color = Color.Unspecified,
+    highlightSwarmTokens: Boolean = false,
 ) {
     val colors = AgxTheme.colors
     val chatFontStyle = AgxTheme.chatFontStyle
-    val useClaudeSerif = chatFontStyle == ChatFontStyle.ClaudeSerif
+    val useClaudeSerif = useProseFont && chatFontStyle == ChatFontStyle.ClaudeSerif
     val proseFamily = if (useClaudeSerif) AgxFonts.claudeSerif else FontFamily.SansSerif
-    val bodyStyle = if (useClaudeSerif) {
-        MaterialTheme.typography.bodyLarge.copy(
+    val bodyStyle = when {
+        compact && useClaudeSerif -> MaterialTheme.typography.bodySmall.copy(
+            fontFamily = proseFamily,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        compact -> MaterialTheme.typography.bodySmall.copy(
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        useClaudeSerif -> MaterialTheme.typography.bodyLarge.copy(
             fontFamily = proseFamily,
             fontSize = 16.sp,
             lineHeight = 25.sp,
             letterSpacing = 0.sp,
         )
-    } else {
-        MaterialTheme.typography.bodyLarge
+        else -> MaterialTheme.typography.bodyLarge
     }
-    val quoteStyle = if (useClaudeSerif) {
-        MaterialTheme.typography.bodyMedium.copy(
+    val quoteStyle = when {
+        compact -> MaterialTheme.typography.bodySmall.copy(
+            fontStyle = FontStyle.Italic,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+        )
+        useClaudeSerif -> MaterialTheme.typography.bodyMedium.copy(
             fontFamily = proseFamily,
             fontSize = 15.sp,
             lineHeight = 23.sp,
             fontStyle = FontStyle.Italic,
         )
-    } else {
-        MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
+        else -> MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
     }
-    val blocks = remember(text, colors, isError) {
-        parseMarkdownBlocks(text = text, colors = colors, isError = isError)
+    val blocks = remember(text, colors, isError, highlightSwarmTokens) {
+        parseMarkdownBlocks(
+            text = text,
+            colors = colors,
+            isError = isError,
+            highlightSwarmTokens = highlightSwarmTokens,
+        )
     }
-    val baseColor = if (isError) colors.error else colors.textPrimary
+    val baseColor = when {
+        baseColorOverride != Color.Unspecified -> baseColorOverride
+        isError -> colors.error
+        else -> colors.textPrimary
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(if (compact) AgxSpacing.xs else AgxSpacing.sm),
     ) {
         blocks.forEachIndexed { index, block ->
             val isLast = index == blocks.lastIndex
             when (block) {
                 is MarkdownBlock.Heading -> {
-                    val headingStyle: TextStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.headlineSmall
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                    val headingStyle: TextStyle = if (compact) {
+                        when (block.level) {
+                            1 -> MaterialTheme.typography.titleSmall
+                            else -> MaterialTheme.typography.labelLarge
+                        }
+                    } else {
+                        when (block.level) {
+                            1 -> MaterialTheme.typography.headlineSmall
+                            2 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
+                        }
                     }
                     Text(
                         text = block.content,

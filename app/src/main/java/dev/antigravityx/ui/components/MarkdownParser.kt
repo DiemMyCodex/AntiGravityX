@@ -58,8 +58,54 @@ internal sealed interface MarkdownBlock {
 
 private val NUMBERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
 private val HORIZONTAL_RULE_REGEX = Regex("^([-*_])\\1{2,}\\s*$")
+private val SWARM_HIGHLIGHT_MENTION_REGEX = Regex("@[A-Za-z0-9_#-]+")
+private val SWARM_HIGHLIGHT_SEQ_REGEX = Regex("#\\d+")
+
+internal fun applySwarmHighlights(
+    annotated: AnnotatedString,
+    colors: AgxColors,
+): AnnotatedString {
+    val text = annotated.text
+    if (text.isEmpty() || ('@' !in text && '#' !in text)) return annotated
+    val mentionColor = if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+    val builder = AnnotatedString.Builder(annotated)
+    for (match in SWARM_HIGHLIGHT_MENTION_REGEX.findAll(text)) {
+        builder.addStyle(
+            style = SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold),
+            start = match.range.first,
+            end = match.range.last + 1,
+        )
+    }
+    for (match in SWARM_HIGHLIGHT_SEQ_REGEX.findAll(text)) {
+        builder.addStyle(
+            style = SpanStyle(color = colors.accentPrismBlue, fontWeight = FontWeight.SemiBold),
+            start = match.range.first,
+            end = match.range.last + 1,
+        )
+    }
+    return builder.toAnnotatedString()
+}
 
 internal fun parseMarkdownBlocks(
+    text: String,
+    colors: AgxColors,
+    isError: Boolean,
+    highlightSwarmTokens: Boolean = false,
+): List<MarkdownBlock> {
+    val rawBlocks = parseMarkdownBlocksCore(text = text, colors = colors, isError = isError)
+    if (!highlightSwarmTokens) return rawBlocks
+    return rawBlocks.map { block ->
+        when (block) {
+            is MarkdownBlock.Heading -> block.copy(content = applySwarmHighlights(block.content, colors))
+            is MarkdownBlock.ListItem -> block.copy(content = applySwarmHighlights(block.content, colors))
+            is MarkdownBlock.BlockQuote -> block.copy(content = applySwarmHighlights(block.content, colors))
+            is MarkdownBlock.Paragraph -> block.copy(content = applySwarmHighlights(block.content, colors))
+            is MarkdownBlock.CodeFence, is MarkdownBlock.Table, MarkdownBlock.HorizontalRule -> block
+        }
+    }
+}
+
+private fun parseMarkdownBlocksCore(
     text: String,
     colors: AgxColors,
     isError: Boolean,

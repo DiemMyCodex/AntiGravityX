@@ -505,6 +505,16 @@ internal fun StaggeredStepReveal(
     }
 }
 
+private val TOOL_WHITESPACE_REGEX = Regex("\\s+")
+
+private fun isGenericToolDisplay(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.isEmpty() ||
+        trimmed.equals("tool", ignoreCase = true) ||
+        trimmed.equals("tool call", ignoreCase = true) ||
+        trimmed.equals("other", ignoreCase = true)
+}
+
 @Composable
 internal fun ToolTimelineStep(
     item: ToolCallItem,
@@ -513,7 +523,36 @@ internal fun ToolTimelineStep(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
-    val kind = remember(item.name) { toolKindOf(item.name) }
+    val kind = remember(item.name, item.title, item.argumentsSummary) {
+        val base = toolKindOf(item.name)
+        if (base != ToolKind.OTHER) base else toolKindOf(item.title)
+    }
+    val cleanRawTitle = item.title.trim()
+    val cleanRawName = item.name.trim()
+    val cleanArgs = item.argumentsSummary.trim()
+    val normalizedTitle = cleanRawTitle.replace(TOOL_WHITESPACE_REGEX, " ")
+    val normalizedArgs = cleanArgs.replace(TOOL_WHITESPACE_REGEX, " ")
+    val isTitleDuplicatingArgs = cleanArgs.isNotEmpty() && (
+        normalizedTitle.equals(normalizedArgs, ignoreCase = true) ||
+            (normalizedArgs.length >= 12 && normalizedTitle.contains(normalizedArgs, ignoreCase = true))
+        )
+    val displayTitle = when {
+        kind == ToolKind.RUN && isTitleDuplicatingArgs -> "Run command"
+        !isGenericToolDisplay(cleanRawTitle) -> cleanRawTitle
+        !isGenericToolDisplay(cleanRawName) -> cleanRawName
+        cleanArgs.isNotEmpty() -> if (kind == ToolKind.RUN) {
+            "Run command"
+        } else {
+            cleanArgs.lineSequence().firstOrNull()?.take(64)?.trim().orEmpty().ifBlank { "Tool step" }
+        }
+        else -> "Tool step"
+    }
+    val displaySubtitle = when {
+        cleanArgs.isEmpty() -> ""
+        displayTitle.replace(TOOL_WHITESPACE_REGEX, " ").equals(normalizedArgs, ignoreCase = true) -> ""
+        displayTitle != "Run command" && isTitleDuplicatingArgs -> ""
+        else -> cleanArgs
+    }
     val hasBody = item.argumentsSummary.isNotBlank() ||
         !item.diff.isNullOrBlank() ||
         item.output.isNotBlank()
@@ -633,15 +672,15 @@ internal fun ToolTimelineStep(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = item.title.ifBlank { item.name },
+                        text = displayTitle,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (item.argumentsSummary.isNotBlank()) {
+                    if (displaySubtitle.isNotEmpty()) {
                         Text(
-                            text = item.argumentsSummary,
+                            text = displaySubtitle,
                             style = AgxTextStyles.codeInline,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -717,7 +756,9 @@ internal fun buildToolGroupSummary(tools: ImmutableList<ToolCallItem>): String {
     val count = tools.size
     val running = tools.lastOrNull { it.status == ToolCallStatus.RUNNING }
     if (running != null) {
-        val label = running.title.ifBlank { running.name }
+        val label = running.title.takeIf { !isGenericToolDisplay(it) }
+            ?: running.name.takeIf { !isGenericToolDisplay(it) }
+            ?: "step"
         return if (count == 1) {
             "Running $label"
         } else {

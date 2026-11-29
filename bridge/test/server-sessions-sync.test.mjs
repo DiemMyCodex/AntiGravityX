@@ -389,13 +389,26 @@ describe('server.mjs sessions, live transcript sync, lifecycle & swarm', () => {
       JSON.stringify({ version: 1, backend: 'local', swarm_id: 'sess-swarm-1' }),
       'utf8',
     );
+    const workerLogsDir = path.join(agyHome, 'brain', 'worker-conv-1', '.system_generated', 'logs');
+    fs.mkdirSync(workerLogsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(workerLogsDir, 'transcript.jsonl'),
+      `${JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        tool_calls: [{ name: 'edit_file', args: { Path: '/tmp/src/anatomy.rs' } }],
+      })}\n`,
+      'utf8',
+    );
     fs.writeFileSync(
       path.join(swarmDir, 'members.json'),
       JSON.stringify({
         title: 'Demo Swarm',
         members: {
           coordinator: { role: 'coordinator', wake_mode: 'working', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
-          verifier: { role: 'worker', wake_mode: 'mentions', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1 },
+          verifier: { role: 'worker', wake_mode: 'mentions', killed: false, model: 'gemini-4-neon-high', last_read_seq: 1, conversation_id: 'worker-conv-1' },
+          intruder: { role: 'worker', wake_mode: 'mentions', killed: false, model: 'gemini-4-neon-high', last_read_seq: 0, conversation_id: '../../etc/passwd' },
         },
       }),
       'utf8',
@@ -405,13 +418,16 @@ describe('server.mjs sessions, live transcript sync, lifecycle & swarm', () => {
       JSON.stringify({
         goal: { title: 'Ship Swarm UI', line: 'Add dedicated board and dismiss bar.' },
         tasks: { verifier: 'Audit build and tests' },
-        threads: [{ id: 't1', title: 'UI', goal: 'Render board', tasks: ['verifier'] }],
+        threads: [{ id: 't1', title: 'UI', goal: 'Render board', tasks: ['verifier'], status: 'moving' }],
       }),
       'utf8',
     );
     fs.writeFileSync(
       path.join(swarmDir, 'board.jsonl'),
-      `${JSON.stringify({ seq: 1, agent: 'coordinator', text: '@verifier check build', time: '2026-11-27 06:00:00', kind: 'brief' })}\n`,
+      [
+        JSON.stringify({ seq: 1, agent: 'coordinator', text: '@verifier @intruder check build', time: '2026-11-27 06:00:00', kind: 'brief' }),
+        JSON.stringify({ seq: 2, agent: 'verifier', text: '@coordinator [done] Verified tests', time: '2026-11-27 06:05:10', kind: 'post' }),
+      ].join('\n') + '\n',
       'utf8',
     );
 
@@ -439,10 +455,20 @@ describe('server.mjs sessions, live transcript sync, lifecycle & swarm', () => {
       assert.equal(res.json.ok, true);
       assert.equal(res.json.swarm.active, true);
       assert.equal(res.json.swarm.title, 'Demo Swarm');
-      assert.equal(res.json.swarm.members.length, 2);
+      assert.equal(res.json.swarm.totalMessages, 2);
+      assert.ok(res.json.swarm.startedAtMs > 0);
+      assert.ok(res.json.swarm.updatedAtMs > res.json.swarm.startedAtMs);
+      assert.equal(res.json.swarm.members.length, 3);
       assert.equal(res.json.swarm.members[0].state, 'working');
+      assert.equal(res.json.swarm.members[0].lastPostSeq, 1);
       assert.equal(res.json.swarm.members[1].state, 'waiting');
-      assert.equal(res.json.swarm.messages.length, 1);
+      assert.equal(res.json.swarm.members[1].activity, 'Edit anatomy.rs');
+      assert.equal(res.json.swarm.members[1].lastPostSeq, 2);
+      assert.equal(res.json.swarm.members[2].activity, '');
+      assert.equal(res.json.swarm.threads[0].status, 'moving');
+      assert.equal(res.json.swarm.messages.length, 2);
+      assert.deepEqual(res.json.swarm.messages[0].mentions, ['verifier', 'intruder']);
+      assert.deepEqual(res.json.swarm.messages[1].mentions, ['coordinator']);
       assert.equal(res.json.swarm.messages[0].seq, 1);
     } finally {
       await bridge.stop();

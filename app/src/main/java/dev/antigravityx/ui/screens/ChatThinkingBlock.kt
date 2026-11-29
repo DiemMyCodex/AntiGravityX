@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
@@ -46,9 +48,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -62,10 +66,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravityx.data.ThoughtTranslator
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.ui.components.AskQuestionAnsweredCard
 import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaWaveLoader
+import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.ToolGroupBar
 import dev.antigravityx.ui.components.UnknownEventCard
@@ -75,10 +81,12 @@ import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
+import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
@@ -86,6 +94,7 @@ internal fun AssistantMessageBlock(
     message: ChatMessage,
     isLatestAssistant: Boolean = false,
     isTurnActive: Boolean = false,
+    translateThinkingToVi: Boolean = true,
 ) {
     val parsedQuestion = remember(message.id, message.text, message.toolCalls, message.isStreaming) {
         if (message.isStreaming) null else parseAskQuestionPrompt(message)
@@ -110,6 +119,7 @@ internal fun AssistantMessageBlock(
                 messageId = message.id,
                 thought = message.thought,
                 isComplete = message.isThoughtComplete,
+                translateToVi = translateThinkingToVi,
             )
         }
 
@@ -138,7 +148,10 @@ internal fun AssistantMessageBlock(
             if (!isLatestAssistant || isTurnActive) {
                 AskQuestionAnsweredCard(prompt = parsedQuestion)
             }
-        } else if (message.text.isNotEmpty() || message.isStreaming) {
+        } else if (
+            message.text.isNotEmpty() ||
+            (message.isStreaming && message.thought.isBlank() && displayTools.isEmpty())
+        ) {
             StreamingTextLeaf(
                 text = message.text,
                 isStreaming = message.isStreaming,
@@ -153,11 +166,78 @@ private fun CollapsibleThoughtBlock(
     messageId: String,
     thought: String,
     isComplete: Boolean,
+    translateToVi: Boolean,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
     var expanded by remember(messageId) { mutableStateOf(!isComplete) }
+    var showOriginalEn by rememberSaveable(messageId) { mutableStateOf(false) }
+    var translatedByParagraph by remember(messageId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var isTranslating by remember(messageId) { mutableStateOf(false) }
+    val needsTranslation = remember(thought, translateToVi) {
+        translateToVi && ThoughtTranslator.needsVietnameseTranslation(thought)
+    }
+
+    LaunchedEffect(thought, isComplete, translateToVi) {
+        if (!translateToVi) {
+            isTranslating = false
+            return@LaunchedEffect
+        }
+        val paragraphs = thought.replace("\r\n", "\n").split("\n\n")
+        val readyLastIndex = if (isComplete) paragraphs.lastIndex else paragraphs.lastIndex - 1
+        var updated = translatedByParagraph
+        var changed = false
+        for (idx in 0..readyLastIndex) {
+            val trimmed = paragraphs[idx].trim()
+            if (trimmed.isEmpty() || !ThoughtTranslator.needsVietnameseTranslation(trimmed)) continue
+            if (updated.containsKey(trimmed)) continue
+            val cached = ThoughtTranslator.cachedOrNull(trimmed)
+            if (cached != null) {
+                updated = updated + (trimmed to cached)
+                changed = true
+            } else {
+                isTranslating = true
+                val translated = ThoughtTranslator.translateParagraphToVietnamese(trimmed)
+                updated = updated + (trimmed to translated)
+                translatedByParagraph = updated
+                changed = false
+            }
+        }
+        if (changed) {
+            translatedByParagraph = updated
+        }
+        if (!isComplete && paragraphs.isNotEmpty()) {
+            val tail = paragraphs.last().trim()
+            if (tail.isNotEmpty() &&
+                ThoughtTranslator.needsVietnameseTranslation(tail) &&
+                !updated.containsKey(tail)
+            ) {
+                delay(650L)
+                isTranslating = true
+                val translated = ThoughtTranslator.translateParagraphToVietnamese(tail)
+                translatedByParagraph = translatedByParagraph + (tail to translated)
+            }
+        }
+        isTranslating = false
+    }
+
+    val displayedThought = remember(thought, translateToVi, showOriginalEn, translatedByParagraph) {
+        if (!translateToVi || showOriginalEn) {
+            thought
+        } else {
+            thought.replace("\r\n", "\n")
+                .split("\n\n")
+                .joinToString("\n\n") { rawPara ->
+                    val key = rawPara.trim()
+                    if (key.isEmpty()) {
+                        rawPara
+                    } else {
+                        translatedByParagraph[key] ?: ThoughtTranslator.cachedOrNull(key) ?: rawPara
+                    }
+                }
+        }
+    }
     val headerInteraction = remember(messageId) { MutableInteractionSource() }
     val headerPressed by headerInteraction.collectIsPressedAsState()
     val pressScale by rememberPressScaleState(
@@ -257,7 +337,7 @@ private fun CollapsibleThoughtBlock(
                 Spacer(modifier = Modifier.width(AgxSpacing.sm))
                 if (isComplete || reducedMotion) {
                     Text(
-                        text = if (isComplete) "Thought process" else "Thinking...",
+                        text = if (isComplete) "Quá trình suy nghĩ" else "Đang suy nghĩ...",
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.textSecondary,
                         maxLines = 1,
@@ -265,13 +345,53 @@ private fun CollapsibleThoughtBlock(
                     )
                 } else {
                     AgxShimmerLabel(
-                        label = "Thinking",
+                        label = "Đang suy nghĩ",
                         modifier = Modifier.weight(1f),
                     )
                 }
+                if (needsTranslation || translatedByParagraph.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                            .clip(RoundedCornerShape(AgxRadius.pill))
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showOriginalEn = !showOriginalEn
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OpticalPill(
+                            containerColor = if (showOriginalEn) {
+                                colors.surfaceGlassElevated
+                            } else {
+                                accent.copy(alpha = if (colors.isDark) 0.22f else 0.12f)
+                            },
+                            borderColor = if (showOriginalEn) {
+                                colors.borderHairline
+                            } else {
+                                accent.copy(alpha = 0.42f)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = when {
+                                    showOriginalEn -> "EN"
+                                    isTranslating -> "VI…"
+                                    else -> "VI"
+                                },
+                                style = AgxTextStyles.badge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (showOriginalEn) colors.textSecondary else accent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse thoughts" else "Expand thoughts",
+                    contentDescription = if (expanded) "Thu gọn suy nghĩ" else "Mở rộng suy nghĩ",
                     tint = colors.textMuted,
                     modifier = Modifier
                         .size(20.dp)
@@ -287,10 +407,11 @@ private fun CollapsibleThoughtBlock(
                 exit = exitTransition,
             ) {
                 SelectionContainer {
-                    Text(
-                        text = thought,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
+                    MarkdownText(
+                        text = displayedThought,
+                        compact = true,
+                        useProseFont = false,
+                        baseColorOverride = colors.textSecondary,
                         modifier = Modifier.padding(
                             start = AgxSpacing.md,
                             end = AgxSpacing.md,
@@ -420,17 +541,17 @@ private fun AgxThinkingBanner(
             ) {
                 if (reducedMotion) {
                     Text(
-                        text = "Thinking...",
+                        text = "Đang suy nghĩ...",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.textPrimary,
                         maxLines = 1,
                     )
                 } else {
-                    AgxShimmerLabel(label = "Thinking")
+                    AgxShimmerLabel(label = "Đang suy nghĩ")
                 }
                 Text(
-                    text = "Reasoning through workspace context",
+                    text = "Đang phân tích ngữ cảnh dự án",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textMuted,
                     maxLines = 1,

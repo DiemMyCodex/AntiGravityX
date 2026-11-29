@@ -211,6 +211,10 @@ internal fun AgxViewModel.performDispatchPromptInternal(
     val current = _uiState.value
     if ((prompt.isEmpty() && attachments.isEmpty()) || current.turnState.isActive) return
     cancelRequestedForActiveTurn = false
+    if (!current.activeSessionId.isNullOrBlank()) {
+        isAwaitingNewSession = false
+        discardedSessionIdBeforeNew = null
+    }
 
     val lowerPrompt = prompt.lowercase()
     val now = System.currentTimeMillis()
@@ -289,6 +293,8 @@ internal fun AgxViewModel.performNewConversation() {
     flushPendingDeltas()
     val current = _uiState.value
     saveActiveSessionSnapshot(current)
+    discardedSessionIdBeforeNew = current.activeSessionId?.takeIf { it.isNotBlank() }
+    isAwaitingNewSession = true
     pendingRestoreSessionId = null
     persistActiveSessionId(null)
     _uiState.update {
@@ -333,6 +339,8 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
     }
     pendingQueuedPrompts.clear()
     cancelRequestedForActiveTurn = false
+    isAwaitingNewSession = false
+    discardedSessionIdBeforeNew = null
     saveActiveSessionSnapshot(current)
     pendingRestoreSessionId = null
     persistActiveSessionId(session.sessionId)
@@ -359,6 +367,7 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
                 messages = persistentListOf(),
                 turnState = TurnState.Idle,
                 pendingPermission = null,
+                contextUsage = ContextUsage(),
                 swarmSnapshot = null,
                 isSwarmStripDismissed = false,
             )
@@ -402,6 +411,8 @@ internal fun AgxViewModel.performResumeSession(session: SessionSummary) {
     pendingQueuedPrompts.clear()
     flushPendingDeltas()
     val current = _uiState.value
+    isAwaitingNewSession = false
+    discardedSessionIdBeforeNew = null
     saveActiveSessionSnapshot(current)
     pendingRestoreSessionId = null
     persistActiveSessionId(session.sessionId)
@@ -418,6 +429,7 @@ internal fun AgxViewModel.performResumeSession(session: SessionSummary) {
             messages = persistentListOf(),
             turnState = TurnState.Idle,
             pendingPermission = null,
+            contextUsage = ContextUsage(),
             swarmSnapshot = null,
             isSwarmStripDismissed = false,
             answeredAskMessageIds = persistentSetOf(),

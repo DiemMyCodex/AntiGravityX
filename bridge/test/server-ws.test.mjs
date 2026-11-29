@@ -50,12 +50,16 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       type: 'tool.result',
       sessionId: 's1',
       toolCallId: 'call-9',
+      kind: 'edit_file',
+      title: 'Edit App.kt',
       status: 'completed',
       rawOutput: { output: 'Done' },
       diff: { path: 'App.kt', oldText: 'old', newText: 'new' },
     });
     assert.equal(wsEvt.type, 'tool.result');
     assert.equal(wsEvt.callId, 'call-9');
+    assert.equal(wsEvt.name, 'edit_file');
+    assert.equal(wsEvt.title, 'Edit App.kt');
     assert.equal(wsEvt.output, 'Done');
     assert.equal(wsEvt.diff, '--- a/App.kt\n+++ b/App.kt\n-old\n+new');
     assert.equal(wsEvt.isError, false);

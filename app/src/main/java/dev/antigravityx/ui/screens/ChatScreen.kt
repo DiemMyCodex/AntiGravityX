@@ -132,6 +132,7 @@ fun ChatScreen(
     onDismissSwarmStrip: () -> Unit = {},
     answeredAskMessageIds: ImmutableSet<String> = persistentSetOf(),
     onAnswerAskQuestion: (String, String) -> Unit = { _, _ -> },
+    translateThinkingToVi: Boolean = true,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -174,7 +175,7 @@ fun ChatScreen(
     }
     val bottomContentPadding = with(density) {
         val baseDock = if (composerDockHeightPx > 0) composerDockHeightPx else 120.dp.roundToPx()
-        (effectiveBottomInsetPx + baseDock).toDp() + AgxSpacing.sm
+        (effectiveBottomInsetPx + baseDock).toDp() + AgxSpacing.xxl
     }
 
     val bannerEnter = remember(reducedMotion) {
@@ -263,6 +264,7 @@ fun ChatScreen(
                             bottomPadding = bottomContentPadding,
                             imeBottomPx = imeBottomPx,
                             isTurnActive = turnState.isActive,
+                            translateThinkingToVi = translateThinkingToVi,
                             scrollToLatestSignal = scrollToLatestSignal,
                             onCanScrollForwardChange = { showScrollToBottom = it },
                             modifier = Modifier.fillMaxSize(),
@@ -342,7 +344,9 @@ fun ChatScreen(
                     visible = showScrollToBottom && messages.isNotEmpty(),
                     enter = pillEnter,
                     exit = pillExit,
-                    modifier = Modifier.padding(bottom = AgxSpacing.xs),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(end = AgxSpacing.md, bottom = AgxSpacing.xs),
                 ) {
                     ScrollToBottomPill(
                         reducedMotion = reducedMotion,

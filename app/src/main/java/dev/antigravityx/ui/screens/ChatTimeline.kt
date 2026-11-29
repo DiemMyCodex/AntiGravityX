@@ -105,6 +105,7 @@ internal fun ChatTimeline(
     bottomPadding: androidx.compose.ui.unit.Dp = AgxSpacing.lg,
     imeBottomPx: Int = 0,
     isTurnActive: Boolean = false,
+    translateThinkingToVi: Boolean = true,
     scrollToLatestSignal: Int = 0,
     onCanScrollForwardChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -331,6 +332,7 @@ internal fun ChatTimeline(
                         message = message,
                         isLatestAssistant = message.id == lastMessage?.id && message.role == MessageRole.ASSISTANT,
                         isTurnActive = isTurnActive,
+                        translateThinkingToVi = translateThinkingToVi,
                     )
                 }
             }
@@ -402,6 +404,7 @@ private fun ChatMessageRow(
     message: ChatMessage,
     isLatestAssistant: Boolean,
     isTurnActive: Boolean,
+    translateThinkingToVi: Boolean,
 ) {
     when (message.role) {
         MessageRole.USER -> UserMessageBubble(
@@ -413,6 +416,7 @@ private fun ChatMessageRow(
             message = message,
             isLatestAssistant = isLatestAssistant,
             isTurnActive = isTurnActive,
+            translateThinkingToVi = translateThinkingToVi,
         )
     }
 }

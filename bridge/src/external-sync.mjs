@@ -50,18 +50,45 @@ export function createExternalSyncController({
 
   function readSwarmSignature(sessionId) {
     if (!agyHomeDir || !sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return '';
-    const swarmDir = path.join(agyHomeDir, 'brain', sessionId, '.system_generated', 'swarm');
+    const brainBase = path.join(agyHomeDir, 'brain');
+    const swarmDir = path.join(brainBase, sessionId, '.system_generated', 'swarm');
+    if (!isPathInsideDir(brainBase, swarmDir)) return '';
     const targets = ['swarm.json', 'members.json', 'plan.json', 'board.jsonl'].map((f) => path.join(swarmDir, f));
-    return targets
-      .map((p) => {
-        try {
-          const st = fs.statSync(p);
-          return `${Math.trunc(st.mtimeMs)}:${st.size}`;
-        } catch {
-          return '0:0';
+    const baseParts = targets.map((p) => {
+      try {
+        const st = fs.statSync(p);
+        return `${Math.trunc(st.mtimeMs)}:${st.size}`;
+      } catch {
+        return '0:0';
+      }
+    });
+    const sig = baseParts.join('|');
+    if (sig === EMPTY_SWARM_SIG) return sig;
+
+    const activityParts = [];
+    try {
+      const membersPath = targets[1];
+      if (fs.existsSync(membersPath)) {
+        const membersDoc = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+        const rawMembers = membersDoc && typeof membersDoc.members === 'object' && membersDoc.members
+          ? membersDoc.members
+          : {};
+        for (const [name, info] of Object.entries(rawMembers).slice(0, 8)) {
+          if (!info || info.killed) continue;
+          const convId = String(info.conversation_id ?? info.session_id ?? info.conversationId ?? '').trim();
+          if (!convId || !SAFE_SESSION_ID_REGEX.test(convId)) continue;
+          const tPath = path.join(brainBase, convId, '.system_generated', 'logs', 'transcript.jsonl');
+          if (!isPathInsideDir(brainBase, tPath)) continue;
+          try {
+            const st = fs.statSync(tPath);
+            activityParts.push(`${name}:${Math.trunc(st.mtimeMs)}:${st.size}`);
+          } catch {
+          }
         }
-      })
-      .join('|');
+      }
+    } catch {
+    }
+    return activityParts.length > 0 ? `${sig}|${activityParts.join('|')}` : sig;
   }
 
   function broadcastSwarmIfPresent(sessionId) {

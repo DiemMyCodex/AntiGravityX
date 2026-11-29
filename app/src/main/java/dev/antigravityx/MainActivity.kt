@@ -12,6 +12,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,11 +74,12 @@ import dev.antigravityx.ui.components.ModelPickerSheet
 import dev.antigravityx.ui.components.OpticalSurface
 import dev.antigravityx.ui.components.PermissionDialog
 import dev.antigravityx.ui.components.SetupWizardSheet
-import dev.antigravityx.ui.components.SwarmBoardSheet
 import dev.antigravityx.ui.components.rememberAgxBackdropState
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.screens.ChatScreen
 import dev.antigravityx.ui.screens.SessionDrawer
 import dev.antigravityx.ui.screens.SettingsSheet
+import dev.antigravityx.ui.screens.swarm.SwarmStudioScreen
 import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
@@ -346,6 +354,7 @@ private fun AntiGravityXApp(
                         onDismissSwarmStrip = viewModel::dismissSwarmStrip,
                         answeredAskMessageIds = state.answeredAskMessageIds,
                         onAnswerAskQuestion = viewModel::submitAskQuestionAnswer,
+                        translateThinkingToVi = state.translateThinkingToVi,
                     )
                 }
 
@@ -452,6 +461,8 @@ private fun AntiGravityXApp(
                         onSelectPreset = viewModel::setThemePreset,
                         chatFontStyle = state.chatFontStyle,
                         onSelectChatFontStyle = viewModel::setChatFontStyle,
+                        translateThinkingToVi = state.translateThinkingToVi,
+                        onToggleTranslateThinkingToVi = viewModel::setTranslateThinkingToVi,
                         reducedMotionOverride = state.reducedMotionOverride,
                         onToggleReducedMotion = viewModel::setReducedMotion,
                         connectionState = state.connectionState,
@@ -509,18 +520,37 @@ private fun AntiGravityXApp(
                     )
                 }
 
-                if (showSwarmBoard) {
-                    SwarmBoardSheet(
+                val reduceSwarmTransition = AgxTheme.reducedMotion
+                AnimatedVisibility(
+                    visible = showSwarmBoard,
+                    enter = if (reduceSwarmTransition) {
+                        EnterTransition.None
+                    } else {
+                        slideInHorizontally(AgxMotion.standardSpec(false)) { it / 3 } +
+                            fadeIn(AgxMotion.standardSpec(false))
+                    },
+                    exit = if (reduceSwarmTransition) {
+                        ExitTransition.None
+                    } else {
+                        slideOutHorizontally(AgxMotion.snappySpec(false)) { it / 3 } +
+                            fadeOut(AgxMotion.snappySpec(false))
+                    },
+                ) {
+                    SwarmStudioScreen(
                         swarm = state.swarmSnapshot ?: SwarmSnapshot(
                             active = false,
-                            title = "No Active Swarm",
-                            goalLine = "Send /swarm <task> in chat to spin up workers and monitor the live board here.",
+                            title = "Swarm Studio",
+                            goalLine = "Send /swarm <task> in chat or pick a preset below to spin up workers.",
                         ),
                         isTurnActive = state.turnState.isActive,
+                        wallpaperOpacity = state.wallpaperOpacity,
                         onRefresh = { viewModel.refreshSwarm() },
                         onDismissStrip = viewModel::dismissSwarmStrip,
-                        onSendToSwarm = viewModel::sendSwarmInstruction,
-                        onDismissRequest = { showSwarmBoard = false },
+                        onSendToSwarm = { instruction ->
+                            viewModel.sendSwarmInstruction(instruction)
+                            viewModel.refreshSwarm()
+                        },
+                        onClose = { showSwarmBoard = false },
                     )
                 }
 

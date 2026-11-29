@@ -126,6 +126,11 @@ object BridgeProtocol {
                 killed = m.boolOf("killed") ?: false,
                 task = m.stringOf("task").orEmpty(),
                 lastReadSeq = m.intOf("lastReadSeq", "last_read_seq") ?: 0,
+                activity = m.stringOf("activity", "current_activity").orEmpty(),
+                status = m.stringOf("status", "task_status").orEmpty(),
+                lastPostSeq = m.intOf("lastPostSeq", "last_post_seq") ?: 0,
+                lastPostPreview = m.stringOf("lastPostPreview", "last_post_preview").orEmpty(),
+                conversationId = m.stringOf("conversationId", "conversation_id").orEmpty(),
             )
         }?.toImmutableList() ?: persistentListOf()
 
@@ -141,18 +146,27 @@ object BridgeProtocol {
                 title = t.stringOf("title").orEmpty(),
                 goal = t.stringOf("goal").orEmpty(),
                 tasks = tasks,
+                status = t.stringOf("status").orEmpty(),
             )
         }?.toImmutableList() ?: persistentListOf()
 
         val msgsArr = obj["messages"] as? JsonArray
         val messages = msgsArr?.mapNotNull { el ->
             val b = el as? JsonObject ?: return@mapNotNull null
+            val mentions = (b["mentions"] as? JsonArray)
+                ?.mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull?.trim()?.removePrefix("@")?.takeIf { s -> s.isNotEmpty() }
+                }
+                ?.toImmutableList()
+                ?: persistentListOf()
             SwarmBoardMessage(
                 seq = b.intOf("seq") ?: 0,
                 agent = b.stringOf("agent").orEmpty(),
                 text = b.stringOf("text").orEmpty(),
                 time = b.stringOf("time").orEmpty(),
                 kind = b.stringOf("kind").orEmpty().ifBlank { "post" },
+                mentions = mentions,
+                timestampMs = b.longOf("timestampMs", "timestamp_ms") ?: 0L,
             )
         }?.toImmutableList() ?: persistentListOf()
 
@@ -163,6 +177,9 @@ object BridgeProtocol {
             goalTitle = obj.stringOf("goalTitle", "goal_title").orEmpty(),
             goalLine = obj.stringOf("goalLine", "goal_line").orEmpty(),
             head = obj.intOf("head") ?: (messages.lastOrNull()?.seq ?: 0),
+            totalMessages = obj.intOf("totalMessages", "total_messages") ?: messages.size,
+            startedAtMs = obj.longOf("startedAtMs", "started_at_ms") ?: 0L,
+            updatedAtMs = obj.longOf("updatedAtMs", "updated_at_ms") ?: 0L,
             members = members,
             threads = threads,
             messages = messages,
@@ -509,6 +526,8 @@ object BridgeProtocol {
         return BridgeEvent.ToolResult(
             sessionId = body.stringOf("sessionId", "session_id") ?: root.stringOf("sessionId", "session_id").orEmpty(),
             callId = body.stringOf("callId", "call_id", "toolCallId", "id").orEmpty(),
+            name = body.stringOf("name", "toolName", "tool_name", "kind").orEmpty(),
+            title = body.stringOf("title").orEmpty(),
             output = body.stringOf("output", "result", "content").orEmpty(),
             diff = body.stringOf("diff"),
             isError = isError,

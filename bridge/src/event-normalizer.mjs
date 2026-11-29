@@ -384,10 +384,14 @@ export function normalizeEventForWs(evt, ctx = {}) {
     case 'tool.result': {
       const status = mapToolStatus(evt.status ?? 'completed');
       const isError = Boolean(evt.isError) || status === 'failed';
+      const resolvedName = String(evt.kind ?? evt.name ?? '').trim();
+      const resolvedTitle = String(evt.title ?? '').trim();
       return {
         type: 'tool.result',
         sessionId,
         callId: String(evt.toolCallId ?? evt.callId ?? ''),
+        ...(resolvedName ? { name: resolvedName } : {}),
+        ...(resolvedTitle ? { title: resolvedTitle } : {}),
         output: formatToolOutput(evt.rawOutput ?? evt.output, evt.content),
         diff: formatUnifiedDiff(evt.diff),
         isError,

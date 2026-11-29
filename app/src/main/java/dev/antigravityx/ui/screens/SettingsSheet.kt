@@ -82,6 +82,8 @@ fun SettingsSheet(
     onSelectPreset: (ThemePreset) -> Unit,
     chatFontStyle: ChatFontStyle = ChatFontStyle.ClaudeSerif,
     onSelectChatFontStyle: (ChatFontStyle) -> Unit = {},
+    translateThinkingToVi: Boolean = true,
+    onToggleTranslateThinkingToVi: (Boolean) -> Unit = {},
     reducedMotionOverride: Boolean,
     onToggleReducedMotion: (Boolean) -> Unit,
     connectionState: ConnectionState,
@@ -293,6 +295,14 @@ fun SettingsSheet(
                                     if (enabled) ChatFontStyle.ClaudeSerif else ChatFontStyle.SystemSans,
                                 )
                             },
+                        )
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
+
+                        SettingsToggleRow(
+                            title = "Dịch Thinking sang tiếng Việt",
+                            subtitle = "Tự động dịch suy luận AI sang tiếng Việt dễ đọc",
+                            enabled = translateThinkingToVi,
+                            onToggle = onToggleTranslateThinkingToVi,
                         )
                         HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 

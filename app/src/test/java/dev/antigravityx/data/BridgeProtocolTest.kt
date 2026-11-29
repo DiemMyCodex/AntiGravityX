@@ -864,6 +864,81 @@ class BridgeProtocolTest {
     }
 
     @Test
+    fun parseEvent_swarmUpdatedAndToolResult_decodeEnrichedMetadata() {
+        val evt = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "swarm.updated",
+              "sessionId": "s-rich",
+              "swarm": {
+                "active": true,
+                "swarmId": "sw-rich",
+                "title": "LightCraft Upgrade",
+                "head": 27,
+                "totalMessages": 27,
+                "startedAtMs": 1000000,
+                "updatedAtMs": 2749000,
+                "members": [
+                  {
+                    "name": "ai-models",
+                    "role": "worker",
+                    "model": "gemini-4-neon-xhigh",
+                    "state": "working",
+                    "task": "Offline AI Models",
+                    "activity": "Edit anatomy.rs",
+                    "status": "working",
+                    "lastPostSeq": 25,
+                    "lastPostPreview": "[done] Phase 2.1",
+                    "conversationId": "conv-1"
+                  }
+                ],
+                "threads": [
+                  { "id": "t1", "title": "Tasks", "tasks": ["ai-models"], "status": "moving" }
+                ],
+                "messages": [
+                  {
+                    "seq": 25,
+                    "agent": "ai-models",
+                    "text": "@verifier @coordinator [done]",
+                    "time": "2026-11-27 07:54:00",
+                    "kind": "post",
+                    "mentions": ["verifier", "coordinator"],
+                    "timestampMs": 2749000
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.SwarmUpdated
+
+        val swarm = evt.swarm!!
+        assertEquals(27, swarm.effectiveTotalMessages)
+        assertEquals(1000000L, swarm.startedAtMs)
+        assertEquals(2749000L, swarm.updatedAtMs)
+        assertEquals("Edit anatomy.rs", swarm.members[0].activity)
+        assertEquals(25, swarm.members[0].lastPostSeq)
+        assertEquals("conv-1", swarm.members[0].conversationId)
+        assertEquals("moving", swarm.threads[0].status)
+        assertEquals(listOf("verifier", "coordinator"), swarm.messages[0].mentions)
+
+        val resultEvt = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "tool.result",
+              "sessionId": "s1",
+              "callId": "c1",
+              "name": "edit_file",
+              "title": "Edit Main.kt",
+              "output": "ok",
+              "status": "completed"
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ToolResult
+        assertEquals("edit_file", resultEvt.name)
+        assertEquals("Edit Main.kt", resultEvt.title)
+    }
+
+    @Test
     fun `parses auth completed event`() {
         val event = BridgeProtocol.parseEvent(
             """{"type":"auth.completed","authenticated":true}""",
