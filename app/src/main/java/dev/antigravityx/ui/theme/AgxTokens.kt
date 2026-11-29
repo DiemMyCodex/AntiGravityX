@@ -3,6 +3,7 @@ package dev.antigravityx.ui.theme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -289,6 +290,7 @@ object AgxElevation {
     val backdropBlurRadius = 32.dp
 }
 
+@OptIn(ExperimentalTextApi::class)
 object AgxFonts {
     val claudeSerif: FontFamily by lazy {
         val weights = listOf(
