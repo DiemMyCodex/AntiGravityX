@@ -81,6 +81,7 @@ class ProotCommandBuilderTest {
             "AGX_AGY_HOME_DIR=/root/.gemini/antigravity-cli",
             "AGX_BRAIN_DIR=/root/.gemini/antigravity-cli/brain",
             "/usr/bin/node",
+            "--max-old-space-size=192",
             "/opt/agx-bridge/bin/agx-bridge.mjs",
         )
 

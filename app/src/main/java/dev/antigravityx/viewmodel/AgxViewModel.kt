@@ -589,14 +589,19 @@ class AgxViewModel(
 
     fun onAppBackgrounded() {
         isAppInBackground = true
-        trimInactiveSnapshots(keepMaxInactive = 2)
+        releaseBackgroundCaches()
     }
 
     fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            clearAttachmentBitmapCache()
-            trimInactiveSnapshots(keepMaxInactive = 1)
+            releaseBackgroundCaches()
         }
+    }
+
+    /** Release decoded attachment bitmaps and extra inactive snapshots when backgrounded or trimmed. */
+    private fun releaseBackgroundCaches(keepMaxInactive: Int = 1) {
+        clearAttachmentBitmapCache()
+        trimInactiveSnapshots(keepMaxInactive = keepMaxInactive)
     }
 
     internal fun trimInactiveSnapshots(keepMaxInactive: Int) {

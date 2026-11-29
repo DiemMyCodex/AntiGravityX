@@ -11,6 +11,7 @@ data class ProotLaunchSpec(
 
 object ProotCommandBuilder {
     const val DEFAULT_BRIDGE_PORT: Int = 47292
+    const val BRIDGE_MAX_OLD_SPACE_MB: Int = 192
     const val GUEST_WORKSPACES_DIR: String = "/root/workspaces"
     const val GUEST_BRIDGE_DIR: String = "/opt/agx-bridge"
     const val GUEST_GEMINI_DIR: String = "/root/.gemini"
@@ -100,6 +101,7 @@ object ProotCommandBuilder {
             "AGX_AGY_HOME_DIR=$GUEST_AGY_HOME_DIR",
             "AGX_BRAIN_DIR=$GUEST_BRAIN_DIR",
             GUEST_NODE_BINARY,
+            "--max-old-space-size=$BRIDGE_MAX_OLD_SPACE_MB",
             GUEST_BRIDGE_ENTRY,
         )
 
