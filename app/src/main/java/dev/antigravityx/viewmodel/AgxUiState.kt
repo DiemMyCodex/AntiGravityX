@@ -20,7 +20,7 @@ import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.TurnState
-import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.AgxRuntimeClient
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.runtime.RuntimeInstallState
@@ -43,7 +43,7 @@ val activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
 val hasStoragePermission: Boolean = false,
 val hasLocalImportBundle: Boolean = false,
 val isIgnoringBatteryOptimizations: Boolean = false,
-val holdWakeLock: Boolean = AgxRuntimeService.wakeLockHeld.value,
+val holdWakeLock: Boolean = AgxRuntimeClient.wakeLockHeld.value,
 val showSetupWizard: Boolean = false,
 val models: ImmutableList<ModelInfo> = persistentListOf(),
 val selectedModelId: String = "",

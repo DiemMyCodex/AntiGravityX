@@ -262,7 +262,7 @@ export function createExternalSyncController({
   }
 
   async function pollExternalUpdates({ force = false } = {}) {
-    if (clients.size === 0 || isPollingExternal) return;
+    if (isPollingExternal) return;
     const now = Date.now();
     const allBackground = activeTurns.size === 0 && areAllClientsBackground();
     if (allBackground && backgroundAcpIdleSleepMs > 0 && acpClient.getStatus().running) {
@@ -274,6 +274,7 @@ export function createExternalSyncController({
         }
       }
     }
+    if (clients.size === 0) return;
     if (!force && allBackground) {
       if (now - lastExternalPollAt < backgroundExternalWatchIntervalMs) {
         return;
@@ -361,8 +362,11 @@ export function createExternalSyncController({
       clearTimeout(pollTimer);
       pollTimer = null;
     }
+    const bgBase = Math.min(backgroundExternalWatchIntervalMs, Math.max(externalWatchIntervalMs, 10_000));
     const intervalMs = activeTurns.size === 0 && areAllClientsBackground()
-      ? Math.min(backgroundExternalWatchIntervalMs, Math.max(externalWatchIntervalMs, 10_000))
+      ? (backgroundAcpIdleSleepMs > 0
+        ? Math.min(bgBase, Math.max(backgroundAcpIdleSleepMs, externalWatchIntervalMs))
+        : bgBase)
       : externalWatchIntervalMs;
     pollTimer = setTimeout(() => {
       pollTimer = null;

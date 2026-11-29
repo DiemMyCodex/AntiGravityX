@@ -23,6 +23,7 @@ export function createWsUpgradeHandler({
   handleWsMessage,
   buildStateSync,
   resetBackgroundEnteredAt,
+  onClientDisconnected,
 }) {
   return function handleUpgrade(req, socket, head) {
     const parsedUrl = new URL(req.url || '/', `http://${host}:${port}`);
@@ -74,13 +75,16 @@ export function createWsUpgradeHandler({
       void handleWsMessage(ws, text);
     });
 
-    ws.on('close', () => {
-      clients.delete(ws);
-    });
+    const handleDisconnect = () => {
+      const removed = clients.delete(ws);
+      if (removed && clients.size === 0 && typeof onClientDisconnected === 'function') {
+        onClientDisconnected();
+      }
+    };
 
-    ws.on('error', () => {
-      clients.delete(ws);
-    });
+    ws.on('close', handleDisconnect);
+
+    ws.on('error', handleDisconnect);
 
     ws.sendJson(buildStateSync());
     for (const pending of acpClient.getPendingPermissions()) {

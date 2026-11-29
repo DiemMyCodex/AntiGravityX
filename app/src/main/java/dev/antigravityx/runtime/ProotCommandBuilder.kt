@@ -11,7 +11,8 @@ data class ProotLaunchSpec(
 
 object ProotCommandBuilder {
     const val DEFAULT_BRIDGE_PORT: Int = 47292
-    const val BRIDGE_MAX_OLD_SPACE_MB: Int = 192
+    const val BRIDGE_MAX_OLD_SPACE_MB: Int = 128
+    const val CHILD_NODE_MAX_OLD_SPACE_MB: Int = 320
     const val GUEST_WORKSPACES_DIR: String = "/root/workspaces"
     const val GUEST_BRIDGE_DIR: String = "/opt/agx-bridge"
     const val GUEST_GEMINI_DIR: String = "/root/.gemini"
@@ -92,7 +93,7 @@ object ProotCommandBuilder {
             "PATH=$GUEST_PATH",
             "MALLOC_ARENA_MAX=2",
             "UV_THREADPOOL_SIZE=2",
-            "NODE_OPTIONS=--max-old-space-size=512",
+            "NODE_OPTIONS=--max-old-space-size=$CHILD_NODE_MAX_OLD_SPACE_MB",
             "AGX_BRIDGE_PORT=$port",
             "AGX_CWD=$GUEST_WORKSPACES_DIR",
             "AGX_TOKEN_PATH=$GUEST_TOKEN_PATH",

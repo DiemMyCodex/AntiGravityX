@@ -61,6 +61,7 @@ import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.TurnState
+import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.ui.components.AgxProgressiveGlassScrim
 import dev.antigravityx.ui.components.AskQuestionCollapsedPill
 import dev.antigravityx.ui.components.AskQuestionDockPanel
@@ -133,6 +134,7 @@ fun ChatScreen(
     answeredAskMessageIds: ImmutableSet<String> = persistentSetOf(),
     onAnswerAskQuestion: (String, String) -> Unit = { _, _ -> },
     translateThinkingToVi: Boolean = true,
+    activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -314,6 +316,7 @@ fun ChatScreen(
                 ) {
                     ConnectionBanner(
                         state = lastNonReadyState,
+                        activePort = activeBridgePort,
                         onStartRuntime = onStartRuntime,
                         onOpenSetupWizard = onOpenSetupWizard,
                         onSignInWithGoogle = onSignInWithGoogle,

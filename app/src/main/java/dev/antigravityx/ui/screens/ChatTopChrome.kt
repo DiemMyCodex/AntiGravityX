@@ -58,12 +58,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
 import dev.antigravityx.model.TurnState
-import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
@@ -248,6 +247,7 @@ internal fun ConnectionBanner(
     onOpenSetupWizard: () -> Unit,
     onSignInWithGoogle: (String) -> Unit,
     onRetryConnection: () -> Unit,
+    activePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
     isSubmittingAuthCode: Boolean = false,
     authErrorMessage: String? = null,
     canCancelAuth: Boolean = false,
@@ -259,7 +259,6 @@ internal fun ConnectionBanner(
     val reducedMotion = AgxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val activePort by AgxRuntimeService.activePort.collectAsStateWithLifecycle()
     val bridgeEndpoint = "${BridgeProtocol.LOOPBACK_HOST}:$activePort"
     val title: String
     val subtitle: String

@@ -72,7 +72,7 @@ class ProotCommandBuilderTest {
             "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "MALLOC_ARENA_MAX=2",
             "UV_THREADPOOL_SIZE=2",
-            "NODE_OPTIONS=--max-old-space-size=512",
+            "NODE_OPTIONS=--max-old-space-size=320",
             "AGX_BRIDGE_PORT=47292",
             "AGX_CWD=/root/workspaces",
             "AGX_TOKEN_PATH=/root/.gemini/antigravityx/bridge.token",
@@ -81,7 +81,7 @@ class ProotCommandBuilderTest {
             "AGX_AGY_HOME_DIR=/root/.gemini/antigravity-cli",
             "AGX_BRAIN_DIR=/root/.gemini/antigravity-cli/brain",
             "/usr/bin/node",
-            "--max-old-space-size=192",
+            "--max-old-space-size=128",
             "/opt/agx-bridge/bin/agx-bridge.mjs",
         )
 

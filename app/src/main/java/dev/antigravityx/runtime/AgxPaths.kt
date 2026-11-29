@@ -41,6 +41,8 @@ object AgxPaths {
 
     fun bridgeLogFile(context: Context): File = File(logsDir(context), "bridge.log")
 
+    fun runtimeStateFile(context: Context): File = File(logsDir(context), "runtime-state.json")
+
     fun geminiDir(context: Context): File = File(context.filesDir, "gemini")
 
     fun legacyGeminiDir(context: Context): File = File(rootfsDir(context), "root/.gemini")

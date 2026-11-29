@@ -30,7 +30,7 @@ import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.runtime.AgxPaths
-import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.AgxRuntimeClient
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.RootfsInstaller
 import dev.antigravityx.runtime.RuntimeInstallState
@@ -85,14 +85,18 @@ class AgxViewModel(
     }.getOrNull() ?: OverviewStats()
     private val initialActiveSessionId = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty().trim()
 
+    init {
+        AgxRuntimeClient.attach(application)
+    }
+
     internal val bridgeClient = BridgeClient(
         token = initialToken,
-        port = AgxRuntimeService.activePort.value,
+        port = AgxRuntimeClient.activePort.value,
     )
 
     internal val _uiState = MutableStateFlow(
         AgxUiState(
-            activeBridgePort = AgxRuntimeService.activePort.value,
+            activeBridgePort = AgxRuntimeClient.activePort.value,
             models = initialCachedModels,
             selectedModelId = initialSelectedModelId,
             selectedEffort = initialSelectedEffort,
@@ -276,12 +280,12 @@ class AgxViewModel(
             }
         }
         viewModelScope.launch {
-            AgxRuntimeService.wakeLockHeld.collect { held ->
+            AgxRuntimeClient.wakeLockHeld.collect { held ->
                 _uiState.update { it.copy(holdWakeLock = held) }
             }
         }
         viewModelScope.launch {
-            AgxRuntimeService.daemonState.collect { daemon ->
+            AgxRuntimeClient.daemonState.collect { daemon ->
                 var shouldDisconnect = false
                 var shouldReconnectWs = false
                 val bootstrapActive = runtimeBootstrapJob?.isActive == true
@@ -317,7 +321,7 @@ class AgxViewModel(
                 if (shouldDisconnect) {
                     bridgeClient.disconnect()
                 } else if (shouldReconnectWs && bridgeClient.connectionState.value !is ConnectionState.Ready) {
-                    val livePort = AgxRuntimeService.activePort.value
+                    val livePort = AgxRuntimeClient.activePort.value
                     bridgeClient.updatePort(livePort)
                     _uiState.update { state ->
                         if (state.activeBridgePort == livePort) state else state.copy(activeBridgePort = livePort)
@@ -327,7 +331,7 @@ class AgxViewModel(
             }
         }
         viewModelScope.launch {
-            AgxRuntimeService.activePort.collect { port ->
+            AgxRuntimeClient.activePort.collect { port ->
                 bridgeClient.updatePort(port)
                 _uiState.update { state ->
                     if (state.activeBridgePort == port) state else state.copy(activeBridgePort = port)
@@ -342,7 +346,7 @@ class AgxViewModel(
                 .map { it.turnState.isActive || it.runningSessionIds.isNotEmpty() }
                 .distinctUntilChanged()
                 .collect { active ->
-                    AgxRuntimeService.setTurnActive(getApplication(), active)
+                    AgxRuntimeClient.setTurnActive(getApplication(), active)
                 }
         }
     }
@@ -602,17 +606,16 @@ class AgxViewModel(
 
     fun onAppBackgrounded() {
         isAppInBackground = true
-        releaseBackgroundCaches()
+        releaseBackgroundCaches(keepMaxInactive = 0)
     }
 
     fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            releaseBackgroundCaches()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            releaseBackgroundCaches(keepMaxInactive = 0)
         }
     }
 
-    /** Release decoded attachment bitmaps and extra inactive snapshots when backgrounded or trimmed. */
-    private fun releaseBackgroundCaches(keepMaxInactive: Int = 1) {
+    private fun releaseBackgroundCaches(keepMaxInactive: Int = 0) {
         clearAttachmentBitmapCache()
         trimInactiveSnapshots(keepMaxInactive = keepMaxInactive)
     }
@@ -672,7 +675,7 @@ class AgxViewModel(
     fun submitOAuthCode(rawCode: String) = performSubmitOAuthCode(rawCode)
 
     fun retryConnection() {
-        bootstrapBridge(connectImmediately = AgxRuntimeService.daemonState.value is DaemonState.Running)
+        bootstrapBridge(connectImmediately = AgxRuntimeClient.daemonState.value is DaemonState.Running)
     }
 
     fun selectStatsRange(range: StatsRange) {
@@ -711,7 +714,7 @@ class AgxViewModel(
     }
 
     fun readRuntimeLogTail(context: Context): String =
-        AgxRuntimeService.readRecentLogTail(context)
+        AgxRuntimeClient.readRecentLogTail(context)
 
     fun checkCliUpdate() = performCheckCliUpdate()
 
@@ -862,6 +865,7 @@ class AgxViewModel(
 
 
     override fun onCleared() {
+        AgxRuntimeClient.detach()
         bridgeClient.close()
         super.onCleared()
     }

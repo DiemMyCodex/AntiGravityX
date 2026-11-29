@@ -8,7 +8,7 @@ import dev.antigravityx.data.OAuthTabHelper
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.runtime.AgxPaths
-import dev.antigravityx.runtime.AgxRuntimeService
+import dev.antigravityx.runtime.AgxRuntimeClient
 import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.RootfsInstaller
@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
     val currentState = _uiState.value
-    val daemonRunning = AgxRuntimeService.daemonState.value is DaemonState.Running
+    val daemonRunning = AgxRuntimeClient.daemonState.value is DaemonState.Running
     if (hasBootstrapped && isManualOAuthPending && currentState.connectionState is ConnectionState.AuthRequired) {
         return
     }
@@ -36,7 +36,7 @@ internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
     }
     hasBootstrapped = true
     val appContext = context.applicationContext
-    val embeddedPort = AgxRuntimeService.activePort.value
+    val embeddedPort = AgxRuntimeClient.activePort.value
     bridgeClient.updatePort(embeddedPort)
     _uiState.update { state ->
         val nextConn = if (state.connectionState is ConnectionState.Disconnected) {
@@ -69,7 +69,7 @@ internal fun AgxViewModel.performBootstrapRuntime(context: Context) {
                 hasStoragePermission = storageOk,
                 hasLocalImportBundle = localBundle,
                 isIgnoringBatteryOptimizations = BackgroundProtectionHelper.isIgnoringBatteryOptimizations(appContext),
-                holdWakeLock = AgxRuntimeService.isWakeLockPreferenceEnabled(appContext),
+                holdWakeLock = AgxRuntimeClient.isWakeLockPreferenceEnabled(appContext),
             )
         }
         if (!storageOk || !rootfsReady) {
@@ -127,7 +127,7 @@ internal fun AgxViewModel.performOnResumeCheck(context: Context) {
                 hasStoragePermission = storageOk,
                 hasLocalImportBundle = localBundle,
                 isIgnoringBatteryOptimizations = BackgroundProtectionHelper.isIgnoringBatteryOptimizations(appContext),
-                holdWakeLock = AgxRuntimeService.isWakeLockPreferenceEnabled(appContext),
+                holdWakeLock = AgxRuntimeClient.isWakeLockPreferenceEnabled(appContext),
             )
         }
         val conn = _uiState.value.connectionState
@@ -140,7 +140,7 @@ internal fun AgxViewModel.performOnResumeCheck(context: Context) {
         when {
             conn is ConnectionState.SetupRequired -> bootstrapRuntime(appContext)
             conn is ConnectionState.Disconnected || (conn is ConnectionState.Error && conn.code != "unauthorized") -> {
-                val daemon = AgxRuntimeService.daemonState.value
+                val daemon = AgxRuntimeClient.daemonState.value
                 if (daemon is DaemonState.Stopped || daemon is DaemonState.Error) {
                     if (!hasBootstrapped) {
                         bootstrapRuntime(appContext)
@@ -166,7 +166,7 @@ internal fun AgxViewModel.performOnResumeCheck(context: Context) {
 
 internal fun AgxViewModel.performSetHoldWakeLock(context: Context, enabled: Boolean) {
     val appContext = context.applicationContext
-    AgxRuntimeService.setWakeLockEnabled(appContext, enabled)
+    AgxRuntimeClient.setWakeLockEnabled(appContext, enabled)
     _uiState.update {
         it.copy(
             holdWakeLock = enabled,
@@ -259,9 +259,9 @@ internal fun AgxViewModel.performDownloadCleanRootfs(context: Context) {
 
 internal fun AgxViewModel.performStartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
-    val embeddedPort = AgxRuntimeService.activePort.value
+    val embeddedPort = AgxRuntimeClient.activePort.value
     bridgeClient.updatePort(embeddedPort)
-    val alreadyRunning = AgxRuntimeService.daemonState.value is DaemonState.Running
+    val alreadyRunning = AgxRuntimeClient.daemonState.value is DaemonState.Running
     _uiState.update {
         it.copy(
             activeBridgePort = embeddedPort,
@@ -298,7 +298,7 @@ internal fun AgxViewModel.performStartEmbeddedRuntime(context: Context) {
 
 internal fun AgxViewModel.performRestartEmbeddedRuntime(context: Context) {
     val appContext = context.applicationContext
-    val embeddedPort = AgxRuntimeService.activePort.value
+    val embeddedPort = AgxRuntimeClient.activePort.value
     bridgeClient.updatePort(embeddedPort)
     _uiState.update {
         it.copy(
@@ -340,7 +340,7 @@ internal fun AgxViewModel.performStopEmbeddedRuntime(context: Context) {
     isManualOAuthPending = false
     wasAuthenticatedBeforeOAuth = false
     bridgeClient.disconnect()
-    AgxRuntimeService.stopBridge(appContext)
+    AgxRuntimeClient.stopBridge(appContext)
     _uiState.update {
         it.copy(
             connectionState = ConnectionState.Disconnected,
@@ -382,8 +382,8 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
     if (restart) {
         bridgeClient.disconnect()
     }
-    val initialPort = AgxRuntimeService.activePort.value
-    val priorDaemonState = AgxRuntimeService.daemonState.value
+    val initialPort = AgxRuntimeClient.activePort.value
+    val priorDaemonState = AgxRuntimeClient.daemonState.value
     val alreadyRunning = !restart && priorDaemonState is DaemonState.Running
     bridgeClient.updatePort(initialPort)
     _uiState.update {
@@ -393,11 +393,11 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
         )
     }
     if (restart) {
-        AgxRuntimeService.restartBridge(appContext)
+        AgxRuntimeClient.restartBridge(appContext)
     } else if (!alreadyRunning) {
-        AgxRuntimeService.startBridge(appContext)
+        AgxRuntimeClient.startBridge(appContext)
     }
-    bridgeClient.updatePort(AgxRuntimeService.activePort.value)
+    bridgeClient.updatePort(AgxRuntimeClient.activePort.value)
 
     if (alreadyRunning) {
         bootstrapBridge(connectImmediately = true)
@@ -406,15 +406,15 @@ internal suspend fun AgxViewModel.performLaunchAndAwaitEmbeddedBridge(appContext
 
     if ((restart && priorDaemonState is DaemonState.Running) || priorDaemonState is DaemonState.Error) {
         withTimeoutOrNull(2_000L) {
-            AgxRuntimeService.daemonState.first { it != priorDaemonState }
+            AgxRuntimeClient.daemonState.first { it != priorDaemonState }
         }
     }
 
     val awaitedDaemon = withTimeoutOrNull(8_500L) {
-        AgxRuntimeService.daemonState.first { it is DaemonState.Running || it is DaemonState.Error }
-    } ?: AgxRuntimeService.daemonState.value
+        AgxRuntimeClient.daemonState.first { it is DaemonState.Running || it is DaemonState.Error }
+    } ?: AgxRuntimeClient.daemonState.value
 
-    val livePort = AgxRuntimeService.activePort.value
+    val livePort = AgxRuntimeClient.activePort.value
     bridgeClient.updatePort(livePort)
     if (_uiState.value.activeBridgePort != livePort) {
         _uiState.update { it.copy(activeBridgePort = livePort) }

@@ -353,6 +353,14 @@ export function createBridgeServer(options = {}) {
       resetBackgroundEnteredAt: () => {
         backgroundEnteredAt = 0;
       },
+      onClientDisconnected: () => {
+        if (!backgroundEnteredAt) {
+          backgroundEnteredAt = Date.now();
+        }
+        if (watchExternal) {
+          externalSync.reschedulePollTimer();
+        }
+      },
     }),
   );
 

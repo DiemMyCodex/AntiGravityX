@@ -841,4 +841,58 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       await acpClient.close();
     }
   });
+
+  test('sleeps ACP automatically after last WebSocket client disconnects', async () => {
+    const token = 'disconnect-sleep-token';
+    let running = true;
+    const sleepReasons = [];
+
+    class StubAcpClient extends EventEmitter {
+      getStatus() {
+        return { running, initialized: running, sleeping: !running, pid: running ? 99 : null };
+      }
+      getPendingPermissions() {
+        return [];
+      }
+      async ensureStarted() {
+        running = true;
+      }
+      async sleep(reason) {
+        sleepReasons.push(reason);
+        running = false;
+      }
+      async close() {}
+    }
+
+    const stubAcp = new StubAcpClient();
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient: stubAcp,
+      watchExternal: true,
+      externalWatchIntervalMs: 25,
+      backgroundExternalWatchIntervalMs: 40,
+      backgroundAcpIdleSleepMs: 40,
+      warmOnStart: false,
+      fetchModelsFn: async () => [],
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+      ws.close();
+
+      const deadline = Date.now() + 1_500;
+      while (sleepReasons.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
+      assert.deepEqual(sleepReasons, ['background_idle']);
+      assert.equal(stubAcp.getStatus().running, false);
+    } finally {
+      await bridge.stop();
+    }
+  });
 });

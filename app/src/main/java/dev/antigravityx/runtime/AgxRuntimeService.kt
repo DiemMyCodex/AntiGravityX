@@ -10,9 +10,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.PowerManager
 import android.os.Process as AndroidProcess
+import android.os.RemoteException
 import androidx.compose.runtime.Immutable
 import dev.antigravityx.MainActivity
 import dev.antigravityx.R
@@ -40,6 +45,7 @@ import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -60,6 +66,7 @@ class AgxRuntimeService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeProcess = AtomicReference<Process?>(null)
     private val wantsToStop = AtomicBoolean(false)
+    private val ipcClients = CopyOnWriteArraySet<Messenger>()
 
     private var supervisorJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -69,12 +76,43 @@ class AgxRuntimeService : Service() {
     @Volatile
     private var turnActive: Boolean = false
 
+    private val incomingMessenger: Messenger by lazy {
+        Messenger(
+            Handler(Looper.getMainLooper()) { msg ->
+                when (msg.what) {
+                    RuntimeIpcContract.MSG_REGISTER_CLIENT -> {
+                        val replyTo = msg.replyTo
+                        if (replyTo != null) {
+                            ipcClients.add(replyTo)
+                            sendSnapshotToClient(replyTo, buildCurrentSnapshot())
+                        }
+                        true
+                    }
+                    RuntimeIpcContract.MSG_UNREGISTER_CLIENT -> {
+                        msg.replyTo?.let { ipcClients.remove(it) }
+                        true
+                    }
+                    RuntimeIpcContract.MSG_SET_WAKE_LOCK -> {
+                        setManualWakeLock(msg.arg1 != 0)
+                        true
+                    }
+                    RuntimeIpcContract.MSG_SET_TURN_ACTIVE -> {
+                        setTurnActiveInternal(msg.arg1 != 0)
+                        true
+                    }
+                    else -> false
+                }
+            },
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
-        manualWakeLockHeld = isWakeLockPreferenceEnabled(this)
+        manualWakeLockHeld = RuntimeStateStore.readHoldWakeLockPref(this)
         _wakeLockHeld.value = manualWakeLockHeld
         ensureNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        publishRuntimeState()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,14 +145,11 @@ class AgxRuntimeService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            appendLog("System memory trim (level=$level, manualWake=$manualWakeLockHeld, turnActive=$turnActive)")
-            if (!manualWakeLockHeld && !turnActive) {
-                releaseLocks()
-            }
+            appendLog("System memory trim in :runtime (level=$level, manualWake=$manualWakeLockHeld, turnActive=$turnActive)")
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
 
     override fun onDestroy() {
         wantsToStop.set(true)
@@ -123,6 +158,8 @@ class AgxRuntimeService : Service() {
         destroyActiveProcess()
         releaseLocks()
         _daemonState.value = DaemonState.Stopped
+        publishRuntimeState()
+        ipcClients.clear()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -131,28 +168,32 @@ class AgxRuntimeService : Service() {
         if (!forceRestart && supervisorJob?.isActive == true && activeProcess.get()?.isAlive == true) {
             syncLocksForCurrentState()
             updateForegroundNotification(_activePort.value)
+            publishRuntimeState()
             return
         }
         wantsToStop.set(false)
         supervisorJob?.cancel()
         destroyActiveProcess()
 
-        manualWakeLockHeld = isWakeLockPreferenceEnabled(this)
+        manualWakeLockHeld = RuntimeStateStore.readHoldWakeLockPref(this)
         _wakeLockHeld.value = manualWakeLockHeld
         syncLocksForCurrentState()
         updateForegroundNotification(_activePort.value)
         _daemonState.value = DaemonState.Starting
+        publishRuntimeState()
 
         supervisorJob = serviceScope.launch {
             var consecutiveFailures = 0
             var preflightVerified = false
             while (isActive && !wantsToStop.get()) {
                 _daemonState.value = DaemonState.Starting
+                publishRuntimeState()
 
                 val setupError = prepareRuntimePreflight(skipSetupChecks = preflightVerified)
                 if (setupError != null) {
                     appendLog("Preflight failed: $setupError")
                     _daemonState.value = DaemonState.Error(setupError)
+                    publishRuntimeState()
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -163,6 +204,7 @@ class AgxRuntimeService : Service() {
                 val chosenPort = findAvailableLoopbackPort()
                 _activePort.value = chosenPort
                 updateForegroundNotification(chosenPort)
+                publishRuntimeState()
                 appendLog("Starting PRoot bridge on 127.0.0.1:$chosenPort")
 
                 val startTimeMs = System.currentTimeMillis()
@@ -182,6 +224,7 @@ class AgxRuntimeService : Service() {
                         val lastLine = readLastNonEmptyLogLine(this@AgxRuntimeService)
                         val detail = if (lastLine.isNotEmpty()) ": $lastLine" else ""
                         _daemonState.value = DaemonState.Error("Failed to start PRoot runtime$detail")
+                        publishRuntimeState()
                         releaseLocks()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -198,6 +241,7 @@ class AgxRuntimeService : Service() {
                 val pid = awaitBridgeReadiness(process, chosenPort)
                 if (!wantsToStop.get() && process.isAlive) {
                     _daemonState.value = DaemonState.Running(pid)
+                    publishRuntimeState()
                     appendLog("Bridge running on 127.0.0.1:$chosenPort (pid=${pid ?: "unknown"})")
                 }
 
@@ -229,6 +273,7 @@ class AgxRuntimeService : Service() {
                         "Bridge exited repeatedly (code $exitCode)"
                     }
                     _daemonState.value = DaemonState.Error(errorMessage)
+                    publishRuntimeState()
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -341,9 +386,9 @@ class AgxRuntimeService : Service() {
     private fun setManualWakeLock(enabled: Boolean) {
         manualWakeLockHeld = enabled
         _wakeLockHeld.value = enabled
-        persistWakeLockPreference(this, enabled)
         syncLocksForCurrentState()
         updateForegroundNotification(_activePort.value)
+        publishRuntimeState()
     }
 
     private fun setTurnActiveInternal(active: Boolean) {
@@ -361,12 +406,42 @@ class AgxRuntimeService : Service() {
         }
     }
 
+    private fun buildCurrentSnapshot(): RuntimeSnapshot = RuntimeSnapshot(
+        daemonState = _daemonState.value,
+        activePort = _activePort.value,
+        wakeLockHeld = manualWakeLockHeld || turnActive,
+        holdWakeLockPref = manualWakeLockHeld,
+        updatedAtMs = System.currentTimeMillis(),
+    )
+
+    private fun publishRuntimeState() {
+        val snapshot = buildCurrentSnapshot()
+        RuntimeStateStore.write(this, snapshot)
+        for (client in ipcClients) {
+            if (!sendSnapshotToClient(client, snapshot)) {
+                ipcClients.remove(client)
+            }
+        }
+    }
+
+    private fun sendSnapshotToClient(client: Messenger, snapshot: RuntimeSnapshot): Boolean = try {
+        val msg = Message.obtain(null, RuntimeIpcContract.MSG_STATE_SNAPSHOT)
+        msg.data = RuntimeIpcContract.snapshotToBundle(snapshot)
+        client.send(msg)
+        true
+    } catch (_: RemoteException) {
+        false
+    } catch (_: Throwable) {
+        false
+    }
+
     private fun stopSelfCleanly() {
         wantsToStop.set(true)
         supervisorJob?.cancel()
         destroyActiveProcess()
         releaseLocks()
         _daemonState.value = DaemonState.Stopped
+        publishRuntimeState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -544,8 +619,6 @@ class AgxRuntimeService : Service() {
         private const val ACTION_RELEASE_WAKELOCK = "dev.antigravityx.runtime.RELEASE_WAKELOCK"
         private const val ACTION_SET_TURN_ACTIVE = "dev.antigravityx.runtime.SET_TURN_ACTIVE"
         private const val EXTRA_TURN_ACTIVE = "turn_active"
-        private const val PREFS_NAME = "agx_prefs"
-        private const val KEY_HOLD_WAKE_LOCK = "hold_wake_lock"
 
         private const val WAKE_LOCK_TAG = "antigravityx:runtime-wakelock"
         private const val WIFI_LOCK_TAG = "antigravityx:runtime-wifilock"
@@ -570,36 +643,21 @@ class AgxRuntimeService : Service() {
         val wakeLockHeld: StateFlow<Boolean> = _wakeLockHeld.asStateFlow()
 
         fun isWakeLockPreferenceEnabled(context: Context): Boolean =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_HOLD_WAKE_LOCK, false)
+            RuntimeStateStore.readHoldWakeLockPref(context)
 
-        private fun persistWakeLockPreference(context: Context, enabled: Boolean) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_HOLD_WAKE_LOCK, enabled)
-                .apply()
+        fun dispatchWakeLockIntent(context: Context, enabled: Boolean) {
+            val intent = Intent(context, AgxRuntimeService::class.java).apply {
+                action = if (enabled) ACTION_ACQUIRE_WAKELOCK else ACTION_RELEASE_WAKELOCK
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun setWakeLockEnabled(context: Context, enabled: Boolean) {
-            persistWakeLockPreference(context, enabled)
-            _wakeLockHeld.value = enabled
-            val state = _daemonState.value
-            if (state is DaemonState.Running || state is DaemonState.Starting) {
-                val intent = Intent(context, AgxRuntimeService::class.java).apply {
-                    action = if (enabled) ACTION_ACQUIRE_WAKELOCK else ACTION_RELEASE_WAKELOCK
-                }
-                context.startService(intent)
-            }
+            AgxRuntimeClient.setWakeLockEnabled(context, enabled)
         }
 
         fun setTurnActive(context: Context, active: Boolean) {
-            val state = _daemonState.value
-            if (state !is DaemonState.Running && state !is DaemonState.Starting) return
-            val intent = Intent(context, AgxRuntimeService::class.java).apply {
-                action = ACTION_SET_TURN_ACTIVE
-                putExtra(EXTRA_TURN_ACTIVE, active)
-            }
-            runCatching { context.startService(intent) }
+            AgxRuntimeClient.setTurnActive(context, active)
         }
 
         fun startBridge(context: Context) {
