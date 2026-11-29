@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.antigravityx.model.ChatFontStyle
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.rememberIsReducedMotion
 
@@ -17,6 +18,8 @@ val LocalAgxColors = staticCompositionLocalOf { AgxPalettes.CrystalLight }
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
 val LocalThemePreset = staticCompositionLocalOf { ThemePreset.CrystalLight }
+
+val LocalChatFontStyle = staticCompositionLocalOf { ChatFontStyle.ClaudeSerif }
 
 object AgxTheme {
     val colors: AgxColors
@@ -33,11 +36,17 @@ object AgxTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalThemePreset.current
+
+    val chatFontStyle: ChatFontStyle
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalChatFontStyle.current
 }
 
 @Composable
 fun AgxTheme(
     preset: ThemePreset = ThemePreset.CrystalLight,
+    chatFontStyle: ChatFontStyle = ChatFontStyle.ClaudeSerif,
     reducedMotionOverride: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -49,6 +58,7 @@ fun AgxTheme(
         LocalAgxColors provides agxColors,
         LocalReducedMotion provides reducedMotion,
         LocalThemePreset provides preset,
+        LocalChatFontStyle provides chatFontStyle,
     ) {
         MaterialTheme(
             colorScheme = materialColorScheme,

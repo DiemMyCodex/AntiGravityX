@@ -63,4 +63,44 @@ class MarkdownParserTest {
         assertTrue(result.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
         assertTrue(result.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
     }
+
+    @Test
+    fun parseInlineMarkdown_handlesRealChatRegressionCasesWithUprightCode() {
+        val case1 = parseInlineMarkdown(
+            "*(Ghi chú test 1 — nghiêng bọc ngoài: [MarkdownParser.kt](file:///root/workspaces/apps/AntiGravityX/app/src/main/java/dev/antigravityx/ui/components/MarkdownParser.kt) và `inline code` kèm `*dấu sao trong code*`, xem link còn bị xổ thô không.)*",
+            AgxPalettes.CrystalLight,
+            isError = false,
+        )
+        assertFalse(case1.text.contains("file:///"))
+        assertFalse(case1.text.contains("`"))
+        assertTrue(case1.text.contains("*dấu sao trong code*"))
+        assertTrue(case1.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+        assertTrue(case1.spanStyles.any { it.item.fontFamily == FontFamily.Monospace && it.item.fontStyle == FontStyle.Normal })
+        assertTrue(case1.spanStyles.any { it.item.textDecoration == TextDecoration.Underline })
+
+        val case2 = parseInlineMarkdown(
+            "***Ca test 2 — đậm nghiêng bọc ngoài: mở thử [MarkdownParserTest.kt](file:///root/workspaces/apps/AntiGravityX/app/src/test/java/dev/antigravityx/ui/components/MarkdownParserTest.kt) và `node --version`***",
+            AgxPalettes.CrystalLight,
+            isError = false,
+        )
+        assertFalse(case2.text.contains("*"))
+        assertFalse(case2.text.contains("file:///"))
+        assertFalse(case2.text.contains("`"))
+        assertTrue(case2.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
+        assertTrue(case2.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+        assertTrue(case2.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
+        assertTrue(case2.spanStyles.any { it.item.textDecoration == TextDecoration.Underline })
+
+        val case3 = parseInlineMarkdown(
+            "*Ca test 3 — nghiêng bọc **chữ đậm** cùng `code` lồng bên trong.*",
+            AgxPalettes.CrystalLight,
+            isError = false,
+        )
+        assertFalse(case3.text.contains("*"))
+        assertFalse(case3.text.contains("`"))
+        assertTrue(case3.text.contains("Ca test 3 — nghiêng bọc chữ đậm cùng  code  lồng bên trong."))
+        assertTrue(case3.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+        assertTrue(case3.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
+        assertTrue(case3.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
+    }
 }

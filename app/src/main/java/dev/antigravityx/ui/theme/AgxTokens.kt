@@ -4,10 +4,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravityx.R
 import dev.antigravityx.model.ThemePreset
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -283,6 +287,39 @@ object AgxElevation {
     val sheet = 16.dp
     val glassBlurRadius = 20.dp
     val backdropBlurRadius = 32.dp
+}
+
+object AgxFonts {
+    val claudeSerif: FontFamily by lazy {
+        val weights = listOf(
+            FontWeight.Normal,
+            FontWeight.Medium,
+            FontWeight.SemiBold,
+            FontWeight.Bold,
+        )
+        FontFamily(
+            weights.flatMap { weight ->
+                val variation = FontVariation.Settings(
+                    FontVariation.weight(weight.weight),
+                    FontVariation.Setting("opsz", 16f),
+                )
+                listOf(
+                    Font(
+                        resId = R.font.claude_serif_regular,
+                        weight = weight,
+                        style = FontStyle.Normal,
+                        variationSettings = variation,
+                    ),
+                    Font(
+                        resId = R.font.claude_serif_italic,
+                        weight = weight,
+                        style = FontStyle.Italic,
+                        variationSettings = variation,
+                    ),
+                )
+            },
+        )
+    }
 }
 
 object AgxTextStyles {

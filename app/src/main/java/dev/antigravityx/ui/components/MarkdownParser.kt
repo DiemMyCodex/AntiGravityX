@@ -336,6 +336,7 @@ internal fun parseInlineMarkdown(
 ): AnnotatedString {
     val codeSpanStyle = SpanStyle(
         fontFamily = FontFamily.Monospace,
+        fontStyle = FontStyle.Normal,
         fontSize = 13.sp,
         color = if (isError) colors.error else colors.textPrimary,
         background = colors.surfaceHover.copy(alpha = if (colors.isDark) 0.85f else 0.90f),

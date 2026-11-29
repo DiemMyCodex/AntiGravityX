@@ -3,6 +3,7 @@ package dev.antigravityx.viewmodel
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import dev.antigravityx.model.AgentMode
+import dev.antigravityx.model.ChatFontStyle
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ContextUsage
@@ -62,6 +63,7 @@ val selectedStatsRange: StatsRange = StatsRange.DAYS_30,
 val isStatsLoading: Boolean = false,
 val pendingPermission: PermissionRequest? = null,
 val themePreset: ThemePreset = ThemePreset.CrystalLight,
+val chatFontStyle: ChatFontStyle = ChatFontStyle.ClaudeSerif,
 val reducedMotionOverride: Boolean = false,
 val wallpaperOpacity: Float = 1f,
 val hasBridgeToken: Boolean = false,
@@ -112,6 +114,7 @@ internal data class PendingQueuedPrompt(
 
 internal const val PREFS_NAME = "agx_prefs"
 internal const val KEY_THEME_PRESET = "theme_preset"
+internal const val KEY_CHAT_FONT_STYLE = "chat_font_style"
 internal const val KEY_REDUCED_MOTION = "reduced_motion"
 internal const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity"
 internal const val KEY_BRIDGE_TOKEN = "bridge_token"

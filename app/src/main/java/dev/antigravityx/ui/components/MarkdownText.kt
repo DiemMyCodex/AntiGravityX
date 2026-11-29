@@ -59,13 +59,17 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.antigravityx.model.ChatFontStyle
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxFonts
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
@@ -81,6 +85,29 @@ fun MarkdownText(
     isStreaming: Boolean = false,
 ) {
     val colors = AgxTheme.colors
+    val chatFontStyle = AgxTheme.chatFontStyle
+    val useClaudeSerif = chatFontStyle == ChatFontStyle.ClaudeSerif
+    val proseFamily = if (useClaudeSerif) AgxFonts.claudeSerif else FontFamily.SansSerif
+    val bodyStyle = if (useClaudeSerif) {
+        MaterialTheme.typography.bodyLarge.copy(
+            fontFamily = proseFamily,
+            fontSize = 16.sp,
+            lineHeight = 25.sp,
+            letterSpacing = 0.sp,
+        )
+    } else {
+        MaterialTheme.typography.bodyLarge
+    }
+    val quoteStyle = if (useClaudeSerif) {
+        MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = proseFamily,
+            fontSize = 15.sp,
+            lineHeight = 23.sp,
+            fontStyle = FontStyle.Italic,
+        )
+    } else {
+        MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
+    }
     val blocks = remember(text, colors, isError) {
         parseMarkdownBlocks(text = text, colors = colors, isError = isError)
     }
@@ -101,7 +128,10 @@ fun MarkdownText(
                     }
                     Text(
                         text = block.content,
-                        style = headingStyle.copy(fontWeight = FontWeight.SemiBold),
+                        style = headingStyle.copy(
+                            fontFamily = proseFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = baseColor,
                         modifier = Modifier.padding(top = if (index == 0) 0.dp else AgxSpacing.xs),
                     )
@@ -128,13 +158,13 @@ fun MarkdownText(
                     ) {
                         Text(
                             text = block.marker,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            style = bodyStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isError) colors.error else colors.accentSecondary,
                             modifier = Modifier.padding(end = AgxSpacing.sm),
                         )
                         Text(
                             text = block.content,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = bodyStyle,
                             color = baseColor,
                             modifier = Modifier.weight(1f),
                         )
@@ -161,7 +191,7 @@ fun MarkdownText(
                         Spacer(modifier = Modifier.width(AgxSpacing.sm))
                         Text(
                             text = block.content,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            style = quoteStyle,
                             color = if (isError) colors.error else colors.textSecondary,
                             modifier = Modifier.weight(1f),
                         )
@@ -180,7 +210,7 @@ fun MarkdownText(
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = block.content,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = bodyStyle,
                         color = baseColor,
                     )
                 }

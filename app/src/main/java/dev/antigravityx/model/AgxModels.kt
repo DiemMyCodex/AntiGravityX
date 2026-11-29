@@ -54,6 +54,14 @@ enum class ThemePreset(
 }
 
 @Immutable
+enum class ChatFontStyle(
+    val displayName: String,
+) {
+    ClaudeSerif("Claude Serif"),
+    SystemSans("System Sans"),
+}
+
+@Immutable
 enum class EffortLevel(
     val wireValue: String,
     val label: String,

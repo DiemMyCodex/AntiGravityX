@@ -12,6 +12,7 @@ import dev.antigravityx.data.BridgeClient
 import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.BridgeEvent
+import dev.antigravityx.model.ChatFontStyle
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.EffortLevel
@@ -61,6 +62,9 @@ class AgxViewModel(
     private val initialPreset = runCatching {
         ThemePreset.valueOf(prefs.getString(KEY_THEME_PRESET, ThemePreset.CrystalLight.name).orEmpty())
     }.getOrDefault(ThemePreset.CrystalLight)
+    private val initialChatFontStyle = runCatching {
+        ChatFontStyle.valueOf(prefs.getString(KEY_CHAT_FONT_STYLE, ChatFontStyle.ClaudeSerif.name).orEmpty())
+    }.getOrDefault(ChatFontStyle.ClaudeSerif)
     private val initialReducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false)
     private val initialWallpaperOpacity = prefs.getFloat(KEY_WALLPAPER_OPACITY, 1f).coerceIn(0f, 1f)
     private val initialSelectedModelId = prefs.getString(KEY_SELECTED_MODEL_ID, "").orEmpty().trim()
@@ -94,6 +98,7 @@ class AgxViewModel(
             overviewStats = initialCachedOverviewStats,
             selectedStatsRange = initialSelectedStatsRange,
             themePreset = initialPreset,
+            chatFontStyle = initialChatFontStyle,
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
             hasBridgeToken = initialToken.isNotEmpty(),
@@ -674,6 +679,11 @@ class AgxViewModel(
     fun setThemePreset(preset: ThemePreset) {
         prefs.edit().putString(KEY_THEME_PRESET, preset.name).apply()
         _uiState.update { it.copy(themePreset = preset) }
+    }
+
+    fun setChatFontStyle(style: ChatFontStyle) {
+        prefs.edit().putString(KEY_CHAT_FONT_STYLE, style.name).apply()
+        _uiState.update { it.copy(chatFontStyle = style) }
     }
 
     fun setReducedMotion(enabled: Boolean) {

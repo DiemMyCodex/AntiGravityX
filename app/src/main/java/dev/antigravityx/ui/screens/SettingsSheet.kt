@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.AgentMode
+import dev.antigravityx.model.ChatFontStyle
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ThemePreset
@@ -79,6 +80,8 @@ import kotlinx.coroutines.withContext
 fun SettingsSheet(
     currentPreset: ThemePreset,
     onSelectPreset: (ThemePreset) -> Unit,
+    chatFontStyle: ChatFontStyle = ChatFontStyle.ClaudeSerif,
+    onSelectChatFontStyle: (ChatFontStyle) -> Unit = {},
     reducedMotionOverride: Boolean,
     onToggleReducedMotion: (Boolean) -> Unit,
     connectionState: ConnectionState,
@@ -280,6 +283,18 @@ fun SettingsSheet(
                             )
                             HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
                         }
+
+                        SettingsToggleRow(
+                            title = "Claude Serif Font",
+                            subtitle = "Warm editorial serif for AI responses",
+                            enabled = chatFontStyle == ChatFontStyle.ClaudeSerif,
+                            onToggle = { enabled ->
+                                onSelectChatFontStyle(
+                                    if (enabled) ChatFontStyle.ClaudeSerif else ChatFontStyle.SystemSans,
+                                )
+                            },
+                        )
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
 
                         ReducedMotionRow(
                             enabled = reducedMotionOverride,

@@ -207,6 +207,7 @@ private fun AntiGravityXApp(
 
     AgxTheme(
         preset = state.themePreset,
+        chatFontStyle = state.chatFontStyle,
         reducedMotionOverride = state.reducedMotionOverride,
     ) {
         val backdropState = rememberAgxBackdropState()
@@ -449,6 +450,8 @@ private fun AntiGravityXApp(
                     SettingsSheet(
                         currentPreset = state.themePreset,
                         onSelectPreset = viewModel::setThemePreset,
+                        chatFontStyle = state.chatFontStyle,
+                        onSelectChatFontStyle = viewModel::setChatFontStyle,
                         reducedMotionOverride = state.reducedMotionOverride,
                         onToggleReducedMotion = viewModel::setReducedMotion,
                         connectionState = state.connectionState,
