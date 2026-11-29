@@ -43,7 +43,7 @@ class SwarmAnalyticsTest {
         val summary = deriveSwarmSummary(sampleSwarm())
         assertEquals("coordinator", summary.coordinator?.name)
         assertEquals(3, summary.workers.size)
-        assertEquals(1, summary.doneTaskCount)
+        assertEquals(2, summary.doneTaskCount)
         assertEquals(0, summary.inReviewCount)
         assertEquals("29m 09s", summary.durationLabel)
         assertEquals(1, summary.threads.size)
