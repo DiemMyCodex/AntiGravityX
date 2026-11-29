@@ -135,6 +135,7 @@ fun ChatScreen(
     onAnswerAskQuestion: (String, String) -> Unit = { _, _ -> },
     translateThinkingToVi: Boolean = true,
     activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
+    isSessionLoading: Boolean = false,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -177,7 +178,7 @@ fun ChatScreen(
     }
     val bottomContentPadding = with(density) {
         val baseDock = if (composerDockHeightPx > 0) composerDockHeightPx else 120.dp.roundToPx()
-        (effectiveBottomInsetPx + baseDock).toDp() + AgxSpacing.xxl
+        (effectiveBottomInsetPx + baseDock).toDp() + AgxSpacing.xxl + 12.dp
     }
 
     val bannerEnter = remember(reducedMotion) {
@@ -228,8 +229,13 @@ fun ChatScreen(
                     ),
                 wallpaperOpacity = wallpaperOpacity,
             ) {
+                val contentStage = when {
+                    messages.isNotEmpty() -> 2
+                    isSessionLoading -> 1
+                    else -> 0
+                }
                 AnimatedContent(
-                    targetState = messages.isEmpty(),
+                    targetState = contentStage,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (reducedMotion) {
@@ -243,9 +249,9 @@ fun ChatScreen(
                     },
                     contentKey = { it },
                     label = "chat_workspace_content_switch",
-                ) { isEmpty ->
-                    if (isEmpty) {
-                        EmptyWorkspaceBody(
+                ) { stage ->
+                    when (stage) {
+                        0 -> EmptyWorkspaceBody(
                             workspaceCwd = workspaceCwd,
                             connectionState = connectionState,
                             selectedModel = selectedModel,
@@ -258,8 +264,24 @@ fun ChatScreen(
                             bottomPadding = bottomContentPadding,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
-                        ChatTimeline(
+                        1 -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = AgxSpacing.lg,
+                                    end = AgxSpacing.lg,
+                                    top = topContentPadding + AgxSpacing.xl,
+                                    bottom = bottomContentPadding,
+                                ),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Text(
+                                text = "Loading conversation...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        else -> ChatTimeline(
                             messages = messages,
                             activeSessionId = activeSessionId,
                             topPadding = topContentPadding,

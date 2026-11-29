@@ -1,5 +1,6 @@
 import { redactSecrets } from './acp-client.mjs';
 import { readOrchestratorSettings, readSwarmSnapshot } from './bridge-store.mjs';
+import { readSessionHistoryFromTranscript } from './session-history.mjs';
 import { extractRequestToken, readRequestBody, sendJsonResponse, verifyToken } from './ws-transport.mjs';
 
 export function createHttpRequestHandler({
@@ -58,6 +59,18 @@ export function createHttpRequestHandler({
         const sidParam = parsedUrl.searchParams.get('sessionId')?.trim() || state.sessionId || '';
         const swarm = readSwarmSnapshot(agyHomeDir, sidParam);
         sendJsonResponse(res, 200, { ok: true, sessionId: sidParam, swarm });
+        return;
+      }
+
+      if (req.method === 'GET' && parsedUrl.pathname === '/sessions/history') {
+        const sidParam = parsedUrl.searchParams.get('sessionId')?.trim() || '';
+        const limitParam = Number(parsedUrl.searchParams.get('limit') ?? 60);
+        const history = readSessionHistoryFromTranscript({
+          agyHomeDir,
+          sessionId: sidParam,
+          limit: limitParam,
+        });
+        sendJsonResponse(res, 200, history);
         return;
       }
 

@@ -34,6 +34,7 @@ import dev.antigravityx.runtime.AgxRuntimeClient
 import dev.antigravityx.runtime.DaemonState
 import dev.antigravityx.runtime.RootfsInstaller
 import dev.antigravityx.runtime.RuntimeInstallState
+import dev.antigravityx.runtime.SessionCacheStore
 import dev.antigravityx.ui.screens.StatsRange
 import dev.antigravityx.ui.screens.clearAttachmentBitmapCache
 import kotlinx.collections.immutable.ImmutableList
@@ -108,6 +109,7 @@ class AgxViewModel(
             reducedMotionOverride = initialReducedMotion,
             wallpaperOpacity = initialWallpaperOpacity,
             hasBridgeToken = initialToken.isNotEmpty(),
+            isSessionLoading = initialActiveSessionId.isNotBlank(),
         ),
     )
     val uiState: StateFlow<AgxUiState> = _uiState.asStateFlow()
@@ -138,6 +140,12 @@ class AgxViewModel(
 
     @Volatile
     internal var pendingRestoreSessionId: String? = initialActiveSessionId.ifBlank { null }
+
+    @Volatile
+    internal var pendingResumeSessionId: String? = null
+
+    @Volatile
+    internal var lastSessionHistoryFetchMs: Long = 0L
 
     @Volatile
     internal var isAwaitingNewSession: Boolean = false
@@ -255,7 +263,114 @@ class AgxViewModel(
     @Volatile
     internal var isAppInBackground: Boolean = false
 
+    internal fun persistActiveSessionCache(state: AgxUiState = _uiState.value) {
+        val sid = state.activeSessionId?.takeIf { it.isNotBlank() } ?: return
+        if (state.messages.isEmpty()) return
+        val app = getApplication<Application>()
+        val title = state.sessionTitle
+        val msgs = state.messages
+        val usage = state.contextUsage
+        viewModelScope.launch(Dispatchers.IO) {
+            SessionCacheStore.write(
+                context = app,
+                sessionId = sid,
+                title = title,
+                messages = msgs,
+                contextUsage = usage,
+            )
+        }
+    }
+
+    internal suspend fun restoreSessionFast(
+        sessionId: String,
+        cwd: String?,
+        modelId: String?,
+        effort: EffortLevel?,
+        preferResumeOnly: Boolean = false,
+    ) {
+        if (preferResumeOnly) {
+            bridgeClient.resumeSession(
+                sessionId = sessionId,
+                cwd = cwd,
+                modelId = modelId,
+                effort = effort,
+            )
+            return
+        }
+        val history = bridgeClient.fetchSessionHistory(sessionId = sessionId, limit = 60).getOrNull()
+        if (history != null && history.found && history.messages.isNotEmpty()) {
+            lastSessionHistoryFetchMs = history.mtimeMs
+            val app = getApplication<Application>()
+            _uiState.update { state ->
+                if (state.activeSessionId != null && state.activeSessionId != sessionId) {
+                    state
+                } else if (state.messages.isNotEmpty() && state.activeSessionId == sessionId) {
+                    state.copy(isSessionLoading = false)
+                } else {
+                    val matchedTitle = state.sessions.firstOrNull { it.sessionId == sessionId }?.title
+                        ?.takeIf { it.isNotBlank() } ?: state.sessionTitle
+                    val next = state.copy(
+                        activeSessionId = sessionId,
+                        sessionTitle = matchedTitle,
+                        messages = history.messages,
+                        contextUsage = mergeContextUsage(state.contextUsage, history.usage),
+                        isSessionLoading = false,
+                    )
+                    saveActiveSessionSnapshot(next)
+                    next
+                }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                SessionCacheStore.write(
+                    context = app,
+                    sessionId = sessionId,
+                    title = _uiState.value.sessionTitle,
+                    messages = history.messages,
+                    contextUsage = _uiState.value.contextUsage,
+                )
+            }
+            bridgeClient.resumeSession(
+                sessionId = sessionId,
+                cwd = cwd,
+                modelId = modelId,
+                effort = effort,
+            )
+            return
+        }
+        bridgeClient.loadSession(
+            sessionId = sessionId,
+            cwd = cwd,
+            modelId = modelId,
+            effort = effort,
+        )
+    }
+
     init {
+        if (initialActiveSessionId.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val cached = SessionCacheStore.read(getApplication(), initialActiveSessionId)
+                if (cached != null && cached.messages.isNotEmpty()) {
+                    lastSessionHistoryFetchMs = cached.updatedAtMs
+                    pendingRestoreSessionId = null
+                    pendingResumeSessionId = initialActiveSessionId
+                    _uiState.update { state ->
+                        if (!state.activeSessionId.isNullOrBlank() && state.activeSessionId != initialActiveSessionId) {
+                            state
+                        } else {
+                            val next = state.copy(
+                                activeSessionId = initialActiveSessionId,
+                                sessionTitle = cached.title.ifBlank { state.sessionTitle },
+                                messages = cached.messages,
+                                contextUsage = mergeContextUsage(state.contextUsage, cached.contextUsage),
+                                isSessionLoading = false,
+                            )
+                            saveActiveSessionSnapshot(next)
+                            next
+                        }
+                    }
+                }
+            }
+        }
         observeRuntimeState()
         observeBridgeConnection()
         observeBridgeEvents()
@@ -606,6 +721,7 @@ class AgxViewModel(
 
     fun onAppBackgrounded() {
         isAppInBackground = true
+        persistActiveSessionCache()
         releaseBackgroundCaches(keepMaxInactive = 0)
     }
 
@@ -929,42 +1045,68 @@ class AgxViewModel(
                 if (nextState is ConnectionState.Ready) {
                     val currentState = _uiState.value
                     val restoreSid = pendingRestoreSessionId
-                    if (!restoreSid.isNullOrBlank() && currentState.activeSessionId.isNullOrBlank()) {
-                        pendingRestoreSessionId = null
-                        val lockedModel = if (userLockedModel) {
-                            currentState.selectedModel?.id ?: currentState.selectedModelId.takeIf { it.isNotBlank() }
-                        } else {
-                            null
-                        }
-                        val lockedEffort = if (userLockedModel) {
-                            resolveOutgoingEffort(
-                                model = currentState.selectedModel,
-                                modelId = lockedModel,
-                                requestedEffort = currentState.selectedEffort,
-                                models = currentState.models,
-                            )
-                        } else {
-                            null
-                        }
+                    val resumeSid = pendingResumeSessionId
+                    val hasPendingSession = !resumeSid.isNullOrBlank() ||
+                        (!restoreSid.isNullOrBlank() && currentState.activeSessionId.isNullOrBlank())
+                    val lockedModel = if (userLockedModel) {
+                        currentState.selectedModel?.id ?: currentState.selectedModelId.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    val lockedEffort = if (userLockedModel) {
+                        resolveOutgoingEffort(
+                            model = currentState.selectedModel,
+                            modelId = lockedModel,
+                            requestedEffort = currentState.selectedEffort,
+                            models = currentState.models,
+                        )
+                    } else {
+                        null
+                    }
+                    if (!resumeSid.isNullOrBlank()) {
+                        pendingResumeSessionId = null
                         launch {
-                            bridgeClient.loadSession(
+                            restoreSessionFast(
+                                sessionId = resumeSid,
+                                cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() },
+                                modelId = lockedModel,
+                                effort = lockedEffort,
+                                preferResumeOnly = true,
+                            )
+                        }
+                    } else if (!restoreSid.isNullOrBlank() && currentState.activeSessionId.isNullOrBlank()) {
+                        pendingRestoreSessionId = null
+                        _uiState.update { it.copy(isSessionLoading = true) }
+                        launch {
+                            restoreSessionFast(
                                 sessionId = restoreSid,
                                 cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() },
                                 modelId = lockedModel,
                                 effort = lockedEffort,
+                                preferResumeOnly = false,
                             )
                         }
                     }
                     launch {
-                        bridgeClient.listSessions(cwd = currentState.workspaceCwd.takeIf { it.isNotBlank() })
+                        if (hasPendingSession) {
+                            delay(900L)
+                        }
+                        bridgeClient.listSessions(cwd = _uiState.value.workspaceCwd.takeIf { it.isNotBlank() })
                     }
-                    launch { refreshModelsInternal() }
-                    statsRefreshJob?.cancel()
-                    statsRefreshJob = launch { refreshStatsInternal(currentState.selectedStatsRange) }
+                    launch {
+                        if (hasPendingSession && _uiState.value.models.isNotEmpty()) {
+                            delay(1_100L)
+                        }
+                        refreshModelsInternal()
+                    }
+                    if (!hasPendingSession && currentState.activeSessionId.isNullOrBlank()) {
+                        statsRefreshJob?.cancel()
+                        statsRefreshJob = launch { refreshStatsInternal(currentState.selectedStatsRange) }
+                    }
                     if (currentState.quotaBuckets.isEmpty() && !currentState.isQuotaLoading) {
-                        scheduleDeferredQuotaRefresh()
+                        scheduleDeferredQuotaRefresh(if (hasPendingSession) 2_600L else 1_800L)
                     }
-                    if (userLockedModel && currentState.selectedModelId.isNotBlank() && !currentState.turnState.isActive) {
+                    if (!hasPendingSession && userLockedModel && currentState.selectedModelId.isNotBlank() && !currentState.turnState.isActive) {
                         val outgoingEffort = resolveOutgoingEffort(
                             model = currentState.selectedModel,
                             modelId = currentState.selectedModelId,
@@ -1168,6 +1310,7 @@ class AgxViewModel(
                 activeSessionId = sessionId.ifBlank { state.activeSessionId },
                 turnState = nextTurn,
                 messages = nextMessages,
+                isSessionLoading = false,
             )
             saveActiveSessionSnapshot(next)
             next.copy(runningSessionIds = computeRunningSessionIds(next))

@@ -43,6 +43,8 @@ object AgxPaths {
 
     fun runtimeStateFile(context: Context): File = File(logsDir(context), "runtime-state.json")
 
+    fun sessionCacheDir(context: Context): File = File(context.filesDir, "session-cache")
+
     fun geminiDir(context: Context): File = File(context.filesDir, "gemini")
 
     fun legacyGeminiDir(context: Context): File = File(rootfsDir(context), "root/.gemini")

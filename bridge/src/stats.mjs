@@ -6,6 +6,8 @@ import readline from 'node:readline';
 
 export const DEFAULT_BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
 export const TOKENS_PER_BOOK = 38_900;
+const STATS_CACHE_TTL_MS = 60_000;
+const statsCache = new Map();
 
 /**
  * Format a Date object as UTC YYYY-MM-DD.
@@ -181,6 +183,25 @@ export async function aggregateStats(options = {}) {
 
   const files = await findTranscriptFiles(brainDir);
 
+  let filesSignature = '';
+  const useCache = !(options.now instanceof Date);
+  if (useCache) {
+    const sigParts = [];
+    for (const filePath of files) {
+      try {
+        const st = await fs.stat(filePath);
+        sigParts.push(`${path.basename(path.dirname(path.dirname(path.dirname(filePath))))}:${Math.trunc(st.mtimeMs)}:${st.size}`);
+      } catch {
+      }
+    }
+    filesSignature = sigParts.join('|');
+    const cacheKey = `${brainDir}:${days}`;
+    const cached = statsCache.get(cacheKey);
+    if (cached && cached.sig === filesSignature && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+  }
+
   let conversations = 0;
   let messages = 0;
   let totalInputTokens = 0;
@@ -322,7 +343,7 @@ export async function aggregateStats(options = {}) {
     };
   });
 
-  return {
+  const result = {
     conversations,
     messages,
     totalTokens,
@@ -332,4 +353,12 @@ export async function aggregateStats(options = {}) {
     heatmap,
     bookEquivalent,
   };
+  if (useCache) {
+    statsCache.set(`${brainDir}:${days}`, {
+      sig: filesSignature,
+      expiresAt: Date.now() + STATS_CACHE_TTL_MS,
+      value: result,
+    });
+  }
+  return result;
 }

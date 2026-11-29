@@ -186,6 +186,18 @@ class BridgeClient(
         parser = BridgeProtocol::parseSwarmResponse,
     )
 
+    suspend fun fetchSessionHistory(
+        sessionId: String,
+        limit: Int = 60,
+    ): Result<BridgeProtocol.SessionHistoryResult> = executeGet(
+        path = "sessions/history",
+        queryParams = mapOf(
+            "sessionId" to sessionId.trim(),
+            "limit" to limit.coerceIn(1, 200).toString(),
+        ),
+        parser = BridgeProtocol::parseSessionHistory,
+    )
+
     suspend fun startOAuthLogin(force: Boolean = false): Result<AuthLoginResponse> = withContext(ioDispatcher) {
         runCatching {
             val payload = if (force) """{"force":true}""" else "{}"

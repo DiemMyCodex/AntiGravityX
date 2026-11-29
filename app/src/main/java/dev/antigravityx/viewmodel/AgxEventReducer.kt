@@ -242,6 +242,7 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     val next = state.copy(
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
                         messages = appendUserMessageDedup(state.messages, event.delta, event.messageId),
+                        isSessionLoading = false,
                     )
                     saveActiveSessionSnapshot(next)
                     next
@@ -393,6 +394,7 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                         activeSessionId = event.sessionId.ifBlank { state.activeSessionId },
                         turnState = TurnState.Thinking,
                         messages = applyToolCall(state.messages),
+                        isSessionLoading = false,
                     )
                     saveActiveSessionSnapshot(next)
                     next.copy(runningSessionIds = computeRunningSessionIds(next))
@@ -573,10 +575,12 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                         pendingPermission = null,
                         contextUsage = mergeContextUsage(state.contextUsage, event.usage),
                         messages = finishStreamingMessage(state.messages, cancelled = isCancelled),
+                        isSessionLoading = false,
                     )
                     saveActiveSessionSnapshot(next)
                     next.copy(runningSessionIds = computeRunningSessionIds(next))
                 }
+                persistActiveSessionCache()
             }
             if (!isSessionLoaded) {
                 val isCancelled = event.stopReason.equals("cancelled", ignoreCase = true)
@@ -728,10 +732,12 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                             connectionState = ConnectionState.AuthRequired(url),
                             turnState = TurnState.Idle,
                             messages = finishStreamingMessage(it.messages),
+                            isSessionLoading = false,
                         )
                     }
                 }
             } else {
+                _uiState.update { it.copy(isSessionLoading = false) }
                 val wasTurnActive = _uiState.value.turnState.isActive
                 markActiveAssistantError(safeMsg)
                 if (isAppInBackground && wasTurnActive) {

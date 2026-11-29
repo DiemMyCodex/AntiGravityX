@@ -61,6 +61,7 @@ export function createWsCommandHandler({
   setPendingAuthReset,
 }) {
   let messageSeq = 1;
+  const inFlightSessionAttach = new Map();
 
   function needsOrchestratorConfigSync(sessionId, orchTarget, forceCheck = false) {
     if (!orchTarget) return false;
@@ -156,17 +157,29 @@ export function createWsCommandHandler({
             break;
           }
           state.currentMessageId = '';
+          const attachPromise = (async () => {
+            let res;
+            try {
+              res = msg.type === 'session.resume'
+                ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
+                : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+            } catch (loadErr) {
+              if (!isAcpExitedError(loadErr)) throw loadErr;
+              await acpClient.ensureStarted();
+              res = msg.type === 'session.resume'
+                ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
+                : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+            }
+            return res;
+          })();
+          inFlightSessionAttach.set(requestedId, attachPromise);
           let res;
           try {
-            res = msg.type === 'session.resume'
-              ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
-              : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
-          } catch (loadErr) {
-            if (!isAcpExitedError(loadErr)) throw loadErr;
-            await acpClient.ensureStarted();
-            res = msg.type === 'session.resume'
-              ? await acpClient.sessionResume({ sessionId: requestedId, cwd: targetCwd })
-              : await acpClient.sessionLoad({ sessionId: requestedId, cwd: targetCwd });
+            res = await attachPromise;
+          } finally {
+            if (inFlightSessionAttach.get(requestedId) === attachPromise) {
+              inFlightSessionAttach.delete(requestedId);
+            }
           }
 
           const requestedModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
@@ -356,6 +369,12 @@ export function createWsCommandHandler({
           }
 
           let sessionId = msg.sessionId || state.sessionId;
+          if (sessionId && inFlightSessionAttach.has(sessionId)) {
+            try {
+              await inFlightSessionAttach.get(sessionId);
+            } catch {
+            }
+          }
           const desiredModelId = msg.modelId ? String(msg.modelId) : pendingConfig.modelId;
           const desiredEffort = msg.effort ? String(msg.effort).toLowerCase() : pendingConfig.effort;
           const desiredMode = msg.mode ? normalizeAcpMode(msg.mode) : pendingConfig.mode;

@@ -498,6 +498,26 @@ describe('server.mjs security, HTTP routes, quota & orchestrator settings', () =
       assert.equal(statsRes.json.conversations, 1);
       assert.equal(statsRes.json.totalTokens, 1234);
 
+      const historyRes = await httpRequest({
+        port,
+        urlPath: '/sessions/history?sessionId=conv-derived&limit=20',
+        headers: { 'X-AGX-Token': token },
+      });
+      assert.equal(historyRes.statusCode, 200);
+      assert.equal(historyRes.json.found, true);
+      assert.equal(historyRes.json.messages.length, 1);
+      assert.equal(historyRes.json.messages[0].role, 'assistant');
+      assert.equal(historyRes.json.usage.inputTokens, 1000);
+
+      const missingHistory = await httpRequest({
+        port,
+        urlPath: '/sessions/history?sessionId=nonexistent-session-id',
+        headers: { 'X-AGX-Token': token },
+      });
+      assert.equal(missingHistory.statusCode, 200);
+      assert.equal(missingHistory.json.found, false);
+      assert.deepEqual(missingHistory.json.messages, []);
+
       ws.close();
     } finally {
       await bridge.stop();

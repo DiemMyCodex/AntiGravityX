@@ -291,6 +291,7 @@ private fun AntiGravityXApp(
                         workspaceCwd = state.workspaceCwd,
                         connectionState = state.connectionState,
                         activeBridgePort = state.activeBridgePort,
+                        isSessionLoading = state.isSessionLoading,
                         turnState = state.turnState,
                         messages = state.messages,
                         composerText = state.composerText,

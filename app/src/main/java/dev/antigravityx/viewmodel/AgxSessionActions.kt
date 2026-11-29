@@ -12,6 +12,7 @@ import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.SessionSummary
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
+import dev.antigravityx.runtime.SessionCacheStore
 import dev.antigravityx.ui.screens.StatsRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -293,9 +294,11 @@ internal fun AgxViewModel.performNewConversation() {
     flushPendingDeltas()
     val current = _uiState.value
     saveActiveSessionSnapshot(current)
+    persistActiveSessionCache(current)
     discardedSessionIdBeforeNew = current.activeSessionId?.takeIf { it.isNotBlank() }
     isAwaitingNewSession = true
     pendingRestoreSessionId = null
+    pendingResumeSessionId = null
     persistActiveSessionId(null)
     _uiState.update {
         val next = it.copy(
@@ -310,6 +313,7 @@ internal fun AgxViewModel.performNewConversation() {
             swarmSnapshot = null,
             isSwarmStripDismissed = false,
             answeredAskMessageIds = persistentSetOf(),
+            isSessionLoading = false,
         )
         next.copy(runningSessionIds = computeRunningSessionIds(next))
     }
@@ -342,12 +346,14 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
     isAwaitingNewSession = false
     discardedSessionIdBeforeNew = null
     saveActiveSessionSnapshot(current)
+    persistActiveSessionCache(current)
     pendingRestoreSessionId = null
+    pendingResumeSessionId = null
     persistActiveSessionId(session.sessionId)
     val cached = sessionSnapshots[session.sessionId]
-    val reuseLiveOrCompleted = cached != null && (cached.turnState.isActive || cached.completedInBackground)
+    val reuseRamSnapshot = cached != null && cached.messages.isNotEmpty()
     _uiState.update {
-        val next = if (reuseLiveOrCompleted && cached != null) {
+        val next = if (reuseRamSnapshot && cached != null) {
             it.copy(
                 activeSessionId = session.sessionId,
                 sessionTitle = session.title.ifBlank { cached.sessionTitle },
@@ -358,6 +364,7 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
                 pendingPermission = cached.pendingPermission,
                 swarmSnapshot = null,
                 isSwarmStripDismissed = false,
+                isSessionLoading = false,
             )
         } else {
             it.copy(
@@ -370,9 +377,10 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
                 contextUsage = ContextUsage(),
                 swarmSnapshot = null,
                 isSwarmStripDismissed = false,
+                isSessionLoading = true,
             )
         }
-        if (reuseLiveOrCompleted && cached != null) {
+        if (reuseRamSnapshot && cached != null && cached.completedInBackground) {
             sessionSnapshots[session.sessionId] = cached.copy(completedInBackground = false)
         }
         next.copy(runningSessionIds = computeRunningSessionIds(next))
@@ -380,29 +388,67 @@ internal fun AgxViewModel.performSelectSession(session: SessionSummary) {
     viewModelScope.launch {
         refreshSwarmInternal(session.sessionId)
     }
-    if (!reuseLiveOrCompleted) {
-        val lockedModel = if (userLockedModel) {
-            current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
-        } else {
-            null
+    val lockedModel = if (userLockedModel) {
+        current.selectedModel?.id ?: current.selectedModelId.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val lockedEffort = if (userLockedModel) {
+        resolveOutgoingEffort(
+            model = current.selectedModel,
+            modelId = lockedModel,
+            requestedEffort = current.selectedEffort,
+            models = current.models,
+        )
+    } else {
+        null
+    }
+    if (reuseRamSnapshot) {
+        if (cached?.turnState?.isActive != true) {
+            viewModelScope.launch {
+                bridgeClient.resumeSession(
+                    sessionId = session.sessionId,
+                    cwd = session.cwd.takeIf { it.isNotBlank() },
+                    modelId = lockedModel,
+                    effort = lockedEffort,
+                )
+            }
         }
-        val lockedEffort = if (userLockedModel) {
-            resolveOutgoingEffort(
-                model = current.selectedModel,
-                modelId = lockedModel,
-                requestedEffort = current.selectedEffort,
-                models = current.models,
-            )
-        } else {
-            null
-        }
+    } else {
         viewModelScope.launch {
-            bridgeClient.loadSession(
-                sessionId = session.sessionId,
-                cwd = session.cwd.takeIf { it.isNotBlank() },
-                modelId = lockedModel,
-                effort = lockedEffort,
-            )
+            val diskCached = withContext(Dispatchers.IO) {
+                SessionCacheStore.read(getApplication(), session.sessionId)
+            }
+            if (diskCached != null && diskCached.messages.isNotEmpty() && _uiState.value.activeSessionId == session.sessionId) {
+                _uiState.update { state ->
+                    if (state.activeSessionId != session.sessionId) {
+                        state
+                    } else {
+                        val next = state.copy(
+                            sessionTitle = session.title.ifBlank { diskCached.title.ifBlank { state.sessionTitle } },
+                            messages = diskCached.messages,
+                            contextUsage = mergeContextUsage(state.contextUsage, diskCached.contextUsage),
+                            isSessionLoading = false,
+                        )
+                        saveActiveSessionSnapshot(next)
+                        next
+                    }
+                }
+                bridgeClient.resumeSession(
+                    sessionId = session.sessionId,
+                    cwd = session.cwd.takeIf { it.isNotBlank() },
+                    modelId = lockedModel,
+                    effort = lockedEffort,
+                )
+            } else {
+                restoreSessionFast(
+                    sessionId = session.sessionId,
+                    cwd = session.cwd.takeIf { it.isNotBlank() },
+                    modelId = lockedModel,
+                    effort = lockedEffort,
+                    preferResumeOnly = false,
+                )
+            }
         }
     }
 }
@@ -506,6 +552,9 @@ internal fun AgxViewModel.performDeleteSession(session: SessionSummary) {
     pendingQueuedPrompts.clear()
     cancelRequestedForActiveTurn = false
     sessionSnapshots.remove(session.sessionId)
+    viewModelScope.launch(Dispatchers.IO) {
+        SessionCacheStore.remove(getApplication(), session.sessionId)
+    }
     val wasActive = _uiState.value.activeSessionId == session.sessionId
     if (wasActive) {
         pendingRestoreSessionId = null

@@ -4,11 +4,13 @@ import dev.antigravityx.model.AgentMode
 import dev.antigravityx.model.AuthLoginResponse
 import dev.antigravityx.model.AuthSubmitResponse
 import dev.antigravityx.model.BridgeEvent
+import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.DEFAULT_MAX_CONTEXT_TOKENS
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.HealthStatus
 import dev.antigravityx.model.ImageAttachment
+import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.ModelsResponseDto
 import dev.antigravityx.model.OrchestratorConfig
@@ -579,6 +581,65 @@ object BridgeProtocol {
             outputTokens = output,
             totalTokens = total,
             maxTokens = max,
+        )
+    }
+
+    data class SessionHistoryResult(
+        val sessionId: String,
+        val found: Boolean,
+        val mtimeMs: Long,
+        val messages: ImmutableList<ChatMessage>,
+        val usage: ContextUsage?,
+    )
+
+    fun parseSessionHistory(rawJson: String): SessionHistoryResult {
+        val root = json.parseToJsonElement(rawJson).jsonObject
+        val sid = root.stringOf("sessionId").orEmpty()
+        val found = root.boolOf("found") ?: false
+        val mtimeMs = root.longOf("mtimeMs") ?: 0L
+        val usageObj = root["usage"] as? JsonObject
+        val usage = usageObj?.let(::parseContextUsage)
+        val rawArr = root["messages"] as? JsonArray ?: JsonArray(emptyList())
+        val messages = rawArr.mapNotNull { elem ->
+            val obj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = obj.stringOf("id") ?: return@mapNotNull null
+            val role = when (obj.stringOf("role")?.lowercase()) {
+                "user" -> MessageRole.USER
+                "system" -> MessageRole.SYSTEM
+                else -> MessageRole.ASSISTANT
+            }
+            val rawTools = obj["toolCalls"] as? JsonArray
+            val tools = rawTools?.mapNotNull { tElem ->
+                val tObj = runCatching { tElem.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val callId = tObj.stringOf("callId") ?: return@mapNotNull null
+                ToolCallItem(
+                    callId = callId,
+                    name = tObj.stringOf("name") ?: "tool",
+                    title = tObj.stringOf("title").orEmpty(),
+                    argumentsSummary = tObj.stringOf("argumentsSummary").orEmpty(),
+                    output = tObj.stringOf("output").orEmpty(),
+                    diff = tObj.stringOf("diff"),
+                    status = ToolCallStatus.fromWireValue(tObj.stringOf("status")),
+                    isError = tObj.boolOf("isError") ?: false,
+                )
+            }?.toImmutableList() ?: persistentListOf()
+            ChatMessage(
+                id = id,
+                role = role,
+                text = obj.stringOf("text").orEmpty(),
+                thought = obj.stringOf("thought").orEmpty(),
+                isThoughtComplete = true,
+                toolCalls = tools,
+                timestampMs = obj.longOf("timestampMs") ?: 0L,
+                isStreaming = false,
+            )
+        }.toImmutableList()
+        return SessionHistoryResult(
+            sessionId = sid,
+            found = found,
+            mtimeMs = mtimeMs,
+            messages = messages,
+            usage = usage,
         )
     }
 
