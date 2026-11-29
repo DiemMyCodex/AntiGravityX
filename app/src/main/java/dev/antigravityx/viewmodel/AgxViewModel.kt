@@ -148,6 +148,12 @@ class AgxViewModel(
     internal var lastSessionHistoryFetchMs: Long = 0L
 
     @Volatile
+    internal var lastAttachDispatchSessionId: String = ""
+
+    @Volatile
+    internal var lastAttachDispatchAtMs: Long = 0L
+
+    @Volatile
     internal var isAwaitingNewSession: Boolean = false
 
     @Volatile
@@ -281,6 +287,36 @@ class AgxViewModel(
         }
     }
 
+    internal suspend fun attachSessionDeduped(
+        sessionId: String,
+        replay: Boolean,
+        cwd: String?,
+        modelId: String?,
+        effort: EffortLevel?,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!replay && lastAttachDispatchSessionId == sessionId && now - lastAttachDispatchAtMs < 2_500L) {
+            return
+        }
+        lastAttachDispatchSessionId = sessionId
+        lastAttachDispatchAtMs = now
+        if (replay) {
+            bridgeClient.loadSession(
+                sessionId = sessionId,
+                cwd = cwd,
+                modelId = modelId,
+                effort = effort,
+            )
+        } else {
+            bridgeClient.resumeSession(
+                sessionId = sessionId,
+                cwd = cwd,
+                modelId = modelId,
+                effort = effort,
+            )
+        }
+    }
+
     internal suspend fun restoreSessionFast(
         sessionId: String,
         cwd: String?,
@@ -289,8 +325,9 @@ class AgxViewModel(
         preferResumeOnly: Boolean = false,
     ) {
         if (preferResumeOnly) {
-            bridgeClient.resumeSession(
+            attachSessionDeduped(
                 sessionId = sessionId,
+                replay = false,
                 cwd = cwd,
                 modelId = modelId,
                 effort = effort,

@@ -72,6 +72,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +113,8 @@ internal fun ChatTimeline(
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = AgxTheme.reducedMotion
+    val density = LocalDensity.current
+    val scrollBottomThresholdPx = with(density) { 12.dp.roundToPx() }
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -135,8 +138,24 @@ internal fun ChatTimeline(
         }
     }
 
-    val showScrollToBottom by remember(listState) {
-        derivedStateOf { listState.canScrollForward }
+    val showScrollToBottom by remember(listState, scrollBottomThresholdPx) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            if (info.totalItemsCount == 0) {
+                false
+            } else {
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+                when {
+                    lastVisible == null -> listState.canScrollForward
+                    lastVisible.index < info.totalItemsCount - 1 -> true
+                    else -> {
+                        val contentEndPx = info.viewportEndOffset - info.afterContentPadding
+                        val hiddenBelowContentPx = (lastVisible.offset + lastVisible.size) - contentEndPx
+                        hiddenBelowContentPx > scrollBottomThresholdPx && listState.canScrollForward
+                    }
+                }
+            }
+        }
     }
 
     val smartScrollNestedConnection = remember(listState) {

@@ -156,6 +156,16 @@ export function createWsCommandHandler({
             broadcast(buildStateSync());
             break;
           }
+          if (inFlightSessionAttach.has(requestedId)) {
+            try {
+              await inFlightSessionAttach.get(requestedId);
+              if (state.sessionId === requestedId) {
+                broadcast(buildStateSync());
+                break;
+              }
+            } catch {
+            }
+          }
           state.currentMessageId = '';
           const attachPromise = (async () => {
             let res;

@@ -16,8 +16,8 @@ android {
         minSdk = 31
         // targetSdk 28 is required for SELinux untrusted_app_27 app_data_file execute/mmap in PRoot (matching NeoTerm)
         targetSdk = 28
-        versionCode = 30
-        versionName = "0.5.10"
+        versionCode = 31
+        versionName = "0.5.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -166,21 +166,13 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     null
                 }
                 viewModelScope.launch {
-                    if (shouldReplay) {
-                        bridgeClient.loadSession(
-                            sessionId = rebindId,
-                            cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
-                            modelId = lockedModel,
-                            effort = lockedEffort,
-                        )
-                    } else {
-                        bridgeClient.resumeSession(
-                            sessionId = rebindId,
-                            cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
-                            modelId = lockedModel,
-                            effort = lockedEffort,
-                        )
-                    }
+                    attachSessionDeduped(
+                        sessionId = rebindId,
+                        replay = shouldReplay,
+                        cwd = current.workspaceCwd.takeIf { it.isNotBlank() },
+                        modelId = lockedModel,
+                        effort = lockedEffort,
+                    )
                 }
             }
             if (!event.authenticated && !(isManualOAuthPending && _uiState.value.connectionState is ConnectionState.AuthRequired)) {
@@ -737,10 +729,25 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
                     }
                 }
             } else {
-                _uiState.update { it.copy(isSessionLoading = false) }
-                val wasTurnActive = _uiState.value.turnState.isActive
-                markActiveAssistantError(safeMsg)
-                if (isAppInBackground && wasTurnActive) {
+                val snapshot = _uiState.value
+                val wasTurnActive = snapshot.turnState.isActive
+                val isTransientLoadClose = !wasTurnActive &&
+                    snapshot.messages.isNotEmpty() &&
+                    safeMsg.contains("was closed while loading", ignoreCase = true)
+                _uiState.update {
+                    if (isTransientLoadClose) {
+                        it.copy(
+                            isSessionLoading = false,
+                            statusNotice = "Session busy or closed on another client; showing cached history.",
+                        )
+                    } else {
+                        it.copy(isSessionLoading = false)
+                    }
+                }
+                if (!isTransientLoadClose) {
+                    markActiveAssistantError(safeMsg)
+                }
+                if (!isTransientLoadClose && isAppInBackground && wasTurnActive) {
                     val current = _uiState.value
                     ResponseNotificationHelper.notifyResponseReady(
                         context = getApplication<Application>(),

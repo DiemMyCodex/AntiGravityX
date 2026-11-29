@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.data.ThoughtTranslator
 import dev.antigravityx.model.ChatMessage
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.AskQuestionAnsweredCard
 import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaWaveLoader
@@ -432,12 +433,30 @@ private fun StreamingTextLeaf(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
 
     if (text.isEmpty() && isStreaming) {
         AgxThinkingBanner(
             reducedMotion = reducedMotion,
             colors = colors,
         )
+        return
+    }
+
+    if (isClaudeDark) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.xs),
+        ) {
+            SelectionContainer {
+                MarkdownText(
+                    text = text,
+                    isError = isError,
+                    isStreaming = isStreaming,
+                )
+            }
+        }
         return
     }
 

@@ -895,4 +895,61 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       await bridge.stop();
     }
   });
+
+  test('coalesces concurrent session.resume requests onto one in-flight ACP attach', async () => {
+    const token = generateSessionToken();
+    let resumeCalls = 0;
+    class StubAttachAcpClient extends EventEmitter {
+      getStatus() {
+        return { running: true, initialized: true, sleeping: false, pid: 101 };
+      }
+      getPendingPermissions() {
+        return [];
+      }
+      async ensureStarted() {}
+      async sessionResume({ sessionId }) {
+        resumeCalls += 1;
+        await new Promise((r) => setTimeout(r, 80));
+        return { sessionId, models: [], configOptions: [] };
+      }
+      async sessionList() {
+        return { sessions: [] };
+      }
+      async close() {}
+    }
+
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient: new StubAttachAcpClient(),
+      watchExternal: false,
+      warmOnStart: false,
+      fetchModelsFn: async () => [],
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.resume', sessionId: 'sess-concurrent' });
+      ws.sendJson({ type: 'session.resume', sessionId: 'sess-concurrent' });
+
+      const deadline = Date.now() + 2_000;
+      let syncCount = 0;
+      while (syncCount < 2 && Date.now() < deadline) {
+        const msg = await ws.nextMessage();
+        if (msg.type === 'state.sync' && msg.sessionId === 'sess-concurrent') {
+          syncCount += 1;
+        }
+      }
+
+      assert.equal(resumeCalls, 1);
+      assert.equal(syncCount, 2);
+      ws.close();
+    } finally {
+      await bridge.stop();
+    }
+  });
 });
