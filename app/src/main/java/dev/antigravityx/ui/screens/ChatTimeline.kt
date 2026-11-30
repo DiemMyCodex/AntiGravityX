@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -115,7 +116,10 @@ internal fun ChatTimeline(
     val reducedMotion = AgxTheme.reducedMotion
     val density = LocalDensity.current
     val scrollBottomThresholdPx = with(density) { 40.dp.roundToPx() }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = messages.lastIndex.coerceAtLeast(0),
+        initialFirstVisibleItemScrollOffset = if (messages.isNotEmpty()) 1_000_000 else 0,
+    )
     val lastMessage = messages.lastOrNull()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
 
@@ -143,6 +147,7 @@ internal fun ChatTimeline(
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()
             shouldShowScrollToBottom(
+                userPinnedToBottom = userPinnedToBottom,
                 totalItemsCount = info.totalItemsCount,
                 lastVisibleIndex = lastVisible?.index,
                 lastVisibleBottomPx = lastVisible?.let { it.offset + it.size },
@@ -202,11 +207,11 @@ internal fun ChatTimeline(
             userPinnedToBottom = true
             isProgrammaticScroll = true
             try {
-                if (reducedMotion) {
-                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                } else {
-                    listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                }
+                scrollToExactBottom(
+                    listState = listState,
+                    lastIndex = messages.lastIndex,
+                    animate = !reducedMotion,
+                )
             } finally {
                 isProgrammaticScroll = false
                 userPinnedToBottom = true
@@ -227,7 +232,11 @@ internal fun ChatTimeline(
         if (messages.isNotEmpty() && pendingSessionScroll && userPinnedToBottom && !isUserDragging) {
             isProgrammaticScroll = true
             try {
-                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                scrollToExactBottom(
+                    listState = listState,
+                    lastIndex = messages.lastIndex,
+                    animate = false,
+                )
             } finally {
                 isProgrammaticScroll = false
                 pendingSessionScroll = false
@@ -241,7 +250,11 @@ internal fun ChatTimeline(
             if (messages.isNotEmpty()) {
                 isProgrammaticScroll = true
                 try {
-                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                    scrollToExactBottom(
+                        listState = listState,
+                        lastIndex = messages.lastIndex,
+                        animate = false,
+                    )
                 } finally {
                     isProgrammaticScroll = false
                 }
@@ -256,7 +269,11 @@ internal fun ChatTimeline(
             if (userPinnedToBottom && !isUserDragging && !listState.isScrollInProgress && (shrunk || imeBottomPx > 0)) {
                 isProgrammaticScroll = true
                 try {
-                    listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                    scrollToExactBottom(
+                        listState = listState,
+                        lastIndex = messages.lastIndex,
+                        animate = false,
+                    )
                 } finally {
                     isProgrammaticScroll = false
                 }
@@ -279,7 +296,11 @@ internal fun ChatTimeline(
         if (messages.isNotEmpty() && userPinnedToBottom && !isUserDragging && !listState.isScrollInProgress) {
             isProgrammaticScroll = true
             try {
-                listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                scrollToExactBottom(
+                    listState = listState,
+                    lastIndex = messages.lastIndex,
+                    animate = false,
+                )
             } finally {
                 isProgrammaticScroll = false
             }
@@ -313,7 +334,11 @@ internal fun ChatTimeline(
             ) {
                 isProgrammaticScroll = true
                 try {
-                    listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
+                    scrollToExactBottom(
+                        listState = listState,
+                        lastIndex = totalCount - 1,
+                        animate = false,
+                    )
                 } finally {
                     isProgrammaticScroll = false
                 }
@@ -791,7 +816,25 @@ internal fun SystemMessageNotice(
     }
 }
 
+private suspend fun scrollToExactBottom(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    lastIndex: Int,
+    animate: Boolean,
+) {
+    if (lastIndex < 0) return
+    val targetOffset = 1_000_000
+    if (animate) {
+        listState.animateScrollToItem(lastIndex, targetOffset)
+    } else {
+        listState.scrollToItem(lastIndex, targetOffset)
+    }
+    if (listState.canScrollForward) {
+        listState.scrollBy(1_000_000f)
+    }
+}
+
 internal fun shouldShowScrollToBottom(
+    userPinnedToBottom: Boolean,
     totalItemsCount: Int,
     lastVisibleIndex: Int?,
     lastVisibleBottomPx: Int?,
@@ -800,7 +843,7 @@ internal fun shouldShowScrollToBottom(
     canScrollForward: Boolean,
     thresholdPx: Int,
 ): Boolean {
-    if (totalItemsCount <= 0) return false
+    if (userPinnedToBottom || totalItemsCount <= 0) return false
     if (lastVisibleIndex == null || lastVisibleBottomPx == null) return canScrollForward
     if (lastVisibleIndex < totalItemsCount - 1) return true
     if (!canScrollForward) return false

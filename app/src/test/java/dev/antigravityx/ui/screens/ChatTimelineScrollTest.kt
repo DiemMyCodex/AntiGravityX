@@ -10,6 +10,19 @@ class ChatTimelineScrollTest {
     fun shouldShowScrollToBottom_hidesWhenPinnedOrWithinBottomCushion() {
         assertFalse(
             shouldShowScrollToBottom(
+                userPinnedToBottom = true,
+                totalItemsCount = 10,
+                lastVisibleIndex = 9,
+                lastVisibleBottomPx = 1900,
+                viewportEndOffsetPx = 2000,
+                afterContentPaddingPx = 420,
+                canScrollForward = true,
+                thresholdPx = 120,
+            ),
+        )
+        assertFalse(
+            shouldShowScrollToBottom(
+                userPinnedToBottom = false,
                 totalItemsCount = 0,
                 lastVisibleIndex = null,
                 lastVisibleBottomPx = null,
@@ -21,6 +34,7 @@ class ChatTimelineScrollTest {
         )
         assertFalse(
             shouldShowScrollToBottom(
+                userPinnedToBottom = false,
                 totalItemsCount = 10,
                 lastVisibleIndex = 9,
                 lastVisibleBottomPx = 1660,
@@ -32,6 +46,7 @@ class ChatTimelineScrollTest {
         )
         assertFalse(
             shouldShowScrollToBottom(
+                userPinnedToBottom = false,
                 totalItemsCount = 10,
                 lastVisibleIndex = 9,
                 lastVisibleBottomPx = 1900,
@@ -44,9 +59,10 @@ class ChatTimelineScrollTest {
     }
 
     @Test
-    fun shouldShowScrollToBottom_showsWhenEarlierItemOrLastMessageOccluded() {
+    fun shouldShowScrollToBottom_showsWhenUnpinnedAndEarlierItemOrLastMessageOccluded() {
         assertTrue(
             shouldShowScrollToBottom(
+                userPinnedToBottom = false,
                 totalItemsCount = 10,
                 lastVisibleIndex = 8,
                 lastVisibleBottomPx = 1900,
@@ -58,6 +74,7 @@ class ChatTimelineScrollTest {
         )
         assertTrue(
             shouldShowScrollToBottom(
+                userPinnedToBottom = false,
                 totalItemsCount = 10,
                 lastVisibleIndex = 9,
                 lastVisibleBottomPx = 1820,
