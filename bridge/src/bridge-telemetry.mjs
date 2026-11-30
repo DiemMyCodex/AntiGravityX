@@ -78,6 +78,9 @@ export function createBridgeTelemetry({
 }) {
   const initialDiskModels = readModelsDiskCache(modelsCachePath);
   let modelsCache = initialDiskModels?.models ?? null;
+  if (Array.isArray(modelsCache) && modelsCache.length > 0) {
+    state.models = modelsCache;
+  }
   let modelsCacheExpiresAt = initialDiskModels
     ? Math.min(initialDiskModels.updatedAtMs + MODELS_CACHE_TTL_MS, Date.now() + MODELS_CACHE_TTL_MS)
     : 0;
@@ -242,6 +245,7 @@ export function createBridgeTelemetry({
       const mapped = normalizeModelEntries(rawModels);
       if (mapped.length > 0) {
         modelsCache = mapped;
+        state.models = mapped;
         modelsCacheExpiresAt = Date.now() + MODELS_CACHE_TTL_MS;
         writeModelsDiskCache(modelsCachePath, mapped);
         if (broadcastChanges && JSON.stringify(mapped) !== previousJson) {

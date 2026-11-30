@@ -645,29 +645,76 @@ class AgxViewModel(
         }
     }
 
-    fun updateOrchestratorConfig(planner: String, executor: String) {
+    fun selectOrchestratorPreset(preset: ModelInfo, planner: String, executor: String) {
         val cleanPlanner = planner.trim()
         val cleanExecutor = executor.trim()
-        if (cleanPlanner.isEmpty() && cleanExecutor.isEmpty()) return
+        val current = _uiState.value.orchestratorConfig
+        val nextConfig = OrchestratorConfig(
+            planner = cleanPlanner.ifEmpty { current.planner },
+            executor = cleanExecutor.ifEmpty { current.executor },
+        )
+        userLockedModel = true
+        lockedTargetEffort = null
+        configLockExpiresAtMs = System.currentTimeMillis() + CONFIG_SYNC_LOCK_MS
+        persistSelectedModel(modelId = preset.id, effort = null)
+        _uiState.update {
+            it.copy(
+                selectedModelId = preset.id,
+                orchestratorConfig = nextConfig,
+            )
+        }
+        viewModelScope.launch {
+            bridgeClient.updateSessionConfig(
+                sessionId = _uiState.value.activeSessionId,
+                modelId = preset.id,
+                effort = null,
+                mode = null,
+                orchestrator = nextConfig,
+            )
+        }
+    }
+
+    fun updateOrchestratorConfig(planner: String, executor: String) =
+        updateOrchestratorConfig(planner = planner, executor = executor, targetModelId = null)
+
+    fun updateOrchestratorConfig(planner: String, executor: String, targetModelId: String?) {
+        val cleanPlanner = planner.trim()
+        val cleanExecutor = executor.trim()
+        val cleanTargetModelId = targetModelId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPlanner.isEmpty() && cleanExecutor.isEmpty() && cleanTargetModelId == null) return
         val nextConfig = OrchestratorConfig(
             planner = cleanPlanner.ifEmpty { _uiState.value.orchestratorConfig.planner },
             executor = cleanExecutor.ifEmpty { _uiState.value.orchestratorConfig.executor },
         )
-        _uiState.update { it.copy(orchestratorConfig = nextConfig) }
+        configLockExpiresAtMs = System.currentTimeMillis() + CONFIG_SYNC_LOCK_MS
+        if (cleanTargetModelId != null) {
+            userLockedModel = true
+            lockedTargetEffort = null
+            persistSelectedModel(modelId = cleanTargetModelId, effort = null)
+        }
+        _uiState.update {
+            it.copy(
+                orchestratorConfig = nextConfig,
+                selectedModelId = cleanTargetModelId ?: it.selectedModelId,
+            )
+        }
         val currentState = _uiState.value
         val activeModel = currentState.selectedModel
+        val effectiveModelId = cleanTargetModelId
+            ?: activeModel?.id
+            ?: currentState.selectedModelId.takeIf { it.isNotBlank() }
         val outgoingEffort = resolveOutgoingEffort(
             model = activeModel,
-            modelId = activeModel?.id ?: currentState.selectedModelId,
+            modelId = effectiveModelId,
             requestedEffort = currentState.selectedEffort,
             models = currentState.models,
         )
         viewModelScope.launch {
             bridgeClient.updateSessionConfig(
                 sessionId = currentState.activeSessionId,
-                modelId = activeModel?.id,
+                modelId = effectiveModelId,
                 effort = outgoingEffort,
-                mode = currentState.agentMode,
+                mode = null,
                 orchestrator = nextConfig,
             )
         }

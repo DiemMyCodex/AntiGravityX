@@ -75,58 +75,35 @@ function resolvePresetDefaultFamily(modelId) {
   return '';
 }
 
-export function resolveOrchestratorAcpTarget(modelId, orchestrator, configOptions = [], models = []) {
-  const rawModelId = String(modelId ?? '').trim();
-  if (!rawModelId || !/orchestrator/i.test(rawModelId)) return null;
-
-  const presetValue = resolveAcpModelValue(rawModelId, configOptions);
-  const rawPlanner = typeof orchestrator?.planner === 'string' ? orchestrator.planner.trim() : '';
-  if (!rawPlanner) {
-    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+function parseOrchestratorRoleText(rawSpec) {
+  const trimmed = String(rawSpec ?? '').trim();
+  if (!trimmed) {
+    return { baseSpec: '', effortRaw: '', specExact: '', specKey: '' };
   }
-
-  let baseSpec = rawPlanner;
+  let baseSpec = trimmed;
   let effortRaw = '';
-  const parenMatch = rawPlanner.match(PLANNER_EFFORT_PAREN_REGEX);
+  const parenMatch = trimmed.match(PLANNER_EFFORT_PAREN_REGEX);
   if (parenMatch) {
     effortRaw = parenMatch[1].toLowerCase();
-    baseSpec = rawPlanner.slice(0, parenMatch.index).trim();
+    baseSpec = trimmed.slice(0, parenMatch.index).trim();
   } else {
-    const idSuffixMatch = rawPlanner.match(EFFORT_SUFFIX_REGEX);
+    const idSuffixMatch = trimmed.match(EFFORT_SUFFIX_REGEX);
     if (idSuffixMatch) {
       effortRaw = idSuffixMatch[1].toLowerCase();
-      baseSpec = rawPlanner.slice(0, idSuffixMatch.index).trim();
+      baseSpec = trimmed.slice(0, idSuffixMatch.index).trim();
     }
   }
+  return {
+    baseSpec,
+    effortRaw,
+    specExact: baseSpec.toLowerCase(),
+    specKey: normalizeModelLookupKey(baseSpec),
+  };
+}
 
-  if (!baseSpec) {
-    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
-  }
-
-  const specExact = baseSpec.toLowerCase();
-  const specKey = normalizeModelLookupKey(baseSpec);
-
-  const modelOpt = Array.isArray(configOptions)
-    ? configOptions.find((o) => o && (o.id === 'model' || o.category === 'model'))
-    : null;
-  const rawOptions = Array.isArray(modelOpt?.options) ? modelOpt.options : [];
-  const optionEntries = rawOptions
-    .map((o) => {
-      if (!o || typeof o !== 'object') return null;
-      const value = String(o.value ?? o.id ?? '').trim();
-      if (!value) return null;
-      const name = String(o.name ?? o.label ?? '').trim();
-      return {
-        value,
-        name,
-        valueExact: value.toLowerCase(),
-        nameExact: name.toLowerCase(),
-        valueKey: normalizeModelLookupKey(value),
-        nameKey: normalizeModelLookupKey(name),
-      };
-    })
-    .filter(Boolean);
-
+function matchRoleModelValue(parsed, optionEntries, models = []) {
+  if (!parsed?.baseSpec) return '';
+  const { specExact, specKey } = parsed;
   let matchedModelValue = '';
   if (optionEntries.length > 0) {
     const exactOpt = optionEntries.find(
@@ -214,13 +191,65 @@ export function resolveOrchestratorAcpTarget(modelId, orchestrator, configOption
     matchedModelValue = specKey;
   }
 
-  if (!matchedModelValue) {
+  return matchedModelValue;
+}
+
+function resolveNativePresetForFamily(matchedModelValue, optionEntries, models = []) {
+  const key = normalizeModelLookupKey(matchedModelValue);
+  let targetPreset = '';
+  if (key === 'gemini-4-neon') targetPreset = 'gemini-pro-orchestrator-neon';
+  else if (key === 'gemini-4-carbon') targetPreset = 'gemini-pro-orchestrator';
+  else if (key === 'gemini-4-argon') targetPreset = 'gemini-pro-orchestrator-argon';
+  if (!targetPreset) return '';
+
+  const targetLower = targetPreset.toLowerCase();
+  if (optionEntries.some((e) => e.valueExact === targetLower)) {
+    return targetPreset;
+  }
+  if (Array.isArray(models) && models.some((m) => String(m?.id ?? '').trim().toLowerCase() === targetLower)) {
+    return targetPreset;
+  }
+  return '';
+}
+
+export function resolveOrchestratorAcpTarget(modelId, orchestrator, configOptions = [], models = []) {
+  const rawModelId = String(modelId ?? '').trim();
+  if (!rawModelId || !/orchestrator/i.test(rawModelId)) return null;
+
+  const presetValue = resolveAcpModelValue(rawModelId, configOptions);
+  const rawPlanner = typeof orchestrator?.planner === 'string' ? orchestrator.planner.trim() : '';
+  if (!rawPlanner) {
     return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
   }
 
-  const defaultFamily = resolvePresetDefaultFamily(rawModelId);
-  const matchedKey = normalizeModelLookupKey(matchedModelValue);
-  if (defaultFamily && (matchedModelValue.toLowerCase() === defaultFamily || matchedKey === defaultFamily)) {
+  const plannerParsed = parseOrchestratorRoleText(rawPlanner);
+  if (!plannerParsed.baseSpec) {
+    return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+  }
+
+  const modelOpt = Array.isArray(configOptions)
+    ? configOptions.find((o) => o && (o.id === 'model' || o.category === 'model'))
+    : null;
+  const rawOptions = Array.isArray(modelOpt?.options) ? modelOpt.options : [];
+  const optionEntries = rawOptions
+    .map((o) => {
+      if (!o || typeof o !== 'object') return null;
+      const value = String(o.value ?? o.id ?? '').trim();
+      if (!value) return null;
+      const name = String(o.name ?? o.label ?? '').trim();
+      return {
+        value,
+        name,
+        valueExact: value.toLowerCase(),
+        nameExact: name.toLowerCase(),
+        valueKey: normalizeModelLookupKey(value),
+        nameKey: normalizeModelLookupKey(name),
+      };
+    })
+    .filter(Boolean);
+
+  const matchedModelValue = matchRoleModelValue(plannerParsed, optionEntries, models);
+  if (!matchedModelValue) {
     return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
   }
 
@@ -228,15 +257,36 @@ export function resolveOrchestratorAcpTarget(modelId, orchestrator, configOption
     return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
   }
 
-  let effortValue = effortRaw;
-  if (effortRaw && Array.isArray(configOptions) && configOptions.length > 0) {
+  const rawExecutor = typeof orchestrator?.executor === 'string' ? orchestrator.executor.trim() : '';
+  const executorParsed = rawExecutor ? parseOrchestratorRoleText(rawExecutor) : null;
+  const matchedExecutorValue = executorParsed?.baseSpec
+    ? matchRoleModelValue(executorParsed, optionEntries, models)
+    : '';
+  const isSameModelAndEffort = Boolean(matchedExecutorValue) &&
+    normalizeModelLookupKey(matchedModelValue) === normalizeModelLookupKey(matchedExecutorValue) &&
+    (plannerParsed.effortRaw || '') === (executorParsed.effortRaw || '');
+
+  if (!isSameModelAndEffort) {
+    const defaultFamily = resolvePresetDefaultFamily(rawModelId);
+    const matchedKey = normalizeModelLookupKey(matchedModelValue);
+    if (defaultFamily && (matchedModelValue.toLowerCase() === defaultFamily || matchedKey === defaultFamily)) {
+      return { modelValue: presetValue, effortValue: '', routedFromOrchestrator: false };
+    }
+    const nativePreset = resolveNativePresetForFamily(matchedModelValue, optionEntries, models);
+    if (nativePreset) {
+      return { modelValue: nativePreset, effortValue: '', routedFromOrchestrator: false };
+    }
+  }
+
+  let effortValue = plannerParsed.effortRaw;
+  if (plannerParsed.effortRaw && Array.isArray(configOptions) && configOptions.length > 0) {
     const extracted = extractConfigFromOptions(configOptions);
     const hasThoughtOpt = configOptions.some(
       (o) => o && (o.id === 'thought_level' || o.category === 'thought_level'),
     );
     const currentOptModel = extracted.modelId ? resolveAcpModelValue(extracted.modelId, configOptions) : '';
     if (hasThoughtOpt && currentOptModel === matchedModelValue) {
-      effortValue = resolveAcpEffortValue(effortRaw, configOptions);
+      effortValue = resolveAcpEffortValue(plannerParsed.effortRaw, configOptions);
     }
   }
 

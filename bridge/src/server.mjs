@@ -143,6 +143,7 @@ export function createBridgeServer(options = {}) {
     effort: 'medium',
     mode: 'default',
     orchestrator: readOrchestratorSettings(agyHomeDir),
+    models: [],
     authenticated: false,
     agyVersion: '',
     protocolVersion: 1,

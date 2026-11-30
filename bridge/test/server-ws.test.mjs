@@ -1,6 +1,7 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { AcpClient } from '../src/acp-client.mjs';
@@ -688,6 +689,45 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
         routedFromOrchestrator: true,
       },
     );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Gemini 4 Carbon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Neon (High)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-4-neon',
+        effortValue: 'high',
+        routedFromOrchestrator: true,
+      },
+    );
+
+    assert.deepEqual(
+      resolveOrchestratorAcpTarget(
+        'gemini-pro-orchestrator-neon',
+        { planner: 'Gemini 4 Neon (XHigh)', executor: 'Gemini 4 Neon (Low)' },
+        orchConfigOptsWithoutThought,
+      ),
+      {
+        modelValue: 'gemini-pro-orchestrator-neon',
+        effortValue: '',
+        routedFromOrchestrator: false,
+      },
+    );
   });
 
   test('routes Orchestrator Neon with Claude Opus 5.5 (High) planner to real ACP model/effort while preserving orchestrator state.sync', async () => {
@@ -757,6 +797,10 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       assert.equal(liveEvts[0].type, 'config.updated');
       assert.equal(liveEvts[0].modelId, 'gemini-pro-orchestrator-neon');
       assert.equal(liveEvts[0].effort, 'xhigh');
+      assert.equal(
+        liveEvts[0].configOptions.find((o) => o.id === 'model')?.currentValue,
+        'gemini-pro-orchestrator-neon',
+      );
       assert.equal(bridge.getBridgeState().modelId, 'gemini-pro-orchestrator-neon');
       assert.equal(bridge.getBridgeState().effort, 'xhigh');
 
@@ -950,6 +994,109 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       ws.close();
     } finally {
       await bridge.stop();
+    }
+  });
+
+  test('populates state.models on /models fetch and serializes back-to-back orchestrator preset switches', async () => {
+    const token = generateSessionToken();
+    const agyHomeDir = path.join(env.tmpDir, `agy-orch-serial-${Date.now()}`);
+    const acpClient = new AcpClient({
+      command: process.execPath,
+      args: [env.mockAcpPath],
+      idleTimeoutMs: 60_000,
+    });
+    const catalog = [
+      { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', family: 'Orchestrator (Neon)', effort: '' },
+      { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', family: 'Orchestrator (Carbon)', effort: '' },
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', family: 'Gemini 4 Neon', effort: 'high' },
+      { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', family: 'Gemini 4 Carbon', effort: 'high' },
+      { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', family: 'Gemini 4 Hydrogen', effort: 'high' },
+    ];
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      agyHomeDir,
+      acpClient,
+      watchExternal: false,
+      warmOnStart: false,
+      fetchModelsFn: async () => catalog,
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const modelsRes = await httpRequest({
+        port,
+        urlPath: '/models',
+        headers: { 'X-AGX-Token': token },
+      });
+      assert.equal(modelsRes.statusCode, 200);
+      assert.equal(bridge.getBridgeState().models.length, catalog.length);
+
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage();
+
+      ws.sendJson({ type: 'session.new' });
+      const syncNew = await ws.nextMessage();
+      assert.equal(syncNew.sessionId, 'sess-created');
+
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'gemini-pro-orchestrator-neon',
+        orchestrator: {
+          planner: 'Gemini 4 Neon (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+      while (true) {
+        const m = await ws.nextMessage();
+        if (m.type === 'state.sync' && m.modelId === 'gemini-pro-orchestrator-neon') break;
+      }
+
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'gemini-pro-orchestrator',
+        orchestrator: {
+          planner: 'Gemini 4 Carbon (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+      ws.sendJson({
+        type: 'session.config',
+        sessionId: 'sess-created',
+        modelId: 'gemini-pro-orchestrator-neon',
+        orchestrator: {
+          planner: 'Gemini 4 Neon (High)',
+          executor: 'Gemini 4 Hydrogen (High)',
+        },
+      });
+
+      let syncCount = 0;
+      while (syncCount < 2) {
+        const m = await ws.nextMessage();
+        if (m.type === 'state.sync') syncCount += 1;
+      }
+
+      assert.equal(bridge.getBridgeState().modelId, 'gemini-pro-orchestrator-neon');
+      assert.equal(bridge.getBridgeState().orchestrator.planner, 'Gemini 4 Neon (High)');
+
+      const logs = await acpClient.sendRequest('debug/get_logs', {});
+      const modelValues = logs.configLog.filter((c) => c.configId === 'model').map((c) => c.value);
+      assert.equal(modelValues.includes('gemini-4-neon'), false);
+      assert.equal(modelValues.includes('gemini-4-carbon'), false);
+      assert.deepEqual(modelValues.slice(-3), [
+        'gemini-pro-orchestrator-neon',
+        'gemini-pro-orchestrator',
+        'gemini-pro-orchestrator-neon',
+      ]);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
+      await acpClient.close();
+      fs.rmSync(agyHomeDir, { recursive: true, force: true });
     }
   });
 });

@@ -464,7 +464,7 @@ object BridgeProtocol {
             )
         }
 
-        val resolvedModel = optModel.ifBlank { flatModel.trim() }
+        val resolvedModel = flatModel.trim().ifBlank { optModel }
         val resolvedEffortStr = optEffort?.takeIf { it.isNotBlank() } ?: flatEffort?.takeIf { it.isNotBlank() }
         val resolvedModeStr = optMode?.takeIf { it.isNotBlank() } ?: flatMode?.takeIf { it.isNotBlank() }
 

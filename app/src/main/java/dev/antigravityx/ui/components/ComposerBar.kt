@@ -76,6 +76,7 @@ import dev.antigravityx.model.ContextUsage
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
 import dev.antigravityx.model.TurnState
@@ -123,6 +124,7 @@ fun ComposerBar(
     onRefreshQuota: (() -> Unit)? = null,
     onDockHeightChanged: ((Int) -> Unit)? = null,
     isSwarmActive: Boolean = false,
+    orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -194,8 +196,8 @@ fun ComposerBar(
         }
     }
 
-    val cleanModelName = remember(selectedModel?.label, selectedModel?.id) {
-        stripEffortSuffix(selectedModel?.label?.ifBlank { selectedModel.id } ?: "Models")
+    val cleanModelName = remember(selectedModel?.label, selectedModel?.id, orchestratorConfig) {
+        formatComposerModelLabel(selectedModel, orchestratorConfig)
     }
 
     val composerBorderColor = when {

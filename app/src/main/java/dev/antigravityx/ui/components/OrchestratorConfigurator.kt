@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -55,6 +57,7 @@ import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
 import dev.antigravityx.ui.theme.AgxTheme
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -66,16 +69,25 @@ internal fun OrchestratorRoleConfigurator(
     animateSliderOnMount: Boolean,
     onSelectPreset: (ModelInfo) -> Unit,
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit,
+    onSelectPresetAtomic: ((ModelInfo, String, String) -> Unit)? = null,
+    onUpdateOrchestratorConfigWithModel: ((planner: String, executor: String, targetModelId: String?) -> Unit)? = null,
 ) {
     val colors = AgxTheme.colors
-    val initialPlanner = remember(orchestratorConfig.planner, candidateGroups) {
-        parseRoleSpec(orchestratorConfig.planner, candidateGroups, fallbackIndex = 0)
+    val haptic = LocalHapticFeedback.current
+    val initialPlanner = remember(orchestratorConfig.planner, candidateGroups, selectedModelId) {
+        parseRoleSpec(
+            orchestratorConfig.planner,
+            candidateGroups,
+            fallbackIndex = 0,
+            presetId = selectedModelId,
+        )
     }
-    val initialExecutor = remember(orchestratorConfig.executor, candidateGroups) {
+    val initialExecutor = remember(orchestratorConfig.executor, candidateGroups, selectedModelId) {
         parseRoleSpec(
             orchestratorConfig.executor,
             candidateGroups,
             fallbackIndex = if (candidateGroups.size > 1) 1 else 0,
+            presetId = selectedModelId,
         )
     }
 
@@ -83,12 +95,66 @@ internal fun OrchestratorRoleConfigurator(
     var plannerEffort by remember { mutableStateOf(initialPlanner.second) }
     var executorTitle by remember { mutableStateOf(initialExecutor.first) }
     var executorEffort by remember { mutableStateOf(initialExecutor.second) }
+    var isPlannerDragging by remember { mutableStateOf(false) }
+    var isExecutorDragging by remember { mutableStateOf(false) }
+    var pendingConfigSync by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    LaunchedEffect(initialPlanner, initialExecutor) {
+    LaunchedEffect(pendingConfigSync) {
+        if (pendingConfigSync != null) {
+            delay(1500L)
+            pendingConfigSync = null
+        }
+    }
+
+    LaunchedEffect(
+        initialPlanner,
+        initialExecutor,
+        orchestratorConfig.planner,
+        orchestratorConfig.executor,
+        isPlannerDragging,
+        isExecutorDragging,
+        pendingConfigSync,
+    ) {
+        if (isPlannerDragging || isExecutorDragging) return@LaunchedEffect
+        val pending = pendingConfigSync
+        if (pending != null) {
+            val incomingPair = orchestratorConfig.planner.trim() to orchestratorConfig.executor.trim()
+            if (incomingPair == pending) {
+                pendingConfigSync = null
+            } else {
+                return@LaunchedEffect
+            }
+        }
         plannerTitle = initialPlanner.first
         plannerEffort = initialPlanner.second
         executorTitle = initialExecutor.first
         executorEffort = initialExecutor.second
+    }
+
+    val plannerGroup = remember(plannerTitle, candidateGroups) {
+        candidateGroups.firstOrNull { it.title.equals(plannerTitle, ignoreCase = true) }
+    }
+    val executorGroup = remember(executorTitle, candidateGroups) {
+        candidateGroups.firstOrNull { it.title.equals(executorTitle, ignoreCase = true) }
+    }
+    val execStatus = remember(
+        plannerTitle,
+        plannerEffort,
+        plannerGroup,
+        executorTitle,
+        executorEffort,
+        executorGroup,
+        orchestratorGroup.models,
+    ) {
+        resolveOrchestratorExecutionStatus(
+            plannerTitle = plannerTitle,
+            plannerEffort = plannerEffort,
+            plannerGroup = plannerGroup,
+            executorTitle = executorTitle,
+            executorEffort = executorEffort,
+            executorGroup = executorGroup,
+            orchestratorModels = orchestratorGroup.models,
+        )
     }
 
     fun commitBoth(
@@ -97,9 +163,34 @@ internal fun OrchestratorRoleConfigurator(
         nextExecutorTitle: String = executorTitle,
         nextExecutorEffort: EffortLevel = executorEffort,
     ) {
-        val plannerSpec = formatRoleSpec(nextPlannerTitle, nextPlannerEffort)
-        val executorSpec = formatRoleSpec(nextExecutorTitle, nextExecutorEffort)
-        onUpdateOrchestratorConfig(plannerSpec, executorSpec)
+        val nextPlannerGroup = candidateGroups.firstOrNull { it.title.equals(nextPlannerTitle, ignoreCase = true) }
+        val nextExecutorGroup = candidateGroups.firstOrNull { it.title.equals(nextExecutorTitle, ignoreCase = true) }
+        val plannerSpec = formatRoleSpecForGroup(nextPlannerTitle, nextPlannerEffort, nextPlannerGroup)
+        val executorSpec = formatRoleSpecForGroup(nextExecutorTitle, nextExecutorEffort, nextExecutorGroup)
+        val nextStatus = resolveOrchestratorExecutionStatus(
+            plannerTitle = nextPlannerTitle,
+            plannerEffort = nextPlannerEffort,
+            plannerGroup = nextPlannerGroup,
+            executorTitle = nextExecutorTitle,
+            executorEffort = nextExecutorEffort,
+            executorGroup = nextExecutorGroup,
+            orchestratorModels = orchestratorGroup.models,
+        )
+        val targetModelId = if (
+            nextStatus.isTwoPhaseNative &&
+            nextStatus.nativePreset != null &&
+            !nextStatus.nativePreset.id.equals(selectedModelId, ignoreCase = true)
+        ) {
+            nextStatus.nativePreset.id
+        } else {
+            null
+        }
+        pendingConfigSync = plannerSpec to executorSpec
+        if (onUpdateOrchestratorConfigWithModel != null) {
+            onUpdateOrchestratorConfigWithModel(plannerSpec, executorSpec, targetModelId)
+        } else {
+            onUpdateOrchestratorConfig(plannerSpec, executorSpec)
+        }
     }
 
     Column(
@@ -119,52 +210,90 @@ internal fun OrchestratorRoleConfigurator(
             ) {
                 orchestratorGroup.models.forEach { preset ->
                     val presetName = extractOrchestratorVariantName(preset.label)
-                    val isPresetActive = preset.id.equals(selectedModelId, ignoreCase = true)
-                    OpticalPill(
-                        containerColor = if (isPresetActive) {
-                            colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)
-                        } else {
-                            colors.surfaceGlass
-                        },
-                        borderColor = if (isPresetActive) {
-                            colors.accentPrimary.copy(alpha = 0.55f)
-                        } else {
-                            colors.borderHairline
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        onClick = {
-                            if (!isPresetActive) {
-                                onSelectPreset(preset)
-                                if (candidateGroups.isNotEmpty()) {
-                                    val (presetPlannerSpec, presetExecutorSpec) =
-                                        resolveOrchestratorRoleDefaults(preset.id, candidateGroups)
-                                    val parsedPlanner = parseRoleSpec(presetPlannerSpec, candidateGroups, fallbackIndex = 0)
-                                    val parsedExecutor = parseRoleSpec(presetExecutorSpec, candidateGroups, fallbackIndex = 1)
-                                    plannerTitle = parsedPlanner.first
-                                    plannerEffort = parsedPlanner.second
-                                    executorTitle = parsedExecutor.first
-                                    executorEffort = parsedExecutor.second
-                                    commitBoth(
-                                        nextPlannerTitle = parsedPlanner.first,
-                                        nextPlannerEffort = parsedPlanner.second,
-                                        nextExecutorTitle = parsedExecutor.first,
-                                        nextExecutorEffort = parsedExecutor.second,
-                                    )
-                                }
-                            }
-                        },
+                    val isPresetActive = preset.id.equals(selectedModelId, ignoreCase = true) &&
+                        (candidateGroups.isEmpty() || execStatus.isTwoPhaseNative)
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(RoundedCornerShape(AgxRadius.pill))
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (!isPresetActive) {
+                                        if (candidateGroups.isNotEmpty()) {
+                                            val (presetPlannerSpec, presetExecutorSpec) =
+                                                resolveOrchestratorRoleDefaults(preset.id, candidateGroups)
+                                            val parsedPlanner = parseRoleSpec(
+                                                presetPlannerSpec,
+                                                candidateGroups,
+                                                fallbackIndex = 0,
+                                                presetId = preset.id,
+                                            )
+                                            val parsedExecutor = parseRoleSpec(
+                                                presetExecutorSpec,
+                                                candidateGroups,
+                                                fallbackIndex = if (candidateGroups.size > 1) 1 else 0,
+                                                presetId = preset.id,
+                                            )
+                                            val pGroup = candidateGroups.firstOrNull { it.title.equals(parsedPlanner.first, ignoreCase = true) }
+                                            val eGroup = candidateGroups.firstOrNull { it.title.equals(parsedExecutor.first, ignoreCase = true) }
+                                            val plannerSpec = formatRoleSpecForGroup(parsedPlanner.first, parsedPlanner.second, pGroup)
+                                            val executorSpec = formatRoleSpecForGroup(parsedExecutor.first, parsedExecutor.second, eGroup)
+                                            plannerTitle = parsedPlanner.first
+                                            plannerEffort = parsedPlanner.second
+                                            executorTitle = parsedExecutor.first
+                                            executorEffort = parsedExecutor.second
+                                            pendingConfigSync = plannerSpec to executorSpec
+                                            if (onSelectPresetAtomic != null) {
+                                                onSelectPresetAtomic(preset, plannerSpec, executorSpec)
+                                            } else {
+                                                onSelectPreset(preset)
+                                                commitBoth(
+                                                    nextPlannerTitle = parsedPlanner.first,
+                                                    nextPlannerEffort = parsedPlanner.second,
+                                                    nextExecutorTitle = parsedExecutor.first,
+                                                    nextExecutorEffort = parsedExecutor.second,
+                                                )
+                                            }
+                                        } else {
+                                            if (onSelectPresetAtomic != null) {
+                                                onSelectPresetAtomic(preset, orchestratorConfig.planner, orchestratorConfig.executor)
+                                            } else {
+                                                onSelectPreset(preset)
+                                            }
+                                        }
+                                    }
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = presetName,
-                            style = AgxTextStyles.badge,
-                            fontWeight = if (isPresetActive) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isPresetActive) {
-                                if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+                        OpticalPill(
+                            containerColor = if (isPresetActive) {
+                                colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)
                             } else {
-                                colors.textSecondary
+                                colors.surfaceGlass
                             },
-                            maxLines = 1,
-                        )
+                            borderColor = if (isPresetActive) {
+                                colors.accentPrimary.copy(alpha = 0.55f)
+                            } else {
+                                colors.borderHairline
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            onClick = null,
+                        ) {
+                            Text(
+                                text = presetName,
+                                style = AgxTextStyles.badge,
+                                fontWeight = if (isPresetActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isPresetActive) {
+                                    if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+                                } else {
+                                    colors.textSecondary
+                                },
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -201,6 +330,7 @@ internal fun OrchestratorRoleConfigurator(
                     plannerEffort = tier
                     commitBoth(nextPlannerEffort = tier)
                 },
+                onDragStateChange = { isPlannerDragging = it },
             )
 
             OrchestratorRoleRow(
@@ -227,26 +357,26 @@ internal fun OrchestratorRoleConfigurator(
                     executorEffort = tier
                     commitBoth(nextExecutorEffort = tier)
                 },
+                onDragStateChange = { isExecutorDragging = it },
+                isDimmed = !execStatus.isTwoPhaseNative,
+                statusBadge = if (!execStatus.isTwoPhaseNative) "Bypassed" else null,
             )
 
-            val (defaultPlannerSpec, _) = remember(selectedModelId, candidateGroups) {
-                resolveOrchestratorRoleDefaults(selectedModelId, candidateGroups)
+            val statusText = when {
+                execStatus.isSameRoleSingleAgent ->
+                    "Same model & effort · runs single-agent on ${execStatus.effectiveModelLabel}"
+                !execStatus.isTwoPhaseNative ->
+                    "Direct single-agent ACP route on ${execStatus.effectiveModelLabel} · Executor saved for CLI"
+                else ->
+                    "Two-phase ACP preset (${extractOrchestratorVariantName(execStatus.nativePreset?.label.orEmpty())}) · custom effort & Executor saved for CLI"
             }
-            val defaultPlannerTitle = remember(defaultPlannerSpec, candidateGroups) {
-                parseRoleSpec(defaultPlannerSpec, candidateGroups, fallbackIndex = 0).first
-            }
-            val isCustomPlanner = plannerTitle.isNotBlank() &&
-                defaultPlannerTitle.isNotBlank() &&
-                !plannerTitle.equals(defaultPlannerTitle, ignoreCase = true)
-            if (isCustomPlanner) {
-                Text(
-                    text = "Custom Planner routes ACP turns directly",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -262,6 +392,9 @@ private fun OrchestratorRoleRow(
     onStepModel: (Int) -> Unit,
     onEffortDrag: (EffortLevel) -> Unit,
     onEffortCommit: (EffortLevel) -> Unit,
+    onDragStateChange: (Boolean) -> Unit = {},
+    isDimmed: Boolean = false,
+    statusBadge: String? = null,
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -276,6 +409,9 @@ private fun OrchestratorRoleRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                alpha = if (isDimmed) 0.56f else 1f
+            }
             .clip(containerShape)
             .background(colors.surfaceGlass.copy(alpha = if (colors.isDark) 0.72f else 0.85f))
             .border(1.dp, colors.borderSubtle, containerShape)
@@ -287,7 +423,10 @@ private fun OrchestratorRoleRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
         ) {
-            Column(modifier = Modifier.width(68.dp)) {
+            Column(
+                modifier = Modifier.width(74.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = roleLabel,
                     style = MaterialTheme.typography.labelLarge,
@@ -301,21 +440,36 @@ private fun OrchestratorRoleRow(
                     color = colors.textMuted,
                     maxLines = 1,
                 )
+                if (!statusBadge.isNullOrBlank()) {
+                    OpticalPill(
+                        containerColor = colors.warningSurface,
+                        borderColor = colors.warning.copy(alpha = 0.45f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = AgxTextStyles.badge,
+                            color = colors.warning,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
 
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .height(44.dp)
                     .clip(RoundedCornerShape(AgxRadius.pill))
                     .background(colors.surfaceSubtle)
                     .border(1.dp, colors.borderHairline, RoundedCornerShape(AgxRadius.pill))
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable(
                             role = Role.Button,
@@ -346,14 +500,16 @@ private fun OrchestratorRoleRow(
                     modifier = Modifier.weight(1f),
                     label = "orch_role_model_name",
                 ) { title ->
+                    val displayGroup = candidateGroups.firstOrNull { it.title.equals(title, ignoreCase = true) }
+                        ?: activeGroup
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         ModelFamilyGlyph(
-                            family = activeGroup?.glyphFamily.orEmpty(),
-                            modelId = activeGroup?.baseId.orEmpty(),
+                            family = displayGroup?.glyphFamily.orEmpty(),
+                            modelId = displayGroup?.baseId.orEmpty(),
                             isSelected = true,
                             modifier = Modifier.size(14.dp),
                         )
@@ -371,7 +527,7 @@ private fun OrchestratorRoleRow(
 
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable(
                             role = Role.Button,
@@ -397,6 +553,7 @@ private fun OrchestratorRoleRow(
                 effort = currentEffort,
                 onEffortChange = onEffortDrag,
                 onEffortCommit = onEffortCommit,
+                onDragStateChange = onDragStateChange,
                 supportedEfforts = supportedEfforts,
                 compact = true,
                 headerTitle = "$roleLabel effort",

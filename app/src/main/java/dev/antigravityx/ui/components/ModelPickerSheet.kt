@@ -86,6 +86,8 @@ fun ModelPickerSheet(
     onEffortChange: (EffortLevel) -> Unit,
     onSelectModelWithEffort: ((ModelInfo, EffortLevel) -> Unit)? = null,
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit = { _, _ -> },
+    onSelectOrchestratorPreset: ((ModelInfo, String, String) -> Unit)? = null,
+    onUpdateOrchestratorConfigWithModel: ((planner: String, executor: String, targetModelId: String?) -> Unit)? = null,
     onViewUsage: () -> Unit,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
@@ -105,6 +107,8 @@ fun ModelPickerSheet(
             onEffortChange = onEffortChange,
             onSelectModelWithEffort = onSelectModelWithEffort,
             onUpdateOrchestratorConfig = onUpdateOrchestratorConfig,
+            onSelectOrchestratorPreset = onSelectOrchestratorPreset,
+            onUpdateOrchestratorConfigWithModel = onUpdateOrchestratorConfigWithModel,
             onViewUsage = {
                 dismiss()
                 onViewUsage()
@@ -127,6 +131,8 @@ fun ModelPickerSheetContent(
     onSelectModelWithEffort: ((ModelInfo, EffortLevel) -> Unit)? = null,
     orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit = { _, _ -> },
+    onSelectOrchestratorPreset: ((ModelInfo, String, String) -> Unit)? = null,
+    onUpdateOrchestratorConfigWithModel: ((planner: String, executor: String, targetModelId: String?) -> Unit)? = null,
     onDone: (() -> Unit)? = null,
     animateSliderOnMount: Boolean = true,
 ) {
@@ -353,7 +359,11 @@ fun ModelPickerSheetContent(
                             onHeaderClick = {
                                 if (!isGroupSelected) {
                                     val resolved = if (group.isOrchestrator) {
-                                        group.defaultModel
+                                        resolvePreferredOrchestratorPreset(
+                                            orchestratorGroup = group,
+                                            orchestratorConfig = orchestratorConfig,
+                                            candidates = roleCandidateGroups,
+                                        )
                                     } else {
                                         resolveModelForEffort(group, selectedEffort)
                                     }
@@ -376,6 +386,8 @@ fun ModelPickerSheetContent(
                                 onSelectModel(presetModel)
                             },
                             onUpdateOrchestratorConfig = onUpdateOrchestratorConfig,
+                            onSelectPresetAtomic = onSelectOrchestratorPreset,
+                            onUpdateOrchestratorConfigWithModel = onUpdateOrchestratorConfigWithModel,
                         )
                     }
                 }
@@ -435,6 +447,8 @@ private fun GroupedModelCard(
     onSelectTier: (EffortLevel) -> Unit,
     onSelectOrchestratorPreset: (ModelInfo) -> Unit,
     onUpdateOrchestratorConfig: (planner: String, executor: String) -> Unit,
+    onSelectPresetAtomic: ((ModelInfo, String, String) -> Unit)? = null,
+    onUpdateOrchestratorConfigWithModel: ((planner: String, executor: String, targetModelId: String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
@@ -612,7 +626,7 @@ private fun GroupedModelCard(
 
                 val activeOrchestratorVariant = if (group.isOrchestrator) {
                     val activePreset = group.models.firstOrNull { it.id.equals(selectedModelId, ignoreCase = true) }
-                        ?: group.defaultModel
+                        ?: resolvePreferredOrchestratorPreset(group, orchestratorConfig, roleCandidateGroups)
                     extractOrchestratorVariantName(activePreset.label)
                 } else {
                     ""
@@ -707,6 +721,8 @@ private fun GroupedModelCard(
                     animateSliderOnMount = animateSliderOnMount,
                     onSelectPreset = onSelectOrchestratorPreset,
                     onUpdateOrchestratorConfig = onUpdateOrchestratorConfig,
+                    onSelectPresetAtomic = onSelectPresetAtomic,
+                    onUpdateOrchestratorConfigWithModel = onUpdateOrchestratorConfigWithModel,
                 )
             } else {
                 Column(

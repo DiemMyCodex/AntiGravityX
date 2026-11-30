@@ -367,6 +367,7 @@ private fun AntiGravityXApp(
                         answeredAskMessageIds = state.answeredAskMessageIds,
                         onAnswerAskQuestion = viewModel::submitAskQuestionAnswer,
                         translateThinkingToVi = state.translateThinkingToVi,
+                        orchestratorConfig = state.orchestratorConfig,
                     )
                 }
 
@@ -421,7 +422,13 @@ private fun AntiGravityXApp(
                         onSelectModel = viewModel::selectModel,
                         onSelectModelWithEffort = viewModel::selectModelWithEffort,
                         onEffortChange = viewModel::selectEffort,
-                        onUpdateOrchestratorConfig = viewModel::updateOrchestratorConfig,
+                        onUpdateOrchestratorConfig = { planner, executor ->
+                            viewModel.updateOrchestratorConfig(planner, executor)
+                        },
+                        onSelectOrchestratorPreset = viewModel::selectOrchestratorPreset,
+                        onUpdateOrchestratorConfigWithModel = { planner, executor, targetModelId ->
+                            viewModel.updateOrchestratorConfig(planner, executor, targetModelId)
+                        },
                         onViewUsage = {
                             isModelPickerDismissing = true
                             showModelPicker = false

@@ -409,6 +409,13 @@ export function createSessionConfigController({
         state.modelId = normalized.modelId;
       } else if (matchesRoutedOrch) {
         normalized.modelId = state.modelId;
+        if (Array.isArray(normalized.configOptions)) {
+          normalized.configOptions = normalized.configOptions.map((opt) =>
+            opt && (opt.id === 'model' || opt.category === 'model')
+              ? { ...opt, currentValue: state.modelId }
+              : opt,
+          );
+        }
       }
       if (normalized.effort) {
         state.effort = normalized.effort;

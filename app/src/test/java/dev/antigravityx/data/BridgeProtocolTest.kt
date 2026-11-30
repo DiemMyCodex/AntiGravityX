@@ -997,4 +997,25 @@ class BridgeProtocolTest {
         assertTrue(explicitEffort.hasEffort)
         assertEquals(EffortLevel.XHIGH, explicitEffort.effort)
     }
+
+    @Test
+    fun parseConfigUpdated_prefersFlatModelIdOverConfigOptionsModel() {
+        val evt = BridgeProtocol.parseEvent(
+            """
+            {
+              "type": "config.updated",
+              "sessionId": "s-orch",
+              "modelId": "gemini-pro-orchestrator-neon",
+              "effort": "high",
+              "configOptions": [
+                { "id": "model", "category": "model", "currentValue": "claude-opus-5-5" },
+                { "id": "thought_level", "category": "thought_level", "currentValue": "high" }
+              ]
+            }
+            """.trimIndent(),
+        ) as BridgeEvent.ConfigUpdated
+
+        assertEquals("gemini-pro-orchestrator-neon", evt.modelId)
+        assertEquals(EffortLevel.HIGH, evt.effort)
+    }
 }

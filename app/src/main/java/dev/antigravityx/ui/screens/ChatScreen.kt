@@ -57,6 +57,7 @@ import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ImageAttachment
 import dev.antigravityx.model.MessageRole
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.OverviewStats
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
@@ -137,6 +138,7 @@ fun ChatScreen(
     translateThinkingToVi: Boolean = true,
     activeBridgePort: Int = ProotCommandBuilder.DEFAULT_BRIDGE_PORT,
     isSessionLoading: Boolean = false,
+    orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
@@ -459,6 +461,7 @@ fun ChatScreen(
                         isQuotaLoading = isQuotaLoading,
                         onRefreshQuota = onRefreshQuota,
                         isSwarmActive = swarmSnapshot?.active == true,
+                        orchestratorConfig = orchestratorConfig,
                     )
                 }
             }

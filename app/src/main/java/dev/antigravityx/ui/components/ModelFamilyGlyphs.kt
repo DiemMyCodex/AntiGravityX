@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
@@ -80,6 +81,14 @@ internal data class GroupedModel(
     val availableEfforts: List<EffortLevel>,
     val defaultModel: ModelInfo,
     val isOrchestrator: Boolean = false,
+)
+
+@Immutable
+internal data class OrchestratorExecutionStatus(
+    val isTwoPhaseNative: Boolean,
+    val isSameRoleSingleAgent: Boolean,
+    val nativePreset: ModelInfo?,
+    val effectiveModelLabel: String,
 )
 
 @Composable
@@ -323,13 +332,14 @@ internal fun parseRoleSpec(
     rawSpec: String,
     candidates: List<GroupedModel>,
     fallbackIndex: Int,
+    presetId: String? = null,
 ): Pair<String, EffortLevel> {
-    val defaultPair = resolveOrchestratorRoleDefaults(null, candidates)
+    val defaultPair = resolveOrchestratorRoleDefaults(presetId, candidates)
     val defaultSpec = if (fallbackIndex == 0) defaultPair.first else defaultPair.second
     val trimmed = rawSpec.trim()
     if (trimmed.isEmpty()) {
         if (defaultSpec.isNotEmpty() && rawSpec != defaultSpec) {
-            return parseRoleSpec(defaultSpec, candidates, fallbackIndex)
+            return parseRoleSpec(defaultSpec, candidates, fallbackIndex, presetId)
         }
         val fallbackGroup = candidates.getOrNull(fallbackIndex) ?: candidates.firstOrNull()
         return (fallbackGroup?.title ?: "") to preferredEffortForGroup(fallbackGroup)
@@ -357,6 +367,103 @@ internal fun formatRoleSpec(modelTitle: String, effort: EffortLevel): String {
     val cleanTitle = modelTitle.trim()
     if (cleanTitle.isEmpty()) return ""
     return "$cleanTitle (${effort.label})"
+}
+
+internal fun formatRoleSpecForGroup(
+    modelTitle: String,
+    effort: EffortLevel,
+    group: GroupedModel?,
+): String {
+    val cleanTitle = modelTitle.trim()
+    if (cleanTitle.isEmpty()) return ""
+    if (group != null && group.availableEfforts.isEmpty()) return cleanTitle
+    return formatRoleSpec(cleanTitle, effort)
+}
+
+internal fun findMatchingOrchestratorPreset(
+    plannerTitle: String,
+    orchestratorModels: List<ModelInfo>,
+): ModelInfo? {
+    val lower = plannerTitle.trim().lowercase()
+    if (lower.isEmpty() || orchestratorModels.isEmpty()) return null
+    return when {
+        lower.contains("neon") -> orchestratorModels.firstOrNull { it.id.contains("neon", ignoreCase = true) }
+        lower.contains("argon") -> orchestratorModels.firstOrNull { it.id.contains("argon", ignoreCase = true) }
+        lower.contains("carbon") -> orchestratorModels.firstOrNull {
+            it.id.equals("gemini-pro-orchestrator", ignoreCase = true) ||
+                it.id.contains("carbon", ignoreCase = true)
+        }
+        else -> null
+    }
+}
+
+internal fun resolvePreferredOrchestratorPreset(
+    orchestratorGroup: GroupedModel,
+    orchestratorConfig: OrchestratorConfig,
+    candidates: List<GroupedModel>,
+): ModelInfo {
+    if (orchestratorConfig.planner.isNotBlank()) {
+        val plannerTitle = parseRoleSpec(orchestratorConfig.planner, candidates, fallbackIndex = 0).first
+        val matched = findMatchingOrchestratorPreset(plannerTitle, orchestratorGroup.models)
+        if (matched != null) return matched
+    }
+    return orchestratorGroup.defaultModel
+}
+
+internal fun resolveOrchestratorExecutionStatus(
+    plannerTitle: String,
+    plannerEffort: EffortLevel,
+    plannerGroup: GroupedModel?,
+    executorTitle: String,
+    executorEffort: EffortLevel,
+    executorGroup: GroupedModel?,
+    orchestratorModels: List<ModelInfo>,
+): OrchestratorExecutionStatus {
+    val plannerSpec = formatRoleSpecForGroup(plannerTitle, plannerEffort, plannerGroup)
+    val executorSpec = formatRoleSpecForGroup(executorTitle, executorEffort, executorGroup)
+    val isSameRoleSingleAgent = plannerTitle.isNotBlank() &&
+        plannerTitle.equals(executorTitle, ignoreCase = true) &&
+        plannerSpec.equals(executorSpec, ignoreCase = true)
+    val nativePreset = if (isSameRoleSingleAgent) {
+        null
+    } else {
+        findMatchingOrchestratorPreset(plannerTitle, orchestratorModels)
+    }
+    val isTwoPhaseNative = !isSameRoleSingleAgent && nativePreset != null
+    val effectiveModelLabel = if (isTwoPhaseNative && nativePreset != null) {
+        nativePreset.label.ifBlank { nativePreset.id }
+    } else {
+        plannerSpec.ifBlank { plannerTitle }
+    }
+    return OrchestratorExecutionStatus(
+        isTwoPhaseNative = isTwoPhaseNative,
+        isSameRoleSingleAgent = isSameRoleSingleAgent,
+        nativePreset = nativePreset,
+        effectiveModelLabel = effectiveModelLabel,
+    )
+}
+
+internal fun formatComposerModelLabel(
+    selectedModel: ModelInfo?,
+    orchestratorConfig: OrchestratorConfig,
+): String {
+    if (selectedModel == null) return "Models"
+    val baseLabel = stripEffortSuffix(selectedModel.label.ifBlank { selectedModel.id })
+    if (!isOrchestratorModel(selectedModel)) return baseLabel
+    val planner = orchestratorConfig.planner.trim()
+    if (planner.isBlank()) return baseLabel
+    val executor = orchestratorConfig.executor.trim()
+    val plannerBase = LABEL_EFFORT_PAREN_REGEX.replace(planner, " ")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
+    if (executor.isNotBlank() && planner.equals(executor, ignoreCase = true)) {
+        return plannerBase.ifBlank { planner }
+    }
+    val variant = extractOrchestratorVariantName(selectedModel.label)
+    if (variant.isNotBlank() && plannerBase.contains(variant, ignoreCase = true)) {
+        return "Orchestrator ($variant)"
+    }
+    return "Orchestrator · ${plannerBase.ifBlank { planner }}"
 }
 
 internal fun stepCandidateTitle(

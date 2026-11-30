@@ -62,6 +62,13 @@ export function createWsCommandHandler({
 }) {
   let messageSeq = 1;
   const inFlightSessionAttach = new Map();
+  let configCommandQueue = Promise.resolve();
+
+  function enqueueConfigCommand(fn) {
+    const next = configCommandQueue.then(fn, fn);
+    configCommandQueue = next.catch(() => {});
+    return next;
+  }
 
   function needsOrchestratorConfigSync(sessionId, orchTarget, forceCheck = false) {
     if (!orchTarget) return false;
@@ -378,6 +385,8 @@ export function createWsCommandHandler({
             return;
           }
 
+          await configCommandQueue;
+
           let sessionId = msg.sessionId || state.sessionId;
           if (sessionId && inFlightSessionAttach.has(sessionId)) {
             try {
@@ -565,75 +574,89 @@ export function createWsCommandHandler({
 
         case 'orchestrator.config':
         case 'session.config': {
-          const nextModelId = msg.modelId ? String(msg.modelId) : '';
-          const nextEffort = msg.effort ? String(msg.effort).toLowerCase() : '';
-          const nextMode = msg.mode ? normalizeAcpMode(msg.mode) : '';
+          await enqueueConfigCommand(async () => {
+            const nextModelId = msg.modelId ? String(msg.modelId) : '';
+            const nextEffort = msg.effort ? String(msg.effort).toLowerCase() : '';
+            const nextMode = msg.mode ? normalizeAcpMode(msg.mode) : '';
 
-          let orchestratorChanged = false;
-          if (msg.orchestrator && typeof msg.orchestrator === 'object') {
-            const planner = typeof msg.orchestrator.planner === 'string' ? msg.orchestrator.planner.trim() : '';
-            const executor = typeof msg.orchestrator.executor === 'string' ? msg.orchestrator.executor.trim() : '';
-            if (planner || executor) {
-              const prevOrch = state.orchestrator || { planner: '', executor: '' };
-              state.orchestrator = writeOrchestratorSettings(agyHomeDir, { planner, executor });
-              orchestratorChanged =
-                state.orchestrator.planner !== prevOrch.planner ||
-                state.orchestrator.executor !== prevOrch.executor;
-              broadcast({
-                type: 'config.updated',
-                sessionId: state.sessionId || '',
-                orchestrator: state.orchestrator,
-              });
+            let orchestratorChanged = false;
+            if (msg.orchestrator && typeof msg.orchestrator === 'object') {
+              const planner = typeof msg.orchestrator.planner === 'string' ? msg.orchestrator.planner.trim() : '';
+              const executor = typeof msg.orchestrator.executor === 'string' ? msg.orchestrator.executor.trim() : '';
+              if (planner || executor) {
+                const prevOrch = state.orchestrator || { planner: '', executor: '' };
+                state.orchestrator = writeOrchestratorSettings(agyHomeDir, { planner, executor });
+                orchestratorChanged =
+                  state.orchestrator.planner !== prevOrch.planner ||
+                  state.orchestrator.executor !== prevOrch.executor;
+                broadcast({
+                  type: 'config.updated',
+                  sessionId: state.sessionId || '',
+                  orchestrator: state.orchestrator,
+                });
+              }
             }
-          }
 
-          const effectiveModelId = nextModelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
-          const orchTarget = effectiveModelId
-            ? resolveOrchestratorAcpTarget(effectiveModelId, state.orchestrator, state.configOptions, state.models)
-            : null;
+            let effectiveModelId = nextModelId || (/orchestrator/i.test(state.modelId) ? state.modelId : '');
+            const orchTarget = effectiveModelId
+              ? resolveOrchestratorAcpTarget(effectiveModelId, state.orchestrator, state.configOptions, state.models)
+              : null;
 
-          if (nextModelId) {
-            state.modelId = nextModelId;
-          }
-          if (nextEffort) {
-            state.effort = nextEffort;
-          } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
-            state.effort = orchTarget.effortValue;
-          } else if (nextModelId && /orchestrator/i.test(nextModelId)) {
-            state.effort = '';
-          }
-          if (nextMode) state.mode = nextMode;
-
-          const targetSessionId = msg.sessionId || state.sessionId;
-          const hasExplicitStep = Boolean(nextModelId || nextEffort || nextMode);
-          const needsOrchSync = needsOrchestratorConfigSync(targetSessionId, orchTarget, orchestratorChanged);
-
-          if (targetSessionId && acpClient.getStatus().initialized) {
-            if (hasExplicitStep || needsOrchSync) {
-              await applyAcpConfigOptions(
-                ws,
-                targetSessionId,
-                {
-                  ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
-                  ...(nextEffort ? { effort: nextEffort } : {}),
-                  ...(nextMode ? { mode: nextMode } : {}),
-                },
-                { onlyIfChanged: !hasExplicitStep },
-              );
+            if (nextModelId) {
+              state.modelId = nextModelId;
+            } else if (
+              orchTarget &&
+              !orchTarget.routedFromOrchestrator &&
+              orchTarget.modelValue &&
+              /orchestrator/i.test(orchTarget.modelValue)
+            ) {
+              effectiveModelId = orchTarget.modelValue;
+              state.modelId = orchTarget.modelValue;
             }
-            if (nextModelId) pendingConfig.modelId = '';
-            if (nextEffort) pendingConfig.effort = '';
-            if (nextMode) pendingConfig.mode = '';
-          } else {
-            if (effectiveModelId) pendingConfig.modelId = effectiveModelId;
+
             if (nextEffort) {
-              pendingConfig.effort = nextEffort;
+              state.effort = nextEffort;
             } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
-              pendingConfig.effort = orchTarget.effortValue;
+              state.effort = orchTarget.effortValue;
+            } else if ((nextModelId || effectiveModelId) && orchTarget && !orchTarget.routedFromOrchestrator) {
+              state.effort = '';
             }
-            if (nextMode) pendingConfig.mode = nextMode;
-          }
-          broadcast(buildStateSync());
+            if (nextMode) state.mode = nextMode;
+
+            const targetSessionId = msg.sessionId || state.sessionId;
+            const hasExplicitStep = Boolean(nextModelId || nextEffort || nextMode);
+            const needsOrchSync = needsOrchestratorConfigSync(targetSessionId, orchTarget, orchestratorChanged);
+
+            if (targetSessionId && acpClient.getStatus().initialized) {
+              if (hasExplicitStep || needsOrchSync) {
+                await applyAcpConfigOptions(
+                  ws,
+                  targetSessionId,
+                  {
+                    ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+                    ...(nextEffort ? { effort: nextEffort } : {}),
+                    ...(nextMode ? { mode: nextMode } : {}),
+                  },
+                  { onlyIfChanged: !hasExplicitStep },
+                );
+              }
+              if (nextModelId) pendingConfig.modelId = '';
+              if (nextEffort) pendingConfig.effort = '';
+              else if (orchTarget && !orchTarget.routedFromOrchestrator) pendingConfig.effort = '';
+              if (nextMode) pendingConfig.mode = '';
+            } else {
+              if (effectiveModelId) pendingConfig.modelId = effectiveModelId;
+              if (nextEffort) {
+                pendingConfig.effort = nextEffort;
+              } else if (orchTarget?.routedFromOrchestrator && orchTarget.effortValue) {
+                pendingConfig.effort = orchTarget.effortValue;
+              } else if (orchTarget && !orchTarget.routedFromOrchestrator) {
+                pendingConfig.effort = '';
+              }
+              if (nextMode) pendingConfig.mode = nextMode;
+            }
+            broadcast(buildStateSync());
+          });
           break;
         }
 
