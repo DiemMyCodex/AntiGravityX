@@ -114,7 +114,7 @@ internal fun ChatTimeline(
 ) {
     val reducedMotion = AgxTheme.reducedMotion
     val density = LocalDensity.current
-    val scrollBottomThresholdPx = with(density) { 12.dp.roundToPx() }
+    val scrollBottomThresholdPx = with(density) { 40.dp.roundToPx() }
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -141,20 +141,16 @@ internal fun ChatTimeline(
     val showScrollToBottom by remember(listState, scrollBottomThresholdPx) {
         derivedStateOf {
             val info = listState.layoutInfo
-            if (info.totalItemsCount == 0) {
-                false
-            } else {
-                val lastVisible = info.visibleItemsInfo.lastOrNull()
-                when {
-                    lastVisible == null -> listState.canScrollForward
-                    lastVisible.index < info.totalItemsCount - 1 -> true
-                    else -> {
-                        val contentEndPx = info.viewportEndOffset - info.afterContentPadding
-                        val hiddenBelowContentPx = (lastVisible.offset + lastVisible.size) - contentEndPx
-                        hiddenBelowContentPx > scrollBottomThresholdPx && listState.canScrollForward
-                    }
-                }
-            }
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            shouldShowScrollToBottom(
+                totalItemsCount = info.totalItemsCount,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleBottomPx = lastVisible?.let { it.offset + it.size },
+                viewportEndOffsetPx = info.viewportEndOffset,
+                afterContentPaddingPx = info.afterContentPadding,
+                canScrollForward = listState.canScrollForward,
+                thresholdPx = scrollBottomThresholdPx,
+            )
         }
     }
 
@@ -294,22 +290,26 @@ internal fun ChatTimeline(
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()
-            Pair(
-                Triple(
-                    info.totalItemsCount,
-                    lastVisible?.let { it.index to (it.offset + it.size) },
-                    info.viewportEndOffset,
-                ),
-                listState.isScrollInProgress,
+            listOf(
+                info.totalItemsCount,
+                lastVisible?.index ?: -1,
+                lastVisible?.let { it.offset + it.size } ?: 0,
+                info.viewportEndOffset,
+                info.beforeContentPadding,
+                info.afterContentPadding,
+                if (listState.isScrollInProgress) 1 else 0,
+                if (listState.canScrollForward) 1 else 0,
             )
-        }.collect { (layoutSnapshot, scrolling) ->
-            val totalCount = layoutSnapshot.first
+        }.collect { snapshot ->
+            val totalCount = snapshot[0]
+            val scrolling = snapshot[6] == 1
+            val canForward = snapshot[7] == 1
             if (
                 totalCount > 0 &&
                 userPinnedToBottom &&
                 !isUserDragging &&
                 !scrolling &&
-                listState.canScrollForward
+                canForward
             ) {
                 isProgrammaticScroll = true
                 try {
@@ -789,5 +789,23 @@ internal fun SystemMessageNotice(
             )
         }
     }
+}
+
+internal fun shouldShowScrollToBottom(
+    totalItemsCount: Int,
+    lastVisibleIndex: Int?,
+    lastVisibleBottomPx: Int?,
+    viewportEndOffsetPx: Int,
+    afterContentPaddingPx: Int,
+    canScrollForward: Boolean,
+    thresholdPx: Int,
+): Boolean {
+    if (totalItemsCount <= 0) return false
+    if (lastVisibleIndex == null || lastVisibleBottomPx == null) return canScrollForward
+    if (lastVisibleIndex < totalItemsCount - 1) return true
+    if (!canScrollForward) return false
+    val contentEndPx = viewportEndOffsetPx - afterContentPaddingPx
+    val hiddenBelowContentPx = lastVisibleBottomPx - contentEndPx
+    return hiddenBelowContentPx > thresholdPx
 }
 
