@@ -1,5 +1,8 @@
 package dev.antigravityx.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -32,10 +35,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Icon
@@ -61,8 +67,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +79,7 @@ import dev.antigravityx.data.ThoughtTranslator
 import dev.antigravityx.model.ChatMessage
 import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.AskQuestionAnsweredCard
+import dev.antigravityx.ui.components.ClaudeSunburstGlyph
 import dev.antigravityx.ui.components.MarkdownText
 import dev.antigravityx.ui.components.OndaWaveLoader
 import dev.antigravityx.ui.components.OpticalPill
@@ -436,24 +446,46 @@ private fun StreamingTextLeaf(
     val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
 
     if (text.isEmpty() && isStreaming) {
-        AgxThinkingBanner(
-            reducedMotion = reducedMotion,
-            colors = colors,
-        )
+        if (isClaudeDark) {
+            ClaudeCardlessThinkingRow(
+                reducedMotion = reducedMotion,
+                colors = colors,
+            )
+        } else {
+            AgxThinkingBanner(
+                reducedMotion = reducedMotion,
+                colors = colors,
+            )
+        }
         return
     }
 
     if (isClaudeDark) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
         ) {
             SelectionContainer {
                 MarkdownText(
                     text = text,
                     isError = isError,
                     isStreaming = isStreaming,
+                )
+            }
+            AnimatedVisibility(
+                visible = !isStreaming && text.isNotBlank(),
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(AgxMotion.claudeGlideSpec(false))
+                },
+                exit = ExitTransition.None,
+            ) {
+                ClaudeMessageActionRow(
+                    text = text,
+                    reducedMotion = reducedMotion,
                 )
             }
         }
@@ -473,6 +505,115 @@ private fun StreamingTextLeaf(
                 isError = isError,
                 isStreaming = isStreaming,
             )
+        }
+    }
+}
+
+@Composable
+private fun ClaudeCardlessThinkingRow(
+    reducedMotion: Boolean,
+    colors: AgxColors,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AgxSpacing.xs, vertical = AgxSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
+    ) {
+        ClaudeSunburstGlyph(
+            color = colors.accentSecondary,
+            animate = !reducedMotion,
+            modifier = Modifier.size(20.dp),
+        )
+        if (reducedMotion) {
+            Text(
+                text = "Đang suy nghĩ...",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                maxLines = 1,
+            )
+        } else {
+            AgxShimmerLabel(label = "Đang suy nghĩ")
+        }
+    }
+}
+
+@Composable
+private fun ClaudeMessageActionRow(
+    text: String,
+    reducedMotion: Boolean,
+) {
+    val colors = AgxTheme.colors
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember(text) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600L)
+            copied = false
+        }
+    }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by rememberPressScaleState(
+        pressed = pressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.90f,
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("AntiGravityX", text))
+                        copied = true
+                    },
+                )
+                .semantics {
+                    contentDescription = if (copied) "Copied response" else "Copy response"
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            AnimatedContent(
+                targetState = copied,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(AgxMotion.claudeCrispSpec(false)) +
+                            scaleIn(AgxMotion.claudeCrispSpec(false), initialScale = 0.72f)) togetherWith
+                            (fadeOut(AgxMotion.claudeCrispSpec(false)) +
+                                scaleOut(AgxMotion.claudeCrispSpec(false), targetScale = 0.72f))
+                    }
+                },
+                label = "claude_copy_state",
+            ) { isCopied ->
+                Icon(
+                    imageVector = if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    tint = if (isCopied) colors.accentSecondary else colors.textMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

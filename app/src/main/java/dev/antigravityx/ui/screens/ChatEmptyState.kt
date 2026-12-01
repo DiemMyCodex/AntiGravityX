@@ -56,14 +56,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OverviewStats
+import dev.antigravityx.model.ThemePreset
+import dev.antigravityx.ui.components.ClaudeSunburstGlyph
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxFonts
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTextStyles
@@ -120,13 +125,21 @@ internal fun EmptyWorkspaceBody(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd).ifEmpty { "workspace" } }
+    val modelLine = remember(selectedModel?.label, selectedModel?.id) {
+        selectedModel?.label?.ifBlank { selectedModel.id }?.let { raw ->
+            GREETING_EFFORT_PAREN_REGEX.replace(raw, "").trim().ifBlank { raw }
+        }
+    }
 
     Box(modifier = modifier) {
-        EmptyStateOpticalAura(
-            reducedMotion = reducedMotion,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (!isClaudeDark) {
+            EmptyStateOpticalAura(
+                reducedMotion = reducedMotion,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -140,58 +153,134 @@ internal fun EmptyWorkspaceBody(
                 ),
             verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = AgxSpacing.xs, start = AgxSpacing.xs, end = AgxSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                Text(
-                    text = "What are we building?",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.textPrimary,
-                )
-                val modelLine = remember(selectedModel?.label, selectedModel?.id) {
-                    selectedModel?.label?.ifBlank { selectedModel.id }?.let { raw ->
-                        GREETING_EFFORT_PAREN_REGEX.replace(raw, "").trim().ifBlank { raw }
+            if (isClaudeDark) {
+                val heroReveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
+                LaunchedEffect(reducedMotion) {
+                    if (reducedMotion) {
+                        if (heroReveal.value != 1f) heroReveal.snapTo(1f)
+                    } else if (heroReveal.value < 1f) {
+                        heroReveal.animateTo(1f, AgxMotion.ClaudeGlideFloat)
                     }
                 }
-                Text(
-                    text = if (modelLine != null) {
-                        "Local Antigravity session ready with $modelLine."
-                    } else {
-                        "Local Antigravity workspace powered by agy acp."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AgxSpacing.xl, bottom = AgxSpacing.xs)
+                        .graphicsLayer {
+                            val p = heroReveal.value
+                            alpha = p.coerceIn(0f, 1f)
+                            translationY = (1f - p) * 12.dp.toPx()
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.md),
+                ) {
+                    ClaudeSunburstGlyph(
+                        color = colors.accentSecondary,
+                        animate = false,
+                        modifier = Modifier.size(38.dp),
+                    )
+                    Text(
+                        text = "What are we building?",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = AgxFonts.claudeSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 26.sp,
+                            lineHeight = 32.sp,
+                        ),
+                        color = colors.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    OpticalPill(
+                        containerColor = colors.surfaceGlass,
+                        borderColor = colors.borderHairline,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = if (modelLine != null) {
+                                "$shortCwd · $modelLine"
+                            } else {
+                                "$shortCwd · agy acp"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AgxSpacing.xs, start = AgxSpacing.xs, end = AgxSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    Text(
+                        text = "What are we building?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = if (modelLine != null) {
+                            "Local Antigravity session ready with $modelLine."
+                        } else {
+                            "Local Antigravity workspace powered by agy acp."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                }
             }
 
-            OverviewStatsCard(
-                stats = overviewStats,
-                selectedRange = selectedRange,
-                onSelectRange = onSelectRange,
-                isLoading = isStatsLoading,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (isClaudeDark) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    STARTER_PROMPTS.forEachIndexed { index, item ->
+                        StarterPromptChip(
+                            item = item,
+                            staggerIndex = index,
+                            reducedMotion = reducedMotion,
+                            onClick = { onSelectStarterPrompt(item.prompt) },
+                        )
+                    }
+                }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
-            ) {
-                STARTER_PROMPTS.forEachIndexed { index, item ->
-                    StarterPromptChip(
-                        item = item,
-                        staggerIndex = index,
-                        reducedMotion = reducedMotion,
-                        onClick = { onSelectStarterPrompt(item.prompt) },
-                    )
+                OverviewStatsCard(
+                    stats = overviewStats,
+                    selectedRange = selectedRange,
+                    onSelectRange = onSelectRange,
+                    isLoading = isStatsLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OverviewStatsCard(
+                    stats = overviewStats,
+                    selectedRange = selectedRange,
+                    onSelectRange = onSelectRange,
+                    isLoading = isStatsLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                ) {
+                    STARTER_PROMPTS.forEachIndexed { index, item ->
+                        StarterPromptChip(
+                            item = item,
+                            staggerIndex = index,
+                            reducedMotion = reducedMotion,
+                            onClick = { onSelectStarterPrompt(item.prompt) },
+                        )
+                    }
                 }
             }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
+                horizontalArrangement = if (isClaudeDark) Arrangement.Center else Arrangement.spacedBy(AgxSpacing.xs),
                 verticalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
             ) {
                 WorkspaceContextPill(
@@ -348,15 +437,19 @@ private fun StarterPromptChip(
     onClick: () -> Unit,
 ) {
     val colors = AgxTheme.colors
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
 
-    LaunchedEffect(reducedMotion) {
+    LaunchedEffect(reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             if (reveal.value != 1f) reveal.snapTo(1f)
         } else if (reveal.value < 1f) {
-            if (staggerIndex > 0) delay(staggerIndex * 55L)
-            reveal.animateTo(1f, AgxMotion.OndaBouncyFloat)
+            if (staggerIndex > 0) delay(staggerIndex * if (isClaudeDark) 36L else 55L)
+            reveal.animateTo(
+                1f,
+                if (isClaudeDark) AgxMotion.ClaudeGlideFloat else AgxMotion.OndaBouncyFloat,
+            )
         }
     }
 
@@ -400,7 +493,11 @@ private fun StarterPromptChip(
         Icon(
             imageVector = item.icon,
             contentDescription = null,
-            tint = if (colors.isDark) colors.accentPrismBlue else colors.accentPrimary,
+            tint = when {
+                isClaudeDark -> colors.accentSecondary
+                colors.isDark -> colors.accentPrismBlue
+                else -> colors.accentPrimary
+            },
             modifier = Modifier.size(18.dp),
         )
         Text(

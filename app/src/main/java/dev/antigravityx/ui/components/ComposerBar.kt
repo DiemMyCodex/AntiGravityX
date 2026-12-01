@@ -6,9 +6,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -18,6 +20,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -79,6 +82,7 @@ import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OrchestratorConfig
 import dev.antigravityx.model.QuotaBucket
 import dev.antigravityx.model.SlashCommand
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxElevation
@@ -128,6 +132,7 @@ fun ComposerBar(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     var isFocused by remember { mutableStateOf(false) }
     var attachMenuOpen by remember { mutableStateOf(false) }
     var dismissedSlashText by remember { mutableStateOf<String?>(null) }
@@ -200,14 +205,31 @@ fun ComposerBar(
         formatComposerModelLabel(selectedModel, orchestratorConfig)
     }
 
-    val composerBorderColor = when {
-        turnState.isStreaming -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.72f else 0.56f)
-        turnState.isActive -> colors.accentSecondary.copy(alpha = if (colors.isDark) 0.62f else 0.48f)
-        isFocused -> colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.54f else 0.44f)
-        else -> Color.Unspecified
+    val targetComposerBorderColor = if (isClaudeDark) {
+        when {
+            turnState.isActive -> colors.accentSecondary.copy(alpha = 0.52f)
+            isFocused -> Color(0xFF42423D)
+            else -> colors.borderHairline
+        }
+    } else {
+        when {
+            turnState.isStreaming -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.72f else 0.56f)
+            turnState.isActive -> colors.accentSecondary.copy(alpha = if (colors.isDark) 0.62f else 0.48f)
+            isFocused -> colors.accentPrismBlue.copy(alpha = if (colors.isDark) 0.54f else 0.44f)
+            else -> Color.Unspecified
+        }
+    }
+    val composerBorderColor = if (isClaudeDark) {
+        animateColorAsState(
+            targetValue = targetComposerBorderColor,
+            animationSpec = AgxMotion.claudeCrispSpec(reducedMotion = reducedMotion),
+            label = "agx_claude_composer_border",
+        ).value
+    } else {
+        targetComposerBorderColor
     }
 
-    val cardCorner = 22.dp
+    val cardCorner = if (isClaudeDark) 26.dp else 22.dp
 
     val popupEnter = remember(reducedMotion) {
         if (reducedMotion) {
@@ -296,16 +318,18 @@ fun ComposerBar(
                 .graphicsLayer { clip = false }
                 .onSizeChanged { onDockHeightChanged?.invoke(it.height) },
         ) {
-            PixelMascotBar(
-                turnState = turnState,
-                isTyping = isTyping,
-                modifier = Modifier
-                    .padding(start = AgxSpacing.lg)
-                    .graphicsLayer { clip = false },
-            )
+            if (!isClaudeDark) {
+                PixelMascotBar(
+                    turnState = turnState,
+                    isTyping = isTyping,
+                    modifier = Modifier
+                        .padding(start = AgxSpacing.lg)
+                        .graphicsLayer { clip = false },
+                )
+            }
 
             val activeGlint = remember { mutableFloatStateOf(0f) }
-            val animateComposerRim = turnState.isActive && !reducedMotion
+            val animateComposerRim = !isClaudeDark && turnState.isActive && !reducedMotion
             LaunchedEffect(animateComposerRim) {
                 if (!animateComposerRim) {
                     activeGlint.floatValue = 0f
@@ -349,16 +373,26 @@ fun ComposerBar(
                 cornerRadius = cardCorner,
                 blurRadius = 22.dp,
                 elevation = AgxElevation.floating,
-                borderWidth = if (composerBorderColor != Color.Unspecified) 1.25.dp else 0.75.dp,
+                borderWidth = if (isClaudeDark) 1.dp else if (composerBorderColor != Color.Unspecified) 1.25.dp else 0.75.dp,
                 borderColor = composerBorderColor,
-                elevated = true,
-                frostedBackdrop = true,
-                contentPadding = PaddingValues(
-                    start = 4.dp,
-                    end = 4.dp,
-                    top = 6.dp,
-                    bottom = 4.dp,
-                ),
+                containerColor = if (isClaudeDark) colors.surfaceGlass else Color.Unspecified,
+                elevated = !isClaudeDark,
+                frostedBackdrop = !isClaudeDark,
+                contentPadding = if (isClaudeDark) {
+                    PaddingValues(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = 8.dp,
+                        bottom = 6.dp,
+                    )
+                } else {
+                    PaddingValues(
+                        start = 4.dp,
+                        end = 4.dp,
+                        top = 6.dp,
+                        bottom = 4.dp,
+                    )
+                },
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
@@ -397,23 +431,41 @@ fun ComposerBar(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 36.dp)
                         .animateContentSize(
-                            animationSpec = AgxMotion.standardSpec(reducedMotion = reducedMotion),
+                            animationSpec = if (isClaudeDark) {
+                                AgxMotion.claudeGlideIntSizeSpec(reducedMotion = reducedMotion)
+                            } else {
+                                AgxMotion.standardSpec(reducedMotion = reducedMotion)
+                            },
                         )
                         .padding(horizontal = AgxSpacing.sm, vertical = 6.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (textFieldState.text.isEmpty()) {
-                        Text(
-                            text = when {
-                                turnState.isActive && isSwarmActive -> "Message coordinator..."
-                                turnState.isActive -> "Type to queue next message..."
-                                else -> "Ask Antigravity..."
+                        val placeholderText = when {
+                            turnState.isActive && isSwarmActive -> "Message coordinator..."
+                            turnState.isActive -> if (isClaudeDark) "Đang gửi..." else "Type to queue next message..."
+                            else -> if (isClaudeDark) "Hỏi bất cứ điều gì" else "Ask Antigravity..."
+                        }
+                        AnimatedContent(
+                            targetState = placeholderText,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    fadeIn(AgxMotion.claudeCrispSpec(false)) togetherWith
+                                        fadeOut(AgxMotion.claudeCrispSpec(false))
+                                }
                             },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            label = "agx_composer_placeholder",
+                        ) { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     BasicTextField(
                         state = textFieldState,

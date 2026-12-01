@@ -67,12 +67,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxElevation
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.LocalAgxColors
 import dev.antigravityx.ui.theme.LocalReducedMotion
+import dev.antigravityx.ui.theme.LocalThemePreset
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -175,13 +177,14 @@ fun OpticalSurface(
 ) {
     val colors = LocalAgxColors.current
     val reducedMotion = LocalReducedMotion.current
+    val isClaudeDark = LocalThemePreset.current == ThemePreset.ClaudeDark
     val backdropState = LocalAgxBackdropState.current
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
     val safeBlurRadius = blurRadius.coerceAtLeast(0.dp)
-    val safeElevation = elevation.coerceAtLeast(0.dp)
+    val safeElevation = if (isClaudeDark) 0.dp else elevation.coerceAtLeast(0.dp)
     val safeBorderWidth = borderWidth.coerceAtLeast(0.dp)
     val surfaceShape = shape ?: remember(safeCornerRadius) { RoundedCornerShape(safeCornerRadius) }
-    val useSampledFrost = frostedBackdrop && backdropState != null
+    val useSampledFrost = !isClaudeDark && frostedBackdrop && backdropState != null
 
     val targetContainerColor = if (containerColor != Color.Unspecified) {
         containerColor
@@ -195,12 +198,16 @@ fun OpticalSurface(
     } else {
         colors.borderHairline
     }
-    val targetRimStart = if (borderColor != Color.Unspecified) {
+    val targetRimStart = if (isClaudeDark) {
+        targetRimMid
+    } else if (borderColor != Color.Unspecified) {
         borderColor.copy(alpha = (borderColor.alpha * 1.15f).coerceAtMost(1f))
     } else {
         colors.prismRimStart.copy(alpha = if (colors.isDark) 0.50f else 0.94f)
     }
-    val targetRimEnd = if (borderColor != Color.Unspecified) {
+    val targetRimEnd = if (isClaudeDark) {
+        targetRimMid
+    } else if (borderColor != Color.Unspecified) {
         borderColor.copy(alpha = (borderColor.alpha * 0.78f).coerceAtLeast(0.15f))
     } else {
         colors.prismRimEnd.copy(alpha = if (colors.isDark) 0.36f else 0.78f)
@@ -327,64 +334,66 @@ fun OpticalSurface(
                 blurEnabled = !reducedMotion,
             )
         }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawWithCache {
-                    val sheenBrush = Brush.linearGradient(
-                        colors = listOf(
-                            colors.prismRimStart.copy(alpha = if (colors.isDark) 0.09f else 0.22f),
-                            Color.Transparent,
-                            colors.prismRimEnd.copy(alpha = if (colors.isDark) 0.06f else 0.11f),
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
-                    val specularTopRim = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.58f),
-                            Color.Transparent,
-                        ),
-                    )
-                    val cornerPx = safeCornerRadius.toPx().coerceAtLeast(0f)
-                    val insetPx = (safeBorderWidth.toPx() + 0.5f).coerceAtLeast(1f)
-                    val customShapeUsed = shape != null
-                    onDrawBehind {
-                        if (!useSampledFrost) {
-                            drawRect(brush = sheenBrush)
-                        }
-                        if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
-                            if (customShapeUsed) {
-                                val topInsetX = cornerPx.coerceAtLeast(insetPx)
-                                if (size.width > topInsetX * 2.4f) {
-                                    drawLine(
+        if (!isClaudeDark) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val sheenBrush = Brush.linearGradient(
+                            colors = listOf(
+                                colors.prismRimStart.copy(alpha = if (colors.isDark) 0.09f else 0.22f),
+                                Color.Transparent,
+                                colors.prismRimEnd.copy(alpha = if (colors.isDark) 0.06f else 0.11f),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        )
+                        val specularTopRim = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.58f),
+                                Color.Transparent,
+                            ),
+                        )
+                        val cornerPx = safeCornerRadius.toPx().coerceAtLeast(0f)
+                        val insetPx = (safeBorderWidth.toPx() + 0.5f).coerceAtLeast(1f)
+                        val customShapeUsed = shape != null
+                        onDrawBehind {
+                            if (!useSampledFrost) {
+                                drawRect(brush = sheenBrush)
+                            }
+                            if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
+                                if (customShapeUsed) {
+                                    val topInsetX = cornerPx.coerceAtLeast(insetPx)
+                                    if (size.width > topInsetX * 2.4f) {
+                                        drawLine(
+                                            brush = specularTopRim,
+                                            start = Offset(topInsetX, insetPx),
+                                            end = Offset(size.width - topInsetX, insetPx),
+                                            strokeWidth = 1.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                } else {
+                                    drawRoundRect(
                                         brush = specularTopRim,
-                                        start = Offset(topInsetX, insetPx),
-                                        end = Offset(size.width - topInsetX, insetPx),
-                                        strokeWidth = 1.dp.toPx(),
-                                        cap = StrokeCap.Round,
+                                        topLeft = Offset(insetPx, insetPx),
+                                        size = Size(
+                                            width = (size.width - insetPx * 2f).coerceAtLeast(0f),
+                                            height = (size.height - insetPx * 2f).coerceAtLeast(0f),
+                                        ),
+                                        cornerRadius = CornerRadius(
+                                            (cornerPx - insetPx).coerceAtLeast(0f),
+                                            (cornerPx - insetPx).coerceAtLeast(0f),
+                                        ),
+                                        style = Stroke(width = 1.dp.toPx()),
                                     )
                                 }
-                            } else {
-                                drawRoundRect(
-                                    brush = specularTopRim,
-                                    topLeft = Offset(insetPx, insetPx),
-                                    size = Size(
-                                        width = (size.width - insetPx * 2f).coerceAtLeast(0f),
-                                        height = (size.height - insetPx * 2f).coerceAtLeast(0f),
-                                    ),
-                                    cornerRadius = CornerRadius(
-                                        (cornerPx - insetPx).coerceAtLeast(0f),
-                                        (cornerPx - insetPx).coerceAtLeast(0f),
-                                    ),
-                                    style = Stroke(width = 1.dp.toPx()),
-                                )
                             }
                         }
-                    }
-                },
-        )
+                    },
+            )
+        }
 
         Box(
             modifier = Modifier.padding(contentPadding),
@@ -484,6 +493,7 @@ fun AgxFrostedBottomSheet(
 ) {
     val colors = LocalAgxColors.current
     val reducedMotion = LocalReducedMotion.current
+    val isClaudeDark = LocalThemePreset.current == ThemePreset.ClaudeDark
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
@@ -501,11 +511,14 @@ fun AgxFrostedBottomSheet(
     val dismissVelocityPxPerSec = with(density) { 820.dp.toPx() }
     val minFlingDragPx = with(density) { 18.dp.toPx() }
 
-    LaunchedEffect(reducedMotion) {
+    LaunchedEffect(reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             sheetProgress.snapTo(1f)
         } else if (!isDismissing && sheetProgress.value < 1f) {
-            sheetProgress.animateTo(1f, AgxMotion.ondaSpring())
+            sheetProgress.animateTo(
+                1f,
+                if (isClaudeDark) AgxMotion.ClaudeGlideFloat else AgxMotion.ondaSpring(),
+            )
         }
     }
 
@@ -559,7 +572,7 @@ fun AgxFrostedBottomSheet(
             scope.launch {
                 dragOffsetAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = AgxMotion.OndaBouncyFloat,
+                    animationSpec = if (isClaudeDark) AgxMotion.ClaudeGlideFloat else AgxMotion.OndaBouncyFloat,
                     initialVelocity = velocityY.coerceIn(-2400f, 1200f),
                 )
             }
@@ -648,7 +661,15 @@ fun AgxFrostedBottomSheet(
                 val dragFrac = (dragOffsetAnim.value / maxH).coerceIn(0f, 1f)
                 alpha = (sheetProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
             }
-            .background(colors.scrim.copy(alpha = if (colors.isDark) 0.56f else 0.36f))
+            .background(
+                colors.scrim.copy(
+                    alpha = when {
+                        isClaudeDark -> 0.66f
+                        colors.isDark -> 0.56f
+                        else -> 0.36f
+                    },
+                ),
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

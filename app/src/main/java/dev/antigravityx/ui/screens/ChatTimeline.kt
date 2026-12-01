@@ -481,16 +481,21 @@ private fun UserMessageBubble(
     ) {
         OpticalSurface(
             modifier = Modifier.widthIn(max = 312.dp),
-            cornerRadius = AgxRadius.lg,
+            cornerRadius = if (isClaudeDark) 20.dp else AgxRadius.lg,
             blurRadius = 0.dp,
             elevation = 0.dp,
+            borderWidth = if (isClaudeDark) 0.75.dp else 1.dp,
             containerColor = if (isClaudeDark) {
                 colors.surfaceGlassElevated
             } else {
                 colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)
             },
             borderColor = if (isClaudeDark) colors.borderHairline else Color.Unspecified,
-            contentPadding = PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
+            contentPadding = if (isClaudeDark) {
+                PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            } else {
+                PaddingValues(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm)
+            },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AgxSpacing.sm)) {
                 if (attachments.isNotEmpty()) {

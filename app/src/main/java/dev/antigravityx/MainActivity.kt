@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.runtime.AgxPaths
 import dev.antigravityx.runtime.BackgroundProtectionHelper
 import dev.antigravityx.runtime.ResponseNotificationHelper
@@ -266,7 +267,11 @@ private fun AntiGravityXApp(
                 ModalNavigationDrawer(
                     drawerState = drawerState,
                     scrimColor = AgxTheme.colors.scrim.copy(
-                        alpha = if (AgxTheme.colors.isDark) 0.50f else 0.28f,
+                        alpha = when {
+                            AgxTheme.preset == ThemePreset.ClaudeDark -> 0.64f
+                            AgxTheme.colors.isDark -> 0.50f
+                            else -> 0.28f
+                        },
                     ),
                     drawerContent = {
                         SessionDrawer(

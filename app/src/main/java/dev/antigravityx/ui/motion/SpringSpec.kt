@@ -35,6 +35,12 @@ object AgxMotion {
     const val OndaStiffness: Float = 460f
     const val OndaDamping: Float = 0.72f
 
+    const val ClaudeGlideStiffness: Float = 460f
+    const val ClaudeGlideDamping: Float = 0.88f
+
+    const val ClaudeCrispStiffness: Float = 560f
+    const val ClaudeCrispDamping: Float = 0.90f
+
     val StandardFloat: SpringSpec<Float> = spring(
         dampingRatio = StandardDamping,
         stiffness = StandardStiffness,
@@ -53,6 +59,16 @@ object AgxMotion {
     val OndaBouncyFloat: SpringSpec<Float> = spring(
         dampingRatio = OndaDamping,
         stiffness = OndaStiffness,
+    )
+
+    val ClaudeGlideFloat: SpringSpec<Float> = spring(
+        dampingRatio = ClaudeGlideDamping,
+        stiffness = ClaudeGlideStiffness,
+    )
+
+    val ClaudeCrispFloat: SpringSpec<Float> = spring(
+        dampingRatio = ClaudeCrispDamping,
+        stiffness = ClaudeCrispStiffness,
     )
 
     val StandardDp: SpringSpec<Dp> = spring(
@@ -114,6 +130,18 @@ object AgxMotion {
         visibilityThreshold = IntSize.VisibilityThreshold,
     )
 
+    val ClaudeGlideIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = ClaudeGlideDamping,
+        stiffness = ClaudeGlideStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
+    val ClaudeCrispIntSize: SpringSpec<IntSize> = spring(
+        dampingRatio = ClaudeCrispDamping,
+        stiffness = ClaudeCrispStiffness,
+        visibilityThreshold = IntSize.VisibilityThreshold,
+    )
+
     fun <T> standardSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = StandardDamping,
         stiffness = StandardStiffness,
@@ -138,6 +166,18 @@ object AgxMotion {
         visibilityThreshold = visibilityThreshold,
     )
 
+    fun <T> claudeGlideSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = ClaudeGlideDamping,
+        stiffness = ClaudeGlideStiffness,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun <T> claudeCrispSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = ClaudeCrispDamping,
+        stiffness = ClaudeCrispStiffness,
+        visibilityThreshold = visibilityThreshold,
+    )
+
     fun <T> standardSpec(
         reducedMotion: Boolean,
         visibilityThreshold: T? = null,
@@ -158,6 +198,16 @@ object AgxMotion {
         visibilityThreshold: T? = null,
     ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else ondaSpring(visibilityThreshold)
 
+    fun <T> claudeGlideSpec(
+        reducedMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else claudeGlideSpring(visibilityThreshold)
+
+    fun <T> claudeCrispSpec(
+        reducedMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else claudeCrispSpring(visibilityThreshold)
+
     fun snappyIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
         if (reducedMotion) snap() else SnappyIntSize
 
@@ -166,6 +216,12 @@ object AgxMotion {
 
     fun standardIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
         if (reducedMotion) snap() else StandardIntSize
+
+    fun claudeGlideIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else ClaudeGlideIntSize
+
+    fun claudeCrispIntSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else ClaudeCrispIntSize
 }
 
 /**

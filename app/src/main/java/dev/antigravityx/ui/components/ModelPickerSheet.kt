@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravityx.model.EffortLevel
 import dev.antigravityx.model.ModelInfo
 import dev.antigravityx.model.OrchestratorConfig
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
@@ -138,6 +139,7 @@ fun ModelPickerSheetContent(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val groupedModels = remember(models) { groupModelsByFamily(models) }
     val roleCandidateGroups = remember(groupedModels) {
@@ -192,31 +194,33 @@ fun ModelPickerSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
                 modifier = Modifier.weight(1f),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    colors.accentPrismBlue.copy(alpha = 0.24f),
-                                    colors.accentPrimary.copy(alpha = 0.24f),
+                if (!isClaudeDark) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        colors.accentPrismBlue.copy(alpha = 0.24f),
+                                        colors.accentPrimary.copy(alpha = 0.24f),
+                                    ),
                                 ),
+                                shape = headerBadgeShape,
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = colors.accentPrimary.copy(alpha = 0.36f),
+                                shape = headerBadgeShape,
                             ),
-                            shape = headerBadgeShape,
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ModelFamilyGlyph(
+                            family = "gemini",
+                            modelId = "gemini",
+                            isSelected = true,
+                            modifier = Modifier.size(18.dp),
                         )
-                        .border(
-                            width = 1.dp,
-                            color = colors.accentPrimary.copy(alpha = 0.36f),
-                            shape = headerBadgeShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ModelFamilyGlyph(
-                        family = "gemini",
-                        modelId = "gemini",
-                        isSelected = true,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    }
                 }
 
                 Column {
@@ -408,17 +412,22 @@ private fun StaggeredModelEntrance(
     reducedMotion: Boolean,
     content: @Composable () -> Unit,
 ) {
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
 
-    LaunchedEffect(reducedMotion) {
+    LaunchedEffect(reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             if (progress.value != 1f) progress.snapTo(1f)
             return@LaunchedEffect
         }
         if (progress.value < 1f) {
-            val delayMs = (index.coerceIn(0, 8) * 24L)
+            val stepMs = if (isClaudeDark) 18L else 24L
+            val delayMs = (index.coerceIn(0, 8) * stepMs)
             if (delayMs > 0L) delay(delayMs)
-            progress.animateTo(1f, AgxMotion.ondaSpring())
+            progress.animateTo(
+                1f,
+                if (isClaudeDark) AgxMotion.ClaudeGlideFloat else AgxMotion.ondaSpring(),
+            )
         }
     }
 
@@ -426,7 +435,7 @@ private fun StaggeredModelEntrance(
         modifier = Modifier.graphicsLayer {
             val p = progress.value
             alpha = p.coerceIn(0f, 1f)
-            translationY = (1f - p) * 10.dp.toPx()
+            translationY = (1f - p) * (if (isClaudeDark) 8.dp else 10.dp).toPx()
         },
     ) {
         content()
@@ -453,8 +462,9 @@ private fun GroupedModelCard(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
-    val rowShape = remember { RoundedCornerShape(20.dp) }
+    val rowShape = remember(isClaudeDark) { RoundedCornerShape(if (isClaudeDark) 16.dp else 20.dp) }
     val glyphShape = remember { RoundedCornerShape(11.dp) }
 
     val interaction = remember { MutableInteractionSource() }
@@ -466,28 +476,41 @@ private fun GroupedModelCard(
     )
 
     val backgroundColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> colors.surfaceHover.copy(alpha = if (colors.isDark) 0.88f else 0.94f)
-            isExpanded -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.74f else 0.86f)
-            else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.44f else 0.56f)
+        targetValue = if (isClaudeDark) {
+            when {
+                isSelected -> colors.surfaceSubtle
+                isExpanded -> colors.surfaceGlassElevated
+                else -> colors.surfaceGlass
+            }
+        } else {
+            when {
+                isSelected -> colors.surfaceHover.copy(alpha = if (colors.isDark) 0.88f else 0.94f)
+                isExpanded -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.74f else 0.86f)
+                else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.44f else 0.56f)
+            }
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "model_card_bg",
     )
-    val borderBrush = remember(isSelected, isExpanded, colors) {
-        when {
-            isSelected -> Brush.linearGradient(
-                colors = listOf(
-                    colors.accentPrismBlue.copy(alpha = 0.78f),
-                    colors.accentPrimary.copy(alpha = 0.78f),
-                ),
-            )
-            isExpanded -> Brush.linearGradient(
-                colors = listOf(colors.borderHairline, colors.borderHairline),
-            )
-            else -> Brush.linearGradient(
-                colors = listOf(colors.borderSubtle.copy(alpha = 0.75f), colors.borderSubtle.copy(alpha = 0.75f)),
-            )
+    val borderBrush = remember(isSelected, isExpanded, colors, isClaudeDark) {
+        if (isClaudeDark) {
+            val stroke = if (isSelected || isExpanded) colors.borderHairline else colors.borderSubtle
+            Brush.linearGradient(colors = listOf(stroke, stroke))
+        } else {
+            when {
+                isSelected -> Brush.linearGradient(
+                    colors = listOf(
+                        colors.accentPrismBlue.copy(alpha = 0.78f),
+                        colors.accentPrimary.copy(alpha = 0.78f),
+                    ),
+                )
+                isExpanded -> Brush.linearGradient(
+                    colors = listOf(colors.borderHairline, colors.borderHairline),
+                )
+                else -> Brush.linearGradient(
+                    colors = listOf(colors.borderSubtle.copy(alpha = 0.75f), colors.borderSubtle.copy(alpha = 0.75f)),
+                )
+            }
         }
     }
     val glyphTint = remember(group.glyphFamily, group.baseId, colors) {
@@ -501,7 +524,7 @@ private fun GroupedModelCard(
     }
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.ondaSpec(reducedMotion),
         label = "model_chevron_rotation",
     )
 
@@ -538,7 +561,7 @@ private fun GroupedModelCard(
             .clip(rowShape)
             .background(backgroundColor)
             .drawBehind {
-                if (isSelected && size.width > 0f) {
+                if (!isClaudeDark && isSelected && size.width > 0f) {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -553,7 +576,7 @@ private fun GroupedModelCard(
                     )
                 }
             }
-            .border(width = if (isSelected) 1.25.dp else 1.dp, brush = borderBrush, shape = rowShape),
+            .border(width = if (isSelected && !isClaudeDark) 1.25.dp else 1.dp, brush = borderBrush, shape = rowShape),
     ) {
         Row(
             modifier = Modifier
@@ -661,25 +684,40 @@ private fun GroupedModelCard(
 
             AnimatedVisibility(
                 visible = isSelected,
-                enter = fadeIn(AgxMotion.snappySpec(reducedMotion)) +
-                    scaleIn(initialScale = 0.70f, animationSpec = AgxMotion.ondaSpec(reducedMotion)),
-                exit = fadeOut(AgxMotion.snappySpec(reducedMotion)) +
-                    scaleOut(targetScale = 0.70f, animationSpec = AgxMotion.snappySpec(reducedMotion)),
+                enter = fadeIn(if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion)) +
+                    scaleIn(
+                        initialScale = 0.72f,
+                        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.ondaSpec(reducedMotion),
+                    ),
+                exit = fadeOut(if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion)) +
+                    scaleOut(
+                        targetScale = 0.72f,
+                        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
+                    ),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    if (isClaudeDark) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected",
-                            tint = if (colors.isDark) colors.accentSecondary else colors.accentPrismBlue,
-                            modifier = Modifier.size(14.dp),
+                            tint = colors.accentSecondary,
+                            modifier = Modifier.size(18.dp),
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(colors.accentPrimary.copy(alpha = if (colors.isDark) 0.28f else 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = if (colors.isDark) colors.accentSecondary else colors.accentPrismBlue,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(AgxSpacing.xs))
                 }
@@ -700,16 +738,32 @@ private fun GroupedModelCard(
         AnimatedVisibility(
             visible = isExpanded,
             enter = expandVertically(
-                animationSpec = AgxMotion.gentleIntSizeSpec(reducedMotion),
+                animationSpec = if (isClaudeDark) {
+                    AgxMotion.claudeGlideIntSizeSpec(reducedMotion)
+                } else {
+                    AgxMotion.gentleIntSizeSpec(reducedMotion)
+                },
                 expandFrom = Alignment.Top,
             ) + fadeIn(
-                animationSpec = AgxMotion.standardSpec(reducedMotion),
+                animationSpec = if (isClaudeDark) {
+                    AgxMotion.claudeGlideSpec(reducedMotion)
+                } else {
+                    AgxMotion.standardSpec(reducedMotion)
+                },
             ),
             exit = shrinkVertically(
-                animationSpec = AgxMotion.snappyIntSizeSpec(reducedMotion),
+                animationSpec = if (isClaudeDark) {
+                    AgxMotion.claudeCrispIntSizeSpec(reducedMotion)
+                } else {
+                    AgxMotion.snappyIntSizeSpec(reducedMotion)
+                },
                 shrinkTowards = Alignment.Top,
             ) + fadeOut(
-                animationSpec = AgxMotion.snappySpec(reducedMotion),
+                animationSpec = if (isClaudeDark) {
+                    AgxMotion.claudeCrispSpec(reducedMotion)
+                } else {
+                    AgxMotion.snappySpec(reducedMotion)
+                },
             ),
         ) {
             if (group.isOrchestrator) {

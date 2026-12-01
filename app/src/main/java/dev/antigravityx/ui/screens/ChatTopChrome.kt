@@ -4,6 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,13 +55,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -61,11 +74,13 @@ import androidx.compose.ui.unit.dp
 import dev.antigravityx.data.BridgeProtocol
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SwarmSnapshot
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.model.TurnState
 import dev.antigravityx.runtime.ProotCommandBuilder
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.OpticalSurface
+import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxColors
 import dev.antigravityx.ui.theme.AgxElevation
@@ -88,6 +103,7 @@ internal fun ChatTopBar(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val shortCwd = remember(workspaceCwd) { formatShortCwd(workspaceCwd) }
     val (dotColor, statusText) = connectionPillSpec(connectionState, colors)
@@ -125,15 +141,47 @@ internal fun ChatTopBar(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenDrawer()
                     },
-                ),
+                )
+                .semantics { contentDescription = "Open sessions drawer" },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
-                contentDescription = "Open sessions drawer",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(24.dp),
-            )
+            if (isClaudeDark) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceGlass)
+                        .border(1.dp, colors.borderHairline, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.size(18.dp)) {
+                        val stroke = 1.9.dp.toPx()
+                        val yTop = size.height * 0.34f
+                        val yBottom = size.height * 0.66f
+                        drawLine(
+                            color = colors.textPrimary,
+                            start = Offset(size.width * 0.14f, yTop),
+                            end = Offset(size.width * 0.86f, yTop),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = colors.textPrimary,
+                            start = Offset(size.width * 0.14f, yBottom),
+                            end = Offset(size.width * 0.64f, yBottom),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = "Open sessions drawer",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
 
         Column(
@@ -141,13 +189,31 @@ internal fun ChatTopBar(
                 .weight(1f)
                 .padding(horizontal = AgxSpacing.xs),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedContent(
+                targetState = title,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val enterSpec = if (isClaudeDark) AgxMotion.claudeGlideSpec<Float>(false) else AgxMotion.standardSpec(false)
+                        val exitSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec<Float>(false) else AgxMotion.snappySpec(false)
+                        val slideSpec = if (isClaudeDark) AgxMotion.claudeGlideSpec<androidx.compose.ui.unit.IntOffset>(false) else AgxMotion.standardSpec(false)
+                        (fadeIn(enterSpec) + slideInVertically(slideSpec) { it / 4 }) togetherWith
+                            (fadeOut(exitSpec) + slideOutVertically(slideSpec) { -it / 4 })
+                    }
+                },
+                label = "agx_topbar_title",
+            ) { currentTitle ->
+                Text(
+                    text = currentTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isClaudeDark) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (shortCwd.isNotEmpty()) {
                 Text(
                     text = shortCwd,

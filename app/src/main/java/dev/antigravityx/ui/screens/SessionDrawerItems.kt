@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.components.OpticalPill
 import dev.antigravityx.ui.components.enableDialogWindowBlur
@@ -98,6 +99,7 @@ internal fun WorkspaceGroupHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val iconShape = remember { RoundedCornerShape(7.dp) }
 
     Row(
@@ -112,25 +114,29 @@ internal fun WorkspaceGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AgxSpacing.xs),
     ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(iconShape)
-                .background(colors.surfaceSubtle)
-                .border(1.dp, colors.borderSubtle, iconShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(13.dp),
-            )
+        if (!isClaudeDark) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(iconShape)
+                    .background(colors.surfaceSubtle)
+                    .border(1.dp, colors.borderSubtle, iconShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (isClaudeDark) FontWeight.Medium else FontWeight.SemiBold,
+            ),
+            color = if (isClaudeDark) colors.textMuted else colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -184,63 +190,84 @@ internal fun SessionHistoryRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = AgxTheme.colors
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by rememberPressScaleState(
         pressed = pressed,
         reducedMotion = reducedMotion,
-        pressedScale = 0.975f,
+        pressedScale = if (isClaudeDark) 0.985f else 0.975f,
     )
     val rowBg by animateColorAsState(
-        targetValue = when {
-            isActionsExpanded -> colors.surfaceHover
-            isActive -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.20f else 0.11f)
-            else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.42f else 0.56f)
+        targetValue = if (isClaudeDark) {
+            when {
+                isActionsExpanded -> colors.surfaceHover
+                isActive -> colors.surfaceSubtle
+                pressed -> colors.surfaceGlassElevated
+                else -> Color.Transparent
+            }
+        } else {
+            when {
+                isActionsExpanded -> colors.surfaceHover
+                isActive -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.20f else 0.11f)
+                else -> colors.surfaceSubtle.copy(alpha = if (colors.isDark) 0.42f else 0.56f)
+            }
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "session_row_bg",
     )
     val rowBorder by animateColorAsState(
-        targetValue = when {
-            isActionsExpanded -> colors.accentPrimary.copy(alpha = 0.65f)
-            isActive -> colors.accentPrimary.copy(alpha = 0.48f)
-            else -> colors.borderSubtle.copy(alpha = 0.58f)
+        targetValue = if (isClaudeDark) {
+            when {
+                isActionsExpanded -> colors.borderHairline
+                else -> Color.Transparent
+            }
+        } else {
+            when {
+                isActionsExpanded -> colors.accentPrimary.copy(alpha = 0.65f)
+                isActive -> colors.accentPrimary.copy(alpha = 0.48f)
+                else -> colors.borderSubtle.copy(alpha = 0.58f)
+            }
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "session_row_border",
     )
     val indicatorColor by animateColorAsState(
-        targetValue = if (isActive) colors.accentPrimary else Color.Transparent,
+        targetValue = if (isActive && !isClaudeDark) colors.accentPrimary else Color.Transparent,
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "session_indicator_color",
     )
     val indicatorScaleY by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0.35f,
+        targetValue = if (isActive && !isClaudeDark) 1f else 0.35f,
         animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
         label = "session_indicator_scale",
     )
     val indicatorAlpha by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
+        targetValue = if (isActive && !isClaudeDark) 1f else 0f,
         animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
         label = "session_indicator_alpha",
     )
-    val menuEnter = remember(reducedMotion) {
+    val menuEnter = remember(reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             EnterTransition.None
+        } else if (isClaudeDark) {
+            fadeIn(AgxMotion.claudeGlideSpec(false)) + expandVertically(AgxMotion.claudeGlideIntSizeSpec(false))
         } else {
             fadeIn(AgxMotion.standardSpec(false)) + expandVertically(AgxMotion.standardSpec(false))
         }
     }
-    val menuExit = remember(reducedMotion) {
+    val menuExit = remember(reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             ExitTransition.None
+        } else if (isClaudeDark) {
+            fadeOut(AgxMotion.claudeCrispSpec(false)) + shrinkVertically(AgxMotion.claudeCrispIntSizeSpec(false))
         } else {
             fadeOut(AgxMotion.snappySpec(false)) + shrinkVertically(AgxMotion.snappySpec(false))
         }
     }
 
-    val rowShape = remember { RoundedCornerShape(18.dp) }
+    val rowShape = remember(isClaudeDark) { RoundedCornerShape(if (isClaudeDark) 12.dp else 18.dp) }
     val trayShape = remember { RoundedCornerShape(14.dp) }
     val titleText = session.title.trim().ifEmpty { "Untitled conversation" }
     val updatedLabel = remember(session.updatedAt) { formatUpdatedTimestamp(session.updatedAt) }
@@ -256,7 +283,13 @@ internal fun SessionHistoryRow(
                 clip = true
             }
             .background(rowBg)
-            .border(width = 1.dp, color = rowBorder, shape = rowShape),
+            .then(
+                if (isClaudeDark && !isActionsExpanded) {
+                    Modifier
+                } else {
+                    Modifier.border(width = 1.dp, color = rowBorder, shape = rowShape)
+                },
+            ),
     ) {
         Row(
             modifier = Modifier
@@ -275,20 +308,22 @@ internal fun SessionHistoryRow(
                 .padding(horizontal = AgxSpacing.md, vertical = AgxSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.5.dp)
-                    .height(22.dp)
-                    .graphicsLayer {
-                        scaleY = indicatorScaleY
-                        alpha = indicatorAlpha
-                    }
-                    .background(
-                        color = indicatorColor,
-                        shape = CircleShape,
-                    ),
-            )
-            Spacer(modifier = Modifier.width(AgxSpacing.sm))
+            if (!isClaudeDark) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(22.dp)
+                        .graphicsLayer {
+                            scaleY = indicatorScaleY
+                            alpha = indicatorAlpha
+                        }
+                        .background(
+                            color = indicatorColor,
+                            shape = CircleShape,
+                        ),
+                )
+                Spacer(modifier = Modifier.width(AgxSpacing.sm))
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

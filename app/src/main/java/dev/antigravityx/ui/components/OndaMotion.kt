@@ -21,14 +21,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.theme.AgxTheme
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 
@@ -335,12 +338,13 @@ fun OndaMessageReveal(
     content: @Composable () -> Unit,
 ) {
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     var hasRevealed by rememberSaveable { mutableStateOf(reducedMotion) }
     val progress = remember {
         Animatable(initialValue = if (reducedMotion || hasRevealed) 1f else 0f)
     }
 
-    LaunchedEffect(key, reducedMotion) {
+    LaunchedEffect(key, reducedMotion, isClaudeDark) {
         if (reducedMotion) {
             hasRevealed = true
             if (progress.value != 1f) {
@@ -350,7 +354,7 @@ fun OndaMessageReveal(
             hasRevealed = true
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = AgxMotion.OndaBouncyFloat,
+                animationSpec = if (isClaudeDark) AgxMotion.ClaudeGlideFloat else AgxMotion.OndaBouncyFloat,
             )
         } else if (hasRevealed && !progress.isRunning && progress.value != 1f) {
             progress.snapTo(1f)
@@ -362,12 +366,84 @@ fun OndaMessageReveal(
             clip = false
             val p = progress.value
             alpha = p.coerceIn(0f, 1f)
-            translationY = (1f - p) * 10.dp.toPx()
-            val scale = (0.982f + 0.018f * p).coerceIn(0.96f, 1.012f)
+            translationY = (1f - p) * (if (isClaudeDark) 8.dp else 10.dp).toPx()
+            val scale = if (isClaudeDark) {
+                (0.992f + 0.008f * p).coerceIn(0.985f, 1f)
+            } else {
+                (0.982f + 0.018f * p).coerceIn(0.96f, 1.012f)
+            }
             scaleX = scale
             scaleY = scale
         },
     ) {
         content()
+    }
+}
+
+@Composable
+fun ClaudeSunburstGlyph(
+    modifier: Modifier = Modifier,
+    color: Color = AgxTheme.colors.accentSecondary,
+    animate: Boolean = false,
+) {
+    val reducedMotion = AgxTheme.reducedMotion
+    val runAnimation = animate && !reducedMotion
+    val angleState = remember { mutableFloatStateOf(0f) }
+    val pulseState = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(runAnimation) {
+        if (!runAnimation) {
+            angleState.floatValue = 0f
+            pulseState.floatValue = 0f
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (coroutineContext.isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    angleState.floatValue = (angleState.floatValue + dt * 62f) % 360f
+                    pulseState.floatValue = (pulseState.floatValue + dt * (TWO_PI / 1.8f)) % TWO_PI
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            if (runAnimation) {
+                rotationZ = angleState.floatValue
+                val breath = 0.94f + 0.08f * ((sin(pulseState.floatValue.toDouble()).toFloat() + 1f) * 0.5f)
+                scaleX = breath
+                scaleY = breath
+            }
+        },
+    ) {
+        val minDim = size.minDimension
+        if (minDim <= 0f) return@Canvas
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val outerLong = minDim * 0.45f
+        val outerShort = minDim * 0.36f
+        val inner = minDim * 0.12f
+        val strokePx = (minDim * 0.072f).coerceAtLeast(1.6f)
+        val rays = 12
+        for (i in 0 until rays) {
+            val angle = (i * (2.0 * PI / rays) + 0.14).toFloat()
+            val outer = if (i % 2 == 0) outerLong else outerShort
+            drawLine(
+                color = color,
+                start = Offset(cx + cos(angle) * inner, cy + sin(angle) * inner),
+                end = Offset(cx + cos(angle) * outer, cy + sin(angle) * outer),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+        }
+        drawCircle(
+            color = color,
+            radius = minDim * 0.10f,
+            center = Offset(cx, cy),
+        )
     }
 }

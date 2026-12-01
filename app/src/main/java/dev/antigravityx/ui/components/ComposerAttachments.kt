@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ImageAttachment
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
@@ -221,6 +222,7 @@ internal fun AttachTriggerPill(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -231,7 +233,7 @@ internal fun AttachTriggerPill(
     )
     val iconRotation by animateFloatAsState(
         targetValue = if (isMenuOpen) 45f else 0f,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_attach_plus_rotation",
     )
 
@@ -240,27 +242,31 @@ internal fun AttachTriggerPill(
 
     val bgColor by animateColorAsState(
         targetValue = when {
+            isClaudeDark && (isMenuOpen || hasAttachments) -> colors.surfaceHover
             isMenuOpen || hasAttachments -> colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
             else -> colors.surfaceSubtle
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_attach_bg",
     )
     val borderColor by animateColorAsState(
         targetValue = when {
+            isClaudeDark && (isMenuOpen || hasAttachments) -> colors.accentSecondary.copy(alpha = 0.65f)
             isMenuOpen || hasAttachments -> colors.accentPrimary.copy(alpha = 0.55f)
             else -> colors.borderHairline
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_attach_border",
     )
     val iconTint by animateColorAsState(
         targetValue = if (isMenuOpen || hasAttachments) {
             if (colors.isDark) colors.accentSecondary else colors.accentPrimary
+        } else if (isClaudeDark) {
+            colors.textPrimary
         } else {
             colors.textSecondary
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_attach_tint",
     )
 

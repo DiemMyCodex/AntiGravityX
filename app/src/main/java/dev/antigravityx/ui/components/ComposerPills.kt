@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ModelInfo
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
 import dev.antigravityx.ui.theme.AgxRadius
@@ -74,6 +75,7 @@ internal fun ModelChip(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -84,7 +86,7 @@ internal fun ModelChip(
     )
     val chevronRotation by animateFloatAsState(
         targetValue = if (isPickerOpen) 180f else 0f,
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_model_chevron_rotation",
     )
     val shape = remember { RoundedCornerShape(AgxRadius.pill.coerceAtLeast(0.dp)) }
@@ -173,6 +175,7 @@ internal fun QueueSendButton(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -207,13 +210,13 @@ internal fun QueueSendButton(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(colors.accentPrimary),
+                .background(if (isClaudeDark) Color.White else colors.accentPrimary),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.ArrowUpward,
                 contentDescription = null,
-                tint = colors.textOnAccent,
+                tint = if (isClaudeDark) Color(0xFF0D0D0D) else colors.textOnAccent,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -229,6 +232,7 @@ internal fun SendStopButton(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -239,30 +243,55 @@ internal fun SendStopButton(
     )
     val buttonScale by animateFloatAsState(
         targetValue = if (isActive || canSend) 1f else 0.94f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.ondaSpec(reducedMotion),
         label = "agx_send_stop_ready_scale",
     )
     val iconRotation by animateFloatAsState(
-        targetValue = if (isActive) 90f else 0f,
-        animationSpec = AgxMotion.ondaSpec(reducedMotion = reducedMotion),
+        targetValue = if (isActive && !isClaudeDark) 90f else 0f,
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.ondaSpec(reducedMotion),
         label = "agx_send_stop_icon_rotation",
     )
     val containerColor by animateColorAsState(
-        targetValue = when {
-            isActive -> colors.error
-            canSend -> colors.accentPrimary
-            else -> colors.surfaceSubtle
+        targetValue = if (isClaudeDark) {
+            when {
+                isActive -> colors.surfaceSubtle
+                canSend -> Color.White
+                else -> colors.surfaceSubtle
+            }
+        } else {
+            when {
+                isActive -> colors.error
+                canSend -> colors.accentPrimary
+                else -> colors.surfaceSubtle
+            }
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_send_stop_container_color",
     )
     val iconColor by animateColorAsState(
-        targetValue = when {
-            isActive || canSend -> colors.textOnAccent
-            else -> colors.textMuted
+        targetValue = if (isClaudeDark) {
+            when {
+                isActive -> Color.White
+                canSend -> Color(0xFF0D0D0D)
+                else -> colors.textMuted
+            }
+        } else {
+            when {
+                isActive || canSend -> colors.textOnAccent
+                else -> colors.textMuted
+            }
         },
-        animationSpec = AgxMotion.snappySpec(reducedMotion = reducedMotion),
+        animationSpec = if (isClaudeDark) AgxMotion.claudeCrispSpec(reducedMotion) else AgxMotion.snappySpec(reducedMotion),
         label = "agx_send_stop_icon_color",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isClaudeDark && isActive -> colors.borderHairline
+            isClaudeDark && !canSend -> colors.borderHairline
+            else -> Color.Transparent
+        },
+        animationSpec = AgxMotion.claudeCrispSpec(reducedMotion),
+        label = "agx_send_stop_border_color",
     )
     val enabled = isActive || canSend
 
@@ -289,7 +318,7 @@ internal fun SendStopButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (isActive) {
+        if (isActive && !isClaudeDark) {
             OndaOrbitalPulse(
                 isActive = true,
                 color = colors.error,
@@ -301,7 +330,18 @@ internal fun SendStopButton(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(containerColor),
+                .background(containerColor)
+                .then(
+                    if (isClaudeDark && (isActive || !canSend)) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = borderColor,
+                            shape = CircleShape,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
@@ -309,6 +349,11 @@ internal fun SendStopButton(
                 transitionSpec = {
                     if (reducedMotion) {
                         EnterTransition.None togetherWith ExitTransition.None
+                    } else if (isClaudeDark) {
+                        (fadeIn(AgxMotion.claudeCrispSpring()) +
+                            scaleIn(AgxMotion.claudeCrispSpring(), initialScale = 0.72f)) togetherWith
+                            (fadeOut(AgxMotion.claudeCrispSpring()) +
+                                scaleOut(AgxMotion.claudeCrispSpring(), targetScale = 0.72f))
                     } else {
                         (fadeIn(
                             animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
@@ -330,7 +375,7 @@ internal fun SendStopButton(
                     contentDescription = null,
                     tint = iconColor,
                     modifier = Modifier
-                        .size(19.dp)
+                        .size(if (active && isClaudeDark) 16.dp else 19.dp)
                         .graphicsLayer {
                             rotationZ = iconRotation
                         },

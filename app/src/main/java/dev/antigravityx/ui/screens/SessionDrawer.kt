@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,14 +57,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravityx.model.ConnectionState
 import dev.antigravityx.model.SessionSummary
+import dev.antigravityx.model.ThemePreset
 import dev.antigravityx.ui.components.AgxSampledGlassBackdrop
 import dev.antigravityx.ui.components.LocalAgxBackdropState
 import dev.antigravityx.ui.components.ModelFamilyGlyph
 import dev.antigravityx.ui.components.OndaOrbitalPulse
 import dev.antigravityx.ui.motion.AgxMotion
 import dev.antigravityx.ui.motion.rememberPressScaleState
+import dev.antigravityx.ui.theme.AgxFonts
 import dev.antigravityx.ui.theme.AgxRadius
 import dev.antigravityx.ui.theme.AgxSpacing
 import dev.antigravityx.ui.theme.AgxTheme
@@ -87,6 +92,7 @@ fun SessionDrawer(
 ) {
     val colors = AgxTheme.colors
     val reducedMotion = AgxTheme.reducedMotion
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     var expandedActionSessionId by remember { mutableStateOf<String?>(null) }
     var renameTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTargetSession by remember { mutableStateOf<SessionSummary?>(null) }
@@ -95,7 +101,10 @@ fun SessionDrawer(
         buildWorkspaceGroups(sessions)
     }
 
-    val drawerSheetShape = remember { RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp) }
+    val drawerSheetShape = remember(isClaudeDark) {
+        if (isClaudeDark) RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
+        else RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp)
+    }
     val drawerCardShape = remember { RoundedCornerShape(28.dp) }
     val cardRimBrush = remember(colors) {
         Brush.verticalGradient(
@@ -112,39 +121,50 @@ fun SessionDrawer(
             .widthIn(min = 286.dp, max = 324.dp)
             .fillMaxHeight(),
         drawerShape = drawerSheetShape,
-        drawerContainerColor = Color.Transparent,
+        drawerContainerColor = if (isClaudeDark) Color(0xFF121211) else Color.Transparent,
         drawerContentColor = colors.textPrimary,
         drawerTonalElevation = 0.dp,
         windowInsets = WindowInsets(0, 0, 0, 0),
     ) {
         val backdropState = LocalAgxBackdropState.current
         Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
-                .graphicsLayer {
-                    shape = drawerCardShape
-                    clip = true
-                    shadowElevation = 18.dp.toPx()
-                    ambientShadowColor = colors.scrim
-                    spotShadowColor = colors.scrim
-                }
-                .border(width = 1.dp, brush = cardRimBrush, shape = drawerCardShape),
+            modifier = if (isClaudeDark) {
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .background(Color(0xFF121211))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            } else {
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                    .graphicsLayer {
+                        shape = drawerCardShape
+                        clip = true
+                        shadowElevation = 18.dp.toPx()
+                        ambientShadowColor = colors.scrim
+                        spotShadowColor = colors.scrim
+                    }
+                    .border(width = 1.dp, brush = cardRimBrush, shape = drawerCardShape)
+            },
         ) {
-            AgxSampledGlassBackdrop(
-                backdropState = backdropState,
-                modifier = Modifier.matchParentSize(),
-                blurRadiusPx = 48f,
-                tintColor = colors.surfaceGlassElevated.copy(alpha = 1f),
-                tintAlpha = if (colors.isDark) 0.82f else 0.84f,
-                fallbackAlpha = 0.96f,
-                foundationColor = colors.canvas,
-                sheenAlpha = if (colors.isDark) 0.10f else 0.16f,
-                blurEnabled = !reducedMotion,
-            )
+            if (!isClaudeDark) {
+                AgxSampledGlassBackdrop(
+                    backdropState = backdropState,
+                    modifier = Modifier.matchParentSize(),
+                    blurRadiusPx = 48f,
+                    tintColor = colors.surfaceGlassElevated.copy(alpha = 1f),
+                    tintAlpha = if (colors.isDark) 0.82f else 0.84f,
+                    fallbackAlpha = 0.96f,
+                    foundationColor = colors.canvas,
+                    sheenAlpha = if (colors.isDark) 0.10f else 0.16f,
+                    blurEnabled = !reducedMotion,
+                )
+            }
             Column(
                 modifier = Modifier.fillMaxHeight(),
             ) {
@@ -154,25 +174,27 @@ fun SessionDrawer(
                     onRefreshSessions = onRefreshSessions,
                 )
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.xs),
-                ) {
-                    NewConversationButton(
-                        reducedMotion = reducedMotion,
-                        onClick = {
-                            expandedActionSessionId = null
-                            onNewConversation()
-                        },
+                if (!isClaudeDark) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.xs),
+                    ) {
+                        NewConversationButton(
+                            reducedMotion = reducedMotion,
+                            onClick = {
+                                expandedActionSessionId = null
+                                onNewConversation()
+                            },
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.xs),
+                        thickness = 1.dp,
+                        color = colors.borderSubtle.copy(alpha = 0.65f),
                     )
                 }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.xs),
-                    thickness = 1.dp,
-                    color = colors.borderSubtle.copy(alpha = 0.65f),
-                )
 
                 if (sessions.isEmpty()) {
                     EmptySessionsPlaceholder(
@@ -255,20 +277,35 @@ fun SessionDrawer(
                     }
                 }
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = AgxSpacing.lg),
-                    thickness = 1.dp,
-                    color = colors.borderSubtle.copy(alpha = 0.65f),
-                )
+                if (isClaudeDark) {
+                    ClaudeDrawerFooterBar(
+                        connectionState = connectionState,
+                        reducedMotion = reducedMotion,
+                        onOpenSettings = {
+                            expandedActionSessionId = null
+                            onOpenSettings()
+                        },
+                        onNewConversation = {
+                            expandedActionSessionId = null
+                            onNewConversation()
+                        },
+                    )
+                } else {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = AgxSpacing.lg),
+                        thickness = 1.dp,
+                        color = colors.borderSubtle.copy(alpha = 0.65f),
+                    )
 
-                DrawerSettingsEntry(
-                    connectionState = connectionState,
-                    reducedMotion = reducedMotion,
-                    onClick = {
-                        expandedActionSessionId = null
-                        onOpenSettings()
-                    },
-                )
+                    DrawerSettingsEntry(
+                        connectionState = connectionState,
+                        reducedMotion = reducedMotion,
+                        onClick = {
+                            expandedActionSessionId = null
+                            onOpenSettings()
+                        },
+                    )
+                }
             }
         }
     }
@@ -305,6 +342,7 @@ private fun DrawerHeader(
     onRefreshSessions: (() -> Unit)?,
 ) {
     val colors = AgxTheme.colors
+    val isClaudeDark = AgxTheme.preset == ThemePreset.ClaudeDark
     val statusDotColor = connectionDotColor(connectionState)
     val statusLabel = connectionShortLabel(connectionState)
     val isPulsing = connectionState is ConnectionState.Connecting ||
@@ -326,36 +364,46 @@ private fun DrawerHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AgxSpacing.sm),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .background(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                colors.accentPrismBlue.copy(alpha = 0.22f),
-                                colors.accentPrimary.copy(alpha = 0.22f),
+            if (!isClaudeDark) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    colors.accentPrismBlue.copy(alpha = 0.22f),
+                                    colors.accentPrimary.copy(alpha = 0.22f),
+                                ),
                             ),
+                            shape = badgeShape,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = colors.accentPrimary.copy(alpha = 0.36f),
+                            shape = badgeShape,
                         ),
-                        shape = badgeShape,
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ModelFamilyGlyph(
+                        family = "gemini",
+                        modelId = "gemini",
+                        isSelected = true,
+                        modifier = Modifier.size(18.dp),
                     )
-                    .border(
-                        width = 1.dp,
-                        color = colors.accentPrimary.copy(alpha = 0.36f),
-                        shape = badgeShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                ModelFamilyGlyph(
-                    family = "gemini",
-                    modelId = "gemini",
-                    isSelected = true,
-                    modifier = Modifier.size(18.dp),
-                )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "AntiGravityX",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = if (isClaudeDark) {
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = AgxFonts.claudeSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 23.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    },
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -372,7 +420,7 @@ private fun DrawerHeader(
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
+                        color = if (isClaudeDark) colors.textMuted else colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -436,6 +484,120 @@ private fun DrawerHeader(
                             },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClaudeDrawerFooterBar(
+    connectionState: ConnectionState,
+    reducedMotion: Boolean,
+    onOpenSettings: () -> Unit,
+    onNewConversation: () -> Unit,
+) {
+    val colors = AgxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val settingsInteraction = remember { MutableInteractionSource() }
+    val settingsPressed by settingsInteraction.collectIsPressedAsState()
+    val settingsScale by rememberPressScaleState(
+        pressed = settingsPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.90f,
+    )
+    val newChatInteraction = remember { MutableInteractionSource() }
+    val newChatPressed by newChatInteraction.collectIsPressedAsState()
+    val newChatScale by rememberPressScaleState(
+        pressed = newChatPressed,
+        reducedMotion = reducedMotion,
+        pressedScale = 0.90f,
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AgxSpacing.lg, vertical = AgxSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .graphicsLayer {
+                    scaleX = settingsScale
+                    scaleY = settingsScale
+                }
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = settingsInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSettings()
+                    },
+                )
+                .semantics { contentDescription = "Open settings" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceGlassElevated)
+                    .border(1.dp, colors.borderHairline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = null,
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 3.dp, end = 3.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(connectionDotColor(connectionState)),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .graphicsLayer {
+                    scaleX = newChatScale
+                    scaleY = newChatScale
+                }
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = newChatInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNewConversation()
+                    },
+                )
+                .semantics { contentDescription = "New Conversation" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = Color(0xFF0D0D0D),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
