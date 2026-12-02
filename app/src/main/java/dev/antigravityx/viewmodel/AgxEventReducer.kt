@@ -731,23 +731,30 @@ internal fun AgxViewModel.reduceBridgeEventImpl(event: BridgeEvent) {
             } else {
                 val snapshot = _uiState.value
                 val wasTurnActive = snapshot.turnState.isActive
-                val isTransientLoadClose = !wasTurnActive &&
-                    snapshot.messages.isNotEmpty() &&
-                    safeMsg.contains("was closed while loading", ignoreCase = true)
+                val transientNotice = when {
+                    !wasTurnActive &&
+                        snapshot.messages.isNotEmpty() &&
+                        safeMsg.contains("was closed while loading", ignoreCase = true) ->
+                        "Session busy or closed on another client; showing cached history."
+                    else -> transientRecycleNoticeOrNull(
+                        wasTurnActive = wasTurnActive,
+                        message = safeMsg,
+                    )
+                }
                 _uiState.update {
-                    if (isTransientLoadClose) {
+                    if (transientNotice != null) {
                         it.copy(
                             isSessionLoading = false,
-                            statusNotice = "Session busy or closed on another client; showing cached history.",
+                            statusNotice = transientNotice,
                         )
                     } else {
                         it.copy(isSessionLoading = false)
                     }
                 }
-                if (!isTransientLoadClose) {
+                if (transientNotice == null) {
                     markActiveAssistantError(safeMsg)
                 }
-                if (!isTransientLoadClose && isAppInBackground && wasTurnActive) {
+                if (transientNotice == null && isAppInBackground && wasTurnActive) {
                     val current = _uiState.value
                     ResponseNotificationHelper.notifyResponseReady(
                         context = getApplication<Application>(),
@@ -790,6 +797,22 @@ internal fun AgxViewModel.markActiveAssistantError(message: String) {
             pendingPermission = null,
             messages = (finished + systemNotice).toImmutableList(),
         )
+    }
+}
+
+internal fun transientRecycleNoticeOrNull(
+    wasTurnActive: Boolean,
+    message: String,
+): String? {
+    if (wasTurnActive) return null
+    val lower = message.lowercase()
+    return when {
+        lower.contains("acp child process terminated (auth_changed)") ->
+            "Session credentials refreshed — runtime restarted."
+        lower.contains("acp child process terminated (idle)") ||
+            lower.contains("acp child process terminated (background_idle)") ->
+            "Runtime restarted after idle sleep."
+        else -> null
     }
 }
 

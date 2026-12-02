@@ -13,6 +13,16 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export const DEFAULT_SHUTDOWN_GRACE_MS = 3_000;
 export const DEFAULT_PROTOCOL_VERSION = 1;
 
+export function isAcpExitedError(err) {
+  const msg = String(err?.message ?? '');
+  return (
+    /ACP child process (?:exited|error)/i.test(msg) ||
+    /ACP child process terminated \((?!closed\))[^)]+\)/i.test(msg) ||
+    /ACP (?:child )?process is not running/i.test(msg) ||
+    /ACP stdin is not writable/i.test(msg)
+  );
+}
+
 export { AcpRpcError, normalizeSessionUpdate, redactSecrets };
 
 export class AcpClient extends EventEmitter {
@@ -80,8 +90,11 @@ export class AcpClient extends EventEmitter {
     if (this._closed) {
       throw new Error('AcpClient is closed');
     }
-    if (this._terminatePromise) {
+    while (this._terminatePromise) {
       await this._terminatePromise;
+      if (this._closed) {
+        throw new Error('AcpClient is closed');
+      }
     }
     if (this._child && this._initialized && this._child.exitCode === null) {
       this._touchActivity();
@@ -93,24 +106,46 @@ export class AcpClient extends EventEmitter {
 
     this._startPromise = (async () => {
       try {
-        this._spawnChild();
-        const result = await this._sendRawRequest(
-          'initialize',
-          {
-            protocolVersion: this.protocolVersion,
-            clientCapabilities: this.clientCapabilities,
-            clientInfo: this.clientInfo,
-          },
-          this.requestTimeoutMs,
-        );
-        this._initializeResult = result;
-        this._initialized = true;
-        this._sleeping = false;
-        this._touchActivity();
-        return result;
-      } catch (err) {
-        await this._terminateChild('init_failed');
-        throw err;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          while (this._terminatePromise) {
+            await this._terminatePromise;
+            if (this._closed) {
+              throw new Error('AcpClient is closed');
+            }
+          }
+          try {
+            this._spawnChild();
+            const result = await this._sendRawRequest(
+              'initialize',
+              {
+                protocolVersion: this.protocolVersion,
+                clientCapabilities: this.clientCapabilities,
+                clientInfo: this.clientInfo,
+              },
+              this.requestTimeoutMs,
+            );
+            this._initializeResult = result;
+            this._initialized = true;
+            this._sleeping = false;
+            this._touchActivity();
+            return result;
+          } catch (err) {
+            const isRecoverableTerminate =
+              attempt === 0 &&
+              !this._closed &&
+              /ACP child process terminated \((?!closed\)|init_failed\))[^)]+\)/i.test(String(err?.message ?? ''));
+            if (isRecoverableTerminate) {
+              while (this._terminatePromise) {
+                await this._terminatePromise;
+              }
+              if (!this._closed) {
+                continue;
+              }
+            }
+            await this._terminateChild('init_failed');
+            throw err;
+          }
+        }
       } finally {
         this._startPromise = null;
       }
@@ -151,6 +186,9 @@ export class AcpClient extends EventEmitter {
 
   async sendRequest(method, params = {}, options = {}) {
     await this.ensureStarted();
+    if (this._terminatePromise || !this._child || this._child.exitCode !== null) {
+      await this.ensureStarted();
+    }
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     return this._sendRawRequest(method, params, timeoutMs);
   }

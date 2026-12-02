@@ -265,7 +265,14 @@ export function createExternalSyncController({
     if (isPollingExternal) return;
     const now = Date.now();
     const allBackground = activeTurns.size === 0 && areAllClientsBackground();
-    if (allBackground && backgroundAcpIdleSleepMs > 0 && acpClient.getStatus().running) {
+    const acpStatus = acpClient.getStatus();
+    if (
+      allBackground &&
+      backgroundAcpIdleSleepMs > 0 &&
+      acpStatus.running &&
+      (acpStatus.pendingRequestCount ?? 0) === 0 &&
+      (acpStatus.pendingPermissionCount ?? 0) === 0
+    ) {
       const idleAnchor = Math.max(getBackgroundEnteredAt(), getLastLocalTurnAt());
       if (idleAnchor > 0 && now - idleAnchor >= backgroundAcpIdleSleepMs) {
         try {

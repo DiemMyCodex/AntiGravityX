@@ -138,16 +138,35 @@ export function createBridgeTelemetry({
     broadcast(buildStateSync());
   }
 
+  function isAcpIdleForAuthReset() {
+    if (activeTurns.size > 0) return false;
+    const status = acpClient.getStatus();
+    return (status.pendingRequestCount ?? 0) === 0 && (status.pendingPermissionCount ?? 0) === 0;
+  }
+
+  async function flushPendingAuthResetIfIdle() {
+    if (!pendingAuthReset || !isAcpIdleForAuthReset()) {
+      return false;
+    }
+    pendingAuthReset = false;
+    resetAppliedConfig();
+    if (acpClient.getStatus().running) {
+      await acpClient.sleep('auth_changed');
+    }
+    return true;
+  }
+
   async function syncOAuthChangeIfNeeded() {
     const currentOAuthSig = readOAuthTokenSignature();
     if (!agyHomeDir || !currentOAuthSig || currentOAuthSig === lastOAuthSig) {
+      await flushPendingAuthResetIfIdle();
       return false;
     }
     lastOAuthSig = currentOAuthSig;
     invalidateQuotaCache();
     resetAppliedConfig();
 
-    if (activeTurns.size === 0) {
+    if (isAcpIdleForAuthReset()) {
       pendingAuthReset = false;
       if (acpClient.getStatus().running) {
         await acpClient.sleep('auth_changed');
@@ -401,5 +420,6 @@ export function createBridgeTelemetry({
     setPendingAuthReset: (v) => {
       pendingAuthReset = v;
     },
+    flushPendingAuthResetIfIdle,
   };
 }

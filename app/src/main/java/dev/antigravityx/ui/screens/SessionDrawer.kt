@@ -527,7 +527,6 @@ private fun ClaudeDrawerFooterBar(
                     scaleX = settingsScale
                     scaleY = settingsScale
                 }
-                .clip(CircleShape)
                 .clickable(
                     interactionSource = settingsInteraction,
                     indication = null,

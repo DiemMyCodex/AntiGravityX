@@ -311,6 +311,7 @@ export function createBridgeServer(options = {}) {
     },
     getPendingAuthReset: telemetry.getPendingAuthReset,
     setPendingAuthReset: telemetry.setPendingAuthReset,
+    flushPendingAuthResetIfIdle: telemetry.flushPendingAuthResetIfIdle,
   });
 
   const handleHttpRequest = createHttpRequestHandler({

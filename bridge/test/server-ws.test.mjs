@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AcpClient } from '../src/acp-client.mjs';
+import { AcpClient, isAcpExitedError } from '../src/acp-client.mjs';
 import { resolveOrchestratorAcpTarget } from '../src/event-normalizer.mjs';
 import {
   MAX_WS_PAYLOAD_BYTES,
@@ -1097,6 +1097,167 @@ describe('server.mjs WS RFC 6455 framing, normalization, prompts & /models cache
       await bridge.stop();
       await acpClient.close();
       fs.rmSync(agyHomeDir, { recursive: true, force: true });
+    }
+  });
+
+  test('transparently retries session.new, session.resume, session.config, and pre-progress session.prompt after auth_changed recycle', async () => {
+    assert.equal(isAcpExitedError(new Error('ACP child process terminated (auth_changed)')), true);
+    assert.equal(isAcpExitedError(new Error('ACP child process terminated (background_idle)')), true);
+    assert.equal(isAcpExitedError(new Error('ACP child process terminated (closed)')), false);
+
+    const token = generateSessionToken();
+    const makeConfigOptions = (modelValue = 'gemini-4-neon') => [
+      {
+        id: 'model',
+        category: 'model',
+        currentValue: modelValue,
+        options: [
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        ],
+      },
+    ];
+
+    class StubAuthRecycleAcpClient extends EventEmitter {
+      constructor() {
+        super();
+        this.newCalls = 0;
+        this.resumeCalls = 0;
+        this.setConfigCalls = 0;
+        this.promptCalls = 0;
+        this.ensureStartedCalls = 0;
+        this.initialized = true;
+      }
+
+      getStatus() {
+        return {
+          running: this.initialized,
+          initialized: this.initialized,
+          sleeping: false,
+          closed: false,
+          agentInfo: { version: '1.5.18' },
+          pendingRequestCount: 0,
+          pendingPermissionCount: 0,
+        };
+      }
+
+      getPendingPermissions() {
+        return [];
+      }
+
+      async ensureStarted() {
+        this.ensureStartedCalls += 1;
+        this.initialized = true;
+        return { agentInfo: { version: '1.5.18' }, protocolVersion: 1 };
+      }
+
+      async sessionList() {
+        return { sessions: [{ sessionId: 'sess-recycled', cwd: '/root/workspaces', title: 'Recycled' }] };
+      }
+
+      async sessionNew(params) {
+        this.newCalls += 1;
+        if (this.newCalls === 1) {
+          this.initialized = false;
+          throw new Error('ACP child process terminated (auth_changed)');
+        }
+        this.initialized = true;
+        return {
+          sessionId: 'sess-recycled',
+          cwd: params.cwd ?? '/root/workspaces',
+          configOptions: makeConfigOptions('gemini-4-neon'),
+        };
+      }
+
+      async sessionResume(params) {
+        this.resumeCalls += 1;
+        if (this.resumeCalls === 1) {
+          this.initialized = false;
+          throw new Error('ACP child process terminated (auth_changed)');
+        }
+        this.initialized = true;
+        return {
+          sessionId: params.sessionId,
+          configOptions: makeConfigOptions('gemini-4-neon'),
+        };
+      }
+
+      async sessionSetConfig(params) {
+        this.setConfigCalls += 1;
+        if (this.setConfigCalls === 1) {
+          this.initialized = false;
+          throw new Error('ACP child process terminated (auth_changed)');
+        }
+        this.initialized = true;
+        return { configOptions: makeConfigOptions(params.value) };
+      }
+
+      async sessionPrompt(params) {
+        this.promptCalls += 1;
+        if (this.promptCalls === 1) {
+          this.initialized = false;
+          throw new Error('ACP child process terminated (auth_changed)');
+        }
+        this.initialized = true;
+        this.emit('event', { type: 'text.delta', sessionId: params.sessionId, delta: 'Clean reply' });
+        this.emit('event', { type: 'turn.done', sessionId: params.sessionId, stopReason: 'end_turn' });
+        return { stopReason: 'end_turn' };
+      }
+
+      async close() {}
+    }
+
+    const stubAcp = new StubAuthRecycleAcpClient();
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      acpClient: stubAcp,
+      watchExternal: false,
+      fetchModelsFn: async () => [],
+    });
+
+    const nextNonError = async (ws, predicate) => {
+      for (let i = 0; i < 12; i += 1) {
+        const msg = await ws.nextMessage(2000);
+        if (msg.type === 'error') {
+          throw new Error(`Unexpected WS error: ${msg.code}: ${msg.message}`);
+        }
+        if (predicate(msg)) return msg;
+      }
+      throw new Error('Timed out waiting for expected WS event');
+    };
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.new', cwd: '/root/workspaces' });
+      const createdSync = await nextNonError(ws, (m) => m.type === 'state.sync' && m.sessionId === 'sess-recycled');
+      assert.equal(createdSync.sessionId, 'sess-recycled');
+      assert.equal(stubAcp.newCalls, 2);
+
+      ws.sendJson({ type: 'session.resume', sessionId: 'sess-recycled', cwd: '/root/workspaces' });
+      await nextNonError(ws, (m) => m.type === 'turn.done' && m.stopReason === 'session_loaded');
+      await nextNonError(ws, (m) => m.type === 'state.sync' && m.sessionId === 'sess-recycled');
+      assert.equal(stubAcp.resumeCalls, 2);
+
+      ws.sendJson({ type: 'session.config', sessionId: 'sess-recycled', modelId: 'gemini-4-carbon' });
+      const configSync = await nextNonError(ws, (m) => m.type === 'state.sync' && m.modelId === 'gemini-4-carbon');
+      assert.equal(configSync.modelId, 'gemini-4-carbon');
+      assert.equal(stubAcp.setConfigCalls, 2);
+      assert.equal(stubAcp.resumeCalls, 3);
+
+      ws.sendJson({ type: 'session.prompt', sessionId: 'sess-recycled', prompt: 'hello after recycle' });
+      const promptDone = await nextNonError(ws, (m) => m.type === 'turn.done' && m.stopReason === 'end_turn');
+      assert.equal(promptDone.stopReason, 'end_turn');
+      assert.equal(stubAcp.promptCalls, 2);
+      assert.equal(stubAcp.resumeCalls, 4);
+
+      ws.close();
+    } finally {
+      await bridge.stop();
     }
   });
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AcpRpcError } from './acp-client.mjs';
+import { AcpRpcError, isAcpExitedError } from './acp-client.mjs';
 import {
   escapePbtxtString,
   isPathInsideDir,
@@ -16,14 +16,12 @@ import {
 
 const SAFE_SESSION_ID_REGEX = /^[A-Za-z0-9._-]{3,80}$/;
 const SAFE_FS_UUID_REGEX = /^[0-9a-fA-F-]{8,64}$/;
-const ACP_EXITED_PATTERN = /ACP child process (?:exited|error)|ACP process is not running|ACP stdin is not writable/i;
-
-function isAcpExitedError(err) {
-  return ACP_EXITED_PATTERN.test(String(err?.message ?? ''));
-}
 
 function formatAcpCrashErrorMessage(err) {
   const base = String(err?.message ?? 'ACP child process exited').trim();
+  if (/terminated \(auth_changed\)/i.test(base)) {
+    return 'Session credentials refreshed — runtime restarted cleanly; please retry your request.';
+  }
   if (/signal=SIGKILL/i.test(base)) {
     return `${base} — system memory manager killed the runtime; session re-attached, please retry or narrow heavy commands.`;
   }
@@ -59,6 +57,7 @@ export function createWsCommandHandler({
   setBackgroundEnteredAt,
   getPendingAuthReset,
   setPendingAuthReset,
+  flushPendingAuthResetIfIdle,
 }) {
   let messageSeq = 1;
   const inFlightSessionAttach = new Map();
@@ -68,6 +67,16 @@ export function createWsCommandHandler({
     const next = configCommandQueue.then(fn, fn);
     configCommandQueue = next.catch(() => {});
     return next;
+  }
+
+  async function callSessionNewWithRetry(targetCwd) {
+    try {
+      return await acpClient.sessionNew({ cwd: targetCwd });
+    } catch (err) {
+      if (!isAcpExitedError(err)) throw err;
+      await acpClient.ensureStarted();
+      return acpClient.sessionNew({ cwd: targetCwd });
+    }
   }
 
   function needsOrchestratorConfigSync(sessionId, orchTarget, forceCheck = false) {
@@ -105,7 +114,7 @@ export function createWsCommandHandler({
 
         case 'session.new': {
           const targetCwd = msg.cwd || state.cwd;
-          const res = await acpClient.sessionNew({ cwd: targetCwd });
+          const res = await callSessionNewWithRetry(targetCwd);
           state.sessionId = res?.sessionId ?? null;
           state.cwd = targetCwd;
           captureSessionResultState(res);
@@ -402,7 +411,7 @@ export function createWsCommandHandler({
 
           const createdFreshSession = !sessionId;
           if (!sessionId) {
-            const created = await acpClient.sessionNew({ cwd: state.cwd });
+            const created = await callSessionNewWithRetry(state.cwd);
             sessionId = created?.sessionId ?? null;
             state.sessionId = sessionId;
             captureSessionResultState(created);
@@ -537,12 +546,23 @@ export function createWsCommandHandler({
                 externalSync.broadcastSwarmIfPresent(sessionId);
               }
               externalSync.refreshSummariesSignature();
-              if (getPendingAuthReset() && activeTurns.size === 0) {
-                setPendingAuthReset(false);
-                if (acpClient.getStatus().running) {
-                  try {
-                    await acpClient.sleep('auth_changed');
-                  } catch {
+              if (typeof flushPendingAuthResetIfIdle === 'function') {
+                try {
+                  await flushPendingAuthResetIfIdle();
+                } catch {
+                }
+              } else if (getPendingAuthReset() && activeTurns.size === 0) {
+                const acpStatus = acpClient.getStatus();
+                if (
+                  (acpStatus.pendingRequestCount ?? 0) === 0 &&
+                  (acpStatus.pendingPermissionCount ?? 0) === 0
+                ) {
+                  setPendingAuthReset(false);
+                  if (acpStatus.running) {
+                    try {
+                      await acpClient.sleep('auth_changed');
+                    } catch {
+                    }
                   }
                 }
               }

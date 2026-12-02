@@ -1,4 +1,4 @@
-import { AcpRpcError } from './acp-client.mjs';
+import { AcpRpcError, isAcpExitedError } from './acp-client.mjs';
 import { saveSessionMeta } from './bridge-store.mjs';
 import {
   extractConfigFromOptions,
@@ -101,7 +101,15 @@ export function createSessionConfigController({
     }
     const pending = (async () => {
       try {
-        const res = await acpClient.sessionList(key ? { cwd: key } : {});
+        const listParams = key ? { cwd: key } : {};
+        let res;
+        try {
+          res = await acpClient.sessionList(listParams);
+        } catch (err) {
+          if (!isAcpExitedError(err)) throw err;
+          await acpClient.ensureStarted();
+          res = await acpClient.sessionList(listParams);
+        }
         let sessions = applySessionMetaToList(Array.isArray(res?.sessions) ? res.sessions : []);
         if (state.sessionId && !deletedSet.has(state.sessionId)) {
           const localEntry = state.sessions.find((s) => s && s.sessionId === state.sessionId);
@@ -188,11 +196,6 @@ export function createSessionConfigController({
     return err instanceof AcpRpcError && /session\s+not\s+found/i.test(String(err.message ?? ''));
   }
 
-  function isAcpExitedError(err) {
-    const msg = String(err?.message ?? '');
-    return /ACP child process (?:exited|error)|ACP process is not running|ACP stdin is not writable/i.test(msg);
-  }
-
   async function ensureSessionAttachedSilently(sessionId) {
     if (!sessionId || !SAFE_SESSION_ID_REGEX.test(sessionId)) return false;
     const preserved = {
@@ -202,7 +205,14 @@ export function createSessionConfigController({
     };
     suppressedReplaySessions.add(sessionId);
     try {
-      const res = await acpClient.sessionResume({ sessionId, cwd: state.cwd });
+      let res;
+      try {
+        res = await acpClient.sessionResume({ sessionId, cwd: state.cwd });
+      } catch (err) {
+        if (!isAcpExitedError(err)) throw err;
+        await acpClient.ensureStarted();
+        res = await acpClient.sessionResume({ sessionId, cwd: state.cwd });
+      }
       captureSessionResultState(res);
       syncAppliedConfigFromResult(sessionId, res);
       return true;

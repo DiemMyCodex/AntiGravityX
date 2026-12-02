@@ -324,4 +324,38 @@ class SessionReducersTest {
         assertEquals(EffortLevel.XHIGH, explicitEffortSync.selectedEffort)
         assertEquals("gemini-4-hydrogen-xhigh", explicitEffortSync.selectedModelId)
     }
+
+    @Test
+    fun transientRecycleNoticeOrNull_suppressesOnlyIdlePlannedRecycles() {
+        assertNotNull(
+            transientRecycleNoticeOrNull(
+                wasTurnActive = false,
+                message = "ACP child process terminated (auth_changed)",
+            ),
+        )
+        assertNotNull(
+            transientRecycleNoticeOrNull(
+                wasTurnActive = false,
+                message = "ACP child process terminated (background_idle)",
+            ),
+        )
+        assertNull(
+            transientRecycleNoticeOrNull(
+                wasTurnActive = true,
+                message = "ACP child process terminated (auth_changed)",
+            ),
+        )
+        assertNull(
+            transientRecycleNoticeOrNull(
+                wasTurnActive = false,
+                message = "ACP child process terminated (closed)",
+            ),
+        )
+        assertNull(
+            transientRecycleNoticeOrNull(
+                wasTurnActive = false,
+                message = "Generic bridge failure",
+            ),
+        )
+    }
 }

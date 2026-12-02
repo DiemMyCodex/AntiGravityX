@@ -1,5 +1,6 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -357,6 +358,109 @@ describe('server.mjs OAuth HTTP/WS flows & token refresh', () => {
     } finally {
       await bridge.stop();
       await acpClient.close();
+    }
+  });
+
+  test('defers auth_changed sleep while non-prompt RPC is in flight and drains once idle', async () => {
+    const agyHome = path.join(env.tmpDir, 'agy-oauth-inflight-rpc');
+    fs.mkdirSync(agyHome, { recursive: true });
+    const oauthTokenPath = path.join(agyHome, 'antigravity-oauth-token');
+    fs.writeFileSync(oauthTokenPath, 'secret-token-1', 'utf8');
+
+    const sleepReasons = [];
+    let notifyResumeStarted;
+    const resumeStarted = new Promise((resolve) => {
+      notifyResumeStarted = resolve;
+    });
+    let releaseResume;
+    const resumeBlocked = new Promise((resolve) => {
+      releaseResume = resolve;
+    });
+    let pendingRequestCount = 0;
+
+    const stubAcp = new EventEmitter();
+    stubAcp.running = true;
+    stubAcp.getStatus = () => ({
+      running: stubAcp.running,
+      initialized: stubAcp.running,
+      sleeping: !stubAcp.running,
+      closed: false,
+      agentInfo: { version: '1.5.18' },
+      pendingRequestCount,
+      pendingPermissionCount: 0,
+    });
+    stubAcp.getPendingPermissions = () => [];
+    stubAcp.ensureStarted = async () => {
+      stubAcp.running = true;
+      return { agentInfo: { version: '1.5.18' }, protocolVersion: 1 };
+    };
+    stubAcp.sessionList = async () => ({
+      sessions: [{ sessionId: 'sess-rpc', cwd: '/tmp', title: 'RPC' }],
+    });
+    stubAcp.sessionResume = async (params) => {
+      pendingRequestCount += 1;
+      notifyResumeStarted();
+      try {
+        await resumeBlocked;
+        return { sessionId: params.sessionId, configOptions: [] };
+      } finally {
+        pendingRequestCount -= 1;
+      }
+    };
+    stubAcp.sleep = async (reason) => {
+      sleepReasons.push(reason);
+      stubAcp.running = false;
+    };
+    stubAcp.close = async () => {};
+
+    const token = generateSessionToken();
+    const bridge = createBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      agyHomeDir: agyHome,
+      acpClient: stubAcp,
+      watchExternal: true,
+      externalWatchIntervalMs: 60,
+      externalWatchCooldownMs: 0,
+      fetchQuotaFn: async () => 'Gemini Models\tFive Hour Limit Remaining\t99%\t2026-11-27T12:00:00Z\n',
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const ws = await connectTestWs({ port, pathWithQuery: `/ws?token=${encodeURIComponent(token)}` });
+      await ws.nextMessage(); // initial state.sync
+
+      ws.sendJson({ type: 'session.resume', sessionId: 'sess-rpc' });
+      await resumeStarted;
+
+      // Token switches while session.resume is still awaiting ACP response
+      fs.writeFileSync(oauthTokenPath, 'secret-token-2-updated', 'utf8');
+      await new Promise((r) => setTimeout(r, 220));
+      assert.equal(sleepReasons.length, 0);
+
+      // Complete session.resume -> no error frame emitted
+      releaseResume();
+      const seenTypes = [];
+      let sawError = false;
+      for (let i = 0; i < 6; i += 1) {
+        const msg = await ws.nextMessage(2000);
+        seenTypes.push(msg.type);
+        if (msg.type === 'error') sawError = true;
+        if (seenTypes.includes('turn.done')) break;
+      }
+      assert.equal(sawError, false);
+      assert.ok(seenTypes.includes('turn.done'));
+
+      // Next poll drains the deferred auth_changed sleep cleanly once idle
+      const deadline = Date.now() + 2000;
+      while (!sleepReasons.includes('auth_changed') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      assert.deepEqual(sleepReasons, ['auth_changed']);
+      ws.close();
+    } finally {
+      await bridge.stop();
     }
   });
 });
