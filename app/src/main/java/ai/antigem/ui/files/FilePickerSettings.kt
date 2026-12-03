@@ -115,7 +115,7 @@ fun FilePickerSettingsCard(modifier: Modifier = Modifier) {
             Section(Icons.Outlined.Terminal, L.common.ubuntuChroot) {
                 Hint(
                     "Ubuntu's home folder, read and written through the chroot's IDE bridge as your Ubuntu user. " +
-                        "It works while the chroot runs (with \"Keep running\", also when AntiGem is closed); otherwise the " +
+                        "It works while the chroot runs (with \"Keep running\", also when AntiGravityX is closed); otherwise the " +
                         "picker says that Ubuntu is not running."
                 )
                 Spacer(Modifier.height(6.dp))

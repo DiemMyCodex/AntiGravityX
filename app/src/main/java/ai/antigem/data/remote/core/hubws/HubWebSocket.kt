@@ -195,7 +195,7 @@ internal class HubWebSocket(hubHttpUrl: String, private val client: OkHttpClient
             }
         }
         val request = Request.Builder().url(url)
-            .header("User-Agent", "antiGem-Android-Native")
+            .header("User-Agent", "AntiGravityX-Android-Native")
             .apply { AuthPreferences.edgeHeader()?.let { (n, v) -> header(n, v) } }
             .build()
         // spaced out after failed dials (the callers wait on [dial])

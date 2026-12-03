@@ -327,7 +327,7 @@ object PetFloating : LifecycleOwner, SavedStateRegistryOwner {
         } else if (Build.VERSION.SDK_INT >= 28) {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        title = "AntiGem pet"
+        title = "AntiGravityX pet"
     }
 
     /** [root] with the owners Compose needs, holding a ComposeView with [content]. */

@@ -258,7 +258,7 @@ fun SetupWithAiDialog(source: String, agent: AgentKind, reason: String?, onDismi
     }
 }
 
-private fun copyText(context: Context, text: String): Boolean = SafeClipboard.copy(context, "AntiGem setup prompt", text)
+private fun copyText(context: Context, text: String): Boolean = SafeClipboard.copy(context, "AntiGravityX setup prompt", text)
 
 /** A small "Set up with AI" link under an error, to open [SetupWithAiDialog] again. */
 @Composable

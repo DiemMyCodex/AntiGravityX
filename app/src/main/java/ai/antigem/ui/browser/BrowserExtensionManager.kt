@@ -162,7 +162,7 @@ class BrowserExtensionManager private constructor() {
         val prefs = context.getSharedPreferences("browser_extensions", Context.MODE_PRIVATE)
         if (prefs.getBoolean("sdcard_plugins_noted", false)) return
         val left = runCatching {
-            File("/sdcard/antiGem/extensions").listFiles().orEmpty().any { it.isDirectory && File(it, "manifest.json").isFile }
+            File("/sdcard/AntiGravityX/extensions").listFiles().orEmpty().any { it.isDirectory && File(it, "manifest.json").isFile }
         }.getOrDefault(false)
         if (left) ai.antigem.ui.components.AppToastHelper.showToast(L.browser.extensionManager.pluginsInSdcardAntigemExtensionsNo,
             ai.antigem.ui.components.ChatToastType.INFO)

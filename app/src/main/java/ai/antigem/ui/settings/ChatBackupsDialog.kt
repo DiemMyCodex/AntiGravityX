@@ -227,7 +227,7 @@ internal fun ChatsRestoreDialog(onDismiss: () -> Unit, onStart: (ScriptExecution
                     value = path,
                     onValueChange = { dropTempCopy(); path = it },
                     label = { Text(L.settings.dialog.backupArchivePath) },
-                    placeholder = { Text("/sdcard/Download/Antigem/backups/chats_backup_….zip") },
+                    placeholder = { Text("/sdcard/Download/AntiGravityX/backups/chats_backup_….zip") },
                     singleLine = true,
                     trailingIcon = {
                         IconButton(onClick = { picker.launch("*/*") }, enabled = !copying) {

@@ -20,7 +20,7 @@ object StoragePaths {
         }.getOrNull()?.trimEnd('/') ?: "/storage/emulated/0"
 
     /** Where backups are saved unless the user picks another folder. */
-    val defaultBackupDir: String get() = "$primary/Download/Antigem/backups"
+    val defaultBackupDir: String get() = "$primary/Download/AntiGravityX/backups"
 
     /** The path of a folder picked with OpenDocumentTree (null: not on the phone's storage). */
     fun treeUriToPath(uri: Uri): String? {

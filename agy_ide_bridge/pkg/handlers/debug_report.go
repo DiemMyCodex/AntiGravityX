@@ -847,7 +847,7 @@ func debugNetCheck(t debugNetTarget) map[string]interface{} {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	req, _ := http.NewRequest(http.MethodHead, t.URL, nil)
-	req.Header.Set("User-Agent", "AntiGem-Troubleshoot")
+	req.Header.Set("User-Agent", "AntiGravityX-Troubleshoot")
 	t1 := time.Now()
 	resp, err := client.Do(req)
 	res["http_ms"] = time.Since(t1).Milliseconds()

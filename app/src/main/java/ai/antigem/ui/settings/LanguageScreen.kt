@@ -255,7 +255,7 @@ fun LanguageScreen(onOpenTexts: (String) -> Unit) {
             val json = withContext(Dispatchers.IO) { LanguageManager.export(info.id) }
             if (json == null) { toast(context, L.settings.language.couldNotSave); return@launch }
             if (!SafeClipboard.fits(json)) { toast(context, L.settings.language.tooBigToCopy); return@launch }
-            if (SafeClipboard.copy(context, "AntiGem language", json)) toast(context, L.settings.language.copied)
+            if (SafeClipboard.copy(context, "AntiGravityX language", json)) toast(context, L.settings.language.copied)
         }
     }
 
