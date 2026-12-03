@@ -136,7 +136,7 @@ jobs:
           mkdir -p output
           VERSION_NAME=$(python3 scripts/release_version.py name version.json)
           ./gradlew :app:assembleRelease -Pabi=arm64 -Pnetcap=bundle \
-            --no-daemon --max-workers=2 --stacktrace
+            --parallel --build-cache --stacktrace
           cp app/build/outputs/apk/release/antiGravityX-release.apk "output/AntiGravityX-v${VERSION_NAME}.apk"
 
       - name: Upload Release APK
