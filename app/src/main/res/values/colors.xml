@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
-    <color name="agx_crystal_canvas">#F5F7FC</color>
-    <color name="agx_obsidian_canvas">#0B0E17</color>
-    <color name="agx_accent_blue">#3186FF</color>
-    <color name="agx_accent_violet">#7C3AED</color>
-</resources>
