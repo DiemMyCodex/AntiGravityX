@@ -6,6 +6,17 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      minify_release:
+        description: "Run full R8 minification on Release APK (~8m slower, ~30MB output)"
+        type: boolean
+        required: false
+        default: false
+      build_debug:
+        description: "Also build Debug APK (ai.agxdev1)"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: antigravityx-apk-${{ github.ref }}
@@ -14,9 +25,127 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  GRADLE_ENCRYPTION_KEY: Q29uZmlnQ2FjaGVLZXkxNg==
+
 jobs:
+  build-release:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: agy_ide_bridge/go.mod
+
+      - name: Ensure adaptive launcher icons
+        run: |
+          if ! node scripts/gen-launcher-icons.mjs --check; then
+            if ! command -v rsvg-convert >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends librsvg2-bin
+            fi
+            node scripts/gen-launcher-icons.mjs
+            node scripts/gen-launcher-icons.mjs --check
+          fi
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
+            cp "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+          done
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore incremental build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/build
+            termux-am-build/build
+          key: agx-build-rel-${{ runner.os }}-${{ hashFiles('**/*.kt', '**/*.kts', '**/*.proto', 'version.json') }}
+          restore-keys: |
+            agx-build-rel-${{ runner.os }}-
+
+      - name: Build Release APK
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          MINIFY_RELEASE: ${{ inputs.minify_release == true }}
+        run: |
+          KS_B64="${RELEASE_KEYSTORE_BASE64:-${KEYSTORE_BASE64:-}}"
+          if [ -z "$KS_B64" ]; then
+            echo "No release keystore secret set; skipping signed release build."
+            exit 0
+          fi
+          printf '%s' "$KS_B64" | base64 --decode > app/release.jks
+          trap 'rm -f app/release.jks' EXIT
+          chmod +x gradlew
+          mkdir -p output
+          FAST_FLAG="-PfastApk=true"
+          if [ "$MINIFY_RELEASE" = "true" ]; then
+            FAST_FLAG="-PfastApk=false"
+            echo "Full R8 minification enabled."
+          else
+            echo "Fast release mode enabled (R8 skipped for speed)."
+          fi
+          VERSION_NAME=$(python3 scripts/release_version.py name version.json)
+          ./gradlew :app:assembleRelease -Pabi=arm64 -Pnetcap=bundle ${FAST_FLAG} \
+            --parallel --build-cache --stacktrace
+          cp app/build/outputs/apk/release/antiGravityX-release.apk "output/AntiGravityX-v${VERSION_NAME}.apk"
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravityx-release-apk
+          path: output/*.apk
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_NAME=$(python3 scripts/release_version.py name version.json)
+          APK_FILE="output/AntiGravityX-v${VERSION_NAME}.apk"
+          if [ ! -f "$APK_FILE" ]; then
+            echo "No release APK built; skipping GitHub Release publish."
+            exit 0
+          fi
+          TAG="v${VERSION_NAME}"
+          python3 scripts/release_version.py changelog version.json > release_notes.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release edit "$TAG" --title "AntiGravityX ${TAG}" --notes-file release_notes.txt --prerelease=false --latest
+          else
+            gh release create "$TAG" "$APK_FILE" --title "AntiGravityX ${TAG}" --notes-file release_notes.txt --latest
+          fi
+          rm -f release_notes.txt
+
   build-debug:
     name: Build Debug APK
+    if: github.event_name == 'workflow_dispatch' && inputs.build_debug == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -72,99 +201,3 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
-
-  build-release:
-    name: Build Release APK
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: agy_ide_bridge/go.mod
-
-      - name: Ensure adaptive launcher icons
-        run: |
-          if ! node scripts/gen-launcher-icons.mjs --check; then
-            if ! command -v rsvg-convert >/dev/null 2>&1; then
-              sudo apt-get update -qq
-              sudo apt-get install -y --no-install-recommends librsvg2-bin
-            fi
-            node scripts/gen-launcher-icons.mjs
-            node scripts/gen-launcher-icons.mjs --check
-          fi
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
-            cp "app/src/main/res/mipmap-${d}/ic_launcher_foreground.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
-          done
-
-      - name: Accept Android SDK licenses
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
-          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build Release APK
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          KS_B64="${RELEASE_KEYSTORE_BASE64:-${KEYSTORE_BASE64:-}}"
-          if [ -z "$KS_B64" ]; then
-            echo "No release keystore secret set; skipping signed release build."
-            exit 0
-          fi
-          printf '%s' "$KS_B64" | base64 --decode > app/release.jks
-          trap 'rm -f app/release.jks' EXIT
-          chmod +x gradlew
-          mkdir -p output
-          VERSION_NAME=$(python3 scripts/release_version.py name version.json)
-          ./gradlew :app:assembleRelease -Pabi=arm64 -Pnetcap=bundle \
-            --parallel --build-cache --stacktrace
-          cp app/build/outputs/apk/release/antiGravityX-release.apk "output/AntiGravityX-v${VERSION_NAME}.apk"
-
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: antigravityx-release-apk
-          path: output/*.apk
-          compression-level: 0
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Publish GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          VERSION_NAME=$(python3 scripts/release_version.py name version.json)
-          APK_FILE="output/AntiGravityX-v${VERSION_NAME}.apk"
-          if [ ! -f "$APK_FILE" ]; then
-            echo "No release APK built; skipping GitHub Release publish."
-            exit 0
-          fi
-          TAG="v${VERSION_NAME}"
-          python3 scripts/release_version.py changelog version.json > release_notes.txt
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
-            gh release edit "$TAG" --title "AntiGravityX ${TAG}" --notes-file release_notes.txt --prerelease=false --latest
-          else
-            gh release create "$TAG" "$APK_FILE" --title "AntiGravityX ${TAG}" --notes-file release_notes.txt --latest
-          fi
-          rm -f release_notes.txt

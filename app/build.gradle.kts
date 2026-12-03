@@ -198,6 +198,7 @@ android {
 
     // Local ports differ per app so they can all run side by side: com.termux uses 1234/1235/8765,
     // AntiGem uses 1236/1237/8767 & 1238/1239/8768, AntiGravityX uses 1336/1337/8867 (release) & 1338/1339/8868 (debug)
+    val fastApk = (findProperty("fastApk") as String?)?.trim()?.lowercase() == "true"
     buildTypes {
         debug {
             buildConfigField("int", "BRIDGE_PORT", "1338")
@@ -211,8 +212,8 @@ android {
             buildConfigField("int", "HUB_PORT", "1337")
             buildConfigField("int", "BROWSER_MCP_PORT", "8867")
             buildConfigField("boolean", "HAS_CHROOT", "${hasChroot("release")}")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !fastApk
+            isShrinkResources = !fastApk
             signingConfig = if (file("release.jks").exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
