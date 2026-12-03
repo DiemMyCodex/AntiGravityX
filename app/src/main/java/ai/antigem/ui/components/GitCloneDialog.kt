@@ -308,9 +308,9 @@ fun GitCloneDialog(
                             items(logs) { line ->
                                 val cleanLine = line.replace(Regex("\u001B\\[[;\\d]*m"), "")
                                 val lineColor = when {
-                                    cleanLine.startsWith("❌") || cleanLine.startsWith("fatal:") || cleanLine.startsWith("error:") -> ai.antigem.theme.AppColors.danger
-                                    cleanLine.startsWith("✅") -> ai.antigem.theme.AppColors.success
-                                    cleanLine.startsWith("⚠️") || cleanLine.startsWith("warning:") -> ai.antigem.theme.AppColors.warning
+                                    cleanLine.startsWith("[ERR]") || cleanLine.startsWith("fatal:") || cleanLine.startsWith("error:") -> ai.antigem.theme.AppColors.danger
+                                    cleanLine.startsWith("[OK]") -> ai.antigem.theme.AppColors.success
+                                    cleanLine.startsWith("[WARN]") || cleanLine.startsWith("warning:") -> ai.antigem.theme.AppColors.warning
                                     cleanLine.startsWith("=") || cleanLine.startsWith("[") -> ai.antigem.theme.AppColors.info
                                     else -> ai.antigem.theme.AppColors.editorText
                                 }

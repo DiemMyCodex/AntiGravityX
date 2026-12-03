@@ -111,7 +111,7 @@ object JarvisEvents {
     /** The one line the chat shows for the whole batch. */
     fun label(events: List<Event>): String {
         val parts = events.map { e -> if (e.title.isBlank()) "Mission: ${kindWord(e.kind)}" else "${e.title.take(30)}: ${kindWord(e.kind)}" }
-        val head = if (events.size == 1) "⚡ Jarvis · " else "⚡ Jarvis · ${events.size} updates — "
+        val head = if (events.size == 1) "Jarvis ·" else "Jarvis · ${events.size} updates —"
         return head + parts.take(4).joinToString(" · ") + if (parts.size > 4) " · +${parts.size - 4} more" else ""
     }
 

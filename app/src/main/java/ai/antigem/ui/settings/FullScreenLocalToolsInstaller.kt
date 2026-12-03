@@ -910,7 +910,7 @@ private fun InstallerLog(lines: List<String>, expanded: Boolean, onToggle: () ->
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 14.sp,
                         color = when {
-                            line.contains("⚠") || line.contains("Fail") || line.contains("Error") -> AppColors.danger
+                            line.contains("[WARN]") || line.contains("Fail") || line.contains("Error") -> AppColors.danger
                             line.contains("✓") || line.contains("Success") || line.contains("ready") || line.contains("Extracted") -> QuotaGreen
                             else -> AppColors.editorText
                         }

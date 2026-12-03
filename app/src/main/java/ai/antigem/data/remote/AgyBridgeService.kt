@@ -723,7 +723,7 @@ class AgyBridgeService(
             client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val err = runCatching { JSONObject(response.body?.string().orEmpty()).optString("error") }.getOrNull()
-                    onLine("❌ Error: ${err?.takeIf { it.isNotBlank() } ?: "the server answered HTTP ${response.code} (is the bridge up to date?)"}")
+                    onLine("[ERR] Error: ${err?.takeIf { it.isNotBlank() } ?:"the server answered HTTP ${response.code} (is the bridge up to date?)"}")
                     return@withContext 1
                 }
                 var exit = -1
@@ -738,7 +738,7 @@ class AgyBridgeService(
                 if (exit < 0) 1 else exit
             }
         } catch (e: Exception) {
-            onLine("❌ Error: ${e.message}")
+            onLine("[ERR] Error: ${e.message}")
             1
         }
     }

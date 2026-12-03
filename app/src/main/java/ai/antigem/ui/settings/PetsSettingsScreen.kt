@@ -460,17 +460,17 @@ fun PetEditScreen(kind: PetKind) {
         Text(L.pets.settings.tryIt, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = muted)
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TryChip("👋", L.pets.settings.tryHi) { controller.wave() }
-            TryChip("👆", L.pets.settings.tryTap) { controller.tap() }
-            TryChip(kind.specialEmoji, kind.specialLabel(look)) { controller.special() }
-            TryChip(kind.treatEmoji, L.pets.common.treat) { controller.treat() }
-            TryChip("🤔", if (thinking) L.pets.settings.tryStopThinking else L.pets.settings.tryThink, selected = thinking) { thinking = controller.toggleThinking() }
-            TryChip("🎉", L.common.done) { controller.celebrate() }
-            TryChip("💃", L.components.floatingMascot.dance) { controller.dance() }
-            TryChip("🌀", L.pets.settings.trySpin) { controller.spin() }
-            TryChip("😴", L.components.floatingMascot.nap) { controller.nap() }
-            TryChip("💫", L.pets.settings.tryDizzy) { controller.dizzy() }
-            TryChip("😤", L.pets.settings.tryAngry) { controller.angry() }
+            TryChip("", L.pets.settings.tryHi) { controller.wave() }
+            TryChip("", L.pets.settings.tryTap) { controller.tap() }
+            TryChip("", kind.specialLabel(look)) { controller.special() }
+            TryChip("", L.pets.common.treat) { controller.treat() }
+            TryChip("", if (thinking) L.pets.settings.tryStopThinking else L.pets.settings.tryThink, selected = thinking) { thinking = controller.toggleThinking() }
+            TryChip("", L.common.done) { controller.celebrate() }
+            TryChip("", L.components.floatingMascot.dance) { controller.dance() }
+            TryChip("", L.pets.settings.trySpin) { controller.spin() }
+            TryChip("", L.components.floatingMascot.nap) { controller.nap() }
+            TryChip("", L.pets.settings.tryDizzy) { controller.dizzy() }
+            TryChip("", L.pets.settings.tryAngry) { controller.angry() }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -628,7 +628,7 @@ private fun TryChip(emoji: String, label: String, selected: Boolean = false, onC
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text("$emoji  $label", fontSize = 12.5.sp) }
+        label = { Text(if (emoji.isBlank()) label else "$emoji  $label", fontSize = 12.5.sp) }
     )
 }
 

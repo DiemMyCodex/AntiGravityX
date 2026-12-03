@@ -33,7 +33,7 @@ class AgyCsrfManager {
     fun setCachedToken(hubUrl: String = "", newToken: String) {
         if (newToken.isNotBlank()) {
             _token.value = newToken
-            Log.d(TAG, "⚡ [AgyCsrfManager] CSRF token updated (${newToken.take(8)}...)")
+            Log.d(TAG, "[AgyCsrfManager] CSRF token updated (${newToken.take(8)}...)")
         }
     }
 
@@ -56,7 +56,7 @@ class AgyCsrfManager {
             Log.d(TAG, "[AgyCsrfManager] stale CSRF rejection on $endpoint (sent before the current token): kept")
             return
         }
-        Log.w(TAG, "⚠️ [AgyCsrfManager] CSRF token expired on $endpoint")
+        Log.w(TAG, "[WARN] [AgyCsrfManager] CSRF token expired on $endpoint")
         _token.compareAndSet(current, "")
         _csrfEvents.tryEmit("CSRF token expired on $endpoint")
     }

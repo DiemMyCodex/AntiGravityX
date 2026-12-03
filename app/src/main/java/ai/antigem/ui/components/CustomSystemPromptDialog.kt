@@ -206,7 +206,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                         onClick = { selectedTab = 0 },
                         text = {
                             Text(
-                                text = "🧠 Active Prompt",
+                                text = "Active Prompt",
                                 fontSize = 12.5.sp,
                                 fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
                             )
@@ -217,7 +217,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                         onClick = { selectedTab = 1 },
                         text = {
                             Text(
-                                text = "✍️ Custom Override",
+                                text = " Custom Override",
                                 fontSize = 12.5.sp,
                                 fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
                             )

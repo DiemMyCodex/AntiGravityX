@@ -6501,7 +6501,7 @@ private fun ScriptExecutionDialog(
         executionJob = scope.launch {
             isRunning = true
             logs.clear()
-            logs.add("⚡ Initializing ${info.scriptName}...")
+            logs.add("Initializing ${info.scriptName}...")
             val result = LocalEnvironmentManager.executeScriptLive(
                 context = context,
                 scriptName = info.scriptName,
@@ -6617,9 +6617,9 @@ private fun ScriptExecutionDialog(
                         items(logs) { line ->
                             val cleanLine = line.replace(Regex("\u001B\\[[;\\d]*m"), "")
                             val lineColor = when {
-                                cleanLine.startsWith("❌") || cleanLine.contains("Error", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
-                                cleanLine.startsWith("✅") || cleanLine.startsWith("🎉") || cleanLine.contains("Success", ignoreCase = true) -> ai.antigem.theme.AppColors.success
-                                cleanLine.startsWith("⚠️") || cleanLine.contains("Note:", ignoreCase = true) || cleanLine.contains("Warning:", ignoreCase = true) -> ai.antigem.theme.AppColors.warning
+                                cleanLine.startsWith("[ERR]") || cleanLine.contains("Error", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
+                                cleanLine.startsWith("[OK]") || cleanLine.contains("Success", ignoreCase = true) -> ai.antigem.theme.AppColors.success
+                                cleanLine.startsWith("[WARN]") || cleanLine.contains("Note:", ignoreCase = true) || cleanLine.contains("Warning:", ignoreCase = true) -> ai.antigem.theme.AppColors.warning
                                 cleanLine.startsWith("=") || cleanLine.startsWith("[") -> ai.antigem.theme.AppColors.info
                                 else -> ai.antigem.theme.AppColors.editorText
                             }
@@ -6706,7 +6706,7 @@ private fun CommandExecutionDialog(
         executionJob = scope.launch {
             isRunning = true
             logs.clear()
-            logs.add("⚡ Running: $command...")
+            logs.add("Running: $command...")
             val result = ai.antigem.data.local.LocalEnvironmentManager.executeCommandLive(
                 context = context,
                 command = command
@@ -6822,7 +6822,7 @@ private fun CommandExecutionDialog(
                             val lineColor = when {
                                 cleanLine.contains("ERROR", ignoreCase = true) || cleanLine.contains("FAILED", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
                                 cleanLine.contains("SUCCESS", ignoreCase = true) || cleanLine.contains("✓") || cleanLine.contains("Setting up termux-api") -> ai.antigem.theme.AppColors.success
-                                cleanLine.startsWith("⚡") -> ai.antigem.theme.AppColors.accentTeal
+                                cleanLine.startsWith("RUN") -> ai.antigem.theme.AppColors.accentTeal
                                 else -> ai.antigem.theme.AppColors.editorText
                             }
                             Text(
@@ -7730,19 +7730,19 @@ private fun CommandsSubScreen(
                             FilterChip(
                                 selected = isFileAsk,
                                 onClick = { onSetGlobalCustomFileAccessPolicy("AGENT_SETTING_POLICY_ASK") },
-                                label = { Text("✋ Ask", fontSize = 11.sp) },
+                                label = { Text("Ask", fontSize = 11.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilterChip(
                                 selected = isFileAllow,
                                 onClick = { onSetGlobalCustomFileAccessPolicy("AGENT_SETTING_POLICY_ALLOW") },
-                                label = { Text("✅ Allow", fontSize = 11.sp) },
+                                label = { Text("[OK] Allow", fontSize = 11.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilterChip(
                                 selected = isFileDeny,
                                 onClick = { onSetGlobalCustomFileAccessPolicy("AGENT_SETTING_POLICY_DENY") },
-                                label = { Text("🚫 Deny", fontSize = 11.sp) },
+                                label = { Text("Deny", fontSize = 11.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -7901,8 +7901,8 @@ private fun CommandsSubScreen(
                 val filters = listOf(
                     "ALL" to "All (${allRules.size})",
                     "command" to "⌨️ Command (${allRules.count { it.action.equals("command", ignoreCase = true) }})",
-                    "mcp" to "🔌 MCP (${allRules.count { it.action.equals("mcp", ignoreCase = true) }})",
-                    "read_file" to "📖 Read (${allRules.count { it.action.equals("read_file", ignoreCase = true) }})",
+                    "mcp" to "MCP (${allRules.count { it.action.equals("mcp", ignoreCase = true) }})",
+                    "read_file" to "Read (${allRules.count { it.action.equals("read_file", ignoreCase = true) }})",
                     "write_file" to "✏️ Write (${allRules.count { it.action.equals("write_file", ignoreCase = true) }})"
                 )
 
@@ -7968,7 +7968,7 @@ private fun CommandsSubScreen(
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                                     ) {
                                         Text(
-                                            text = "${rule.actionIcon} ${rule.actionLabel}",
+                                            text = rule.actionLabel,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -8009,9 +8009,9 @@ private fun CommandsSubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 val decisions = listOf(
-                                    Triple("ALLOW", "✅ Allow", QuotaGreen),
-                                    Triple("DENY", "🚫 Deny", MaterialTheme.colorScheme.error),
-                                    Triple("ASK", "❓ Ask", ai.antigem.theme.AppColors.warning)
+                                    Triple("ALLOW", "[OK] Allow", QuotaGreen),
+                                    Triple("DENY", "Deny", MaterialTheme.colorScheme.error),
+                                    Triple("ASK", "Ask", ai.antigem.theme.AppColors.warning)
                                 )
 
                                 decisions.forEach { (decKey, decLabel, decColor) ->
@@ -8209,7 +8209,7 @@ private fun CommandsSubScreen(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
-                                        Text("🛡️ Default", fontSize = 10.5.sp)
+                                        Text("Default", fontSize = 10.5.sp)
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -8220,7 +8220,7 @@ private fun CommandsSubScreen(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
-                                        Text("💻 Machine", fontSize = 10.5.sp)
+                                        Text("Machine", fontSize = 10.5.sp)
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -8231,7 +8231,7 @@ private fun CommandsSubScreen(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
-                                        Text("⚡ Turbo", fontSize = 10.5.sp)
+                                        Text("Turbo", fontSize = 10.5.sp)
                                     }
                                 }
                             }
@@ -8351,11 +8351,11 @@ private data class PermissionGrantRule(
 
     val actionIcon: String
         get() = when (action.lowercase()) {
-            "command" -> "⌨️"
-            "mcp" -> "🔌"
-            "read_file" -> "📖"
-            "write_file" -> "✏️"
-            else -> "⚙️"
+            "command" -> "CMD"
+            "mcp" -> "MCP"
+            "read_file" -> "READ"
+            "write_file" -> "EDIT"
+            else -> "SYS"
         }
 
     companion object {
@@ -8498,9 +8498,9 @@ private fun AddPermissionRuleDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val decs = listOf(
-                        Triple("ALLOW", "✅ Allow", QuotaGreen),
-                        Triple("DENY", "🚫 Deny", MaterialTheme.colorScheme.error),
-                        Triple("ASK", "❓ Ask", ai.antigem.theme.AppColors.warning)
+                        Triple("ALLOW", "[OK] Allow", QuotaGreen),
+                        Triple("DENY", "Deny", MaterialTheme.colorScheme.error),
+                        Triple("ASK", "Ask", ai.antigem.theme.AppColors.warning)
                     )
                     decs.forEach { (key, label, col) ->
                         val isSel = selectedDecision == key

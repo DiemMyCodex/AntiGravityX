@@ -71,7 +71,7 @@ class MiniAppBackgroundWorker(context: Context, params: WorkerParameters) : Coro
             val retry = !outcome.first && runAttemptCount == 0 && NETWORK_ERROR.containsMatchIn(outcome.second)
             MiniAppScheduler.recordRun(ctx, appId, name, started, ms, if (outcome.first) "ok" else "error", outcome.second + if (retry) " (retrying)" else "", reason)
             MiniAppConsole.add(ctx, appId, if (outcome.first) "info" else "error",
-                "⏱ Background task \"$name\" ($reason) ${if (outcome.first) "finished" else "failed"} in ${ms} ms${if (outcome.second.isNotBlank()) ": ${outcome.second}" else ""}${if (retry) " (retrying)" else ""}", "background")
+                "[TASK] Background task \"$name\" ($reason) ${if (outcome.first)"finished" else "failed"} in ${ms} ms${if (outcome.second.isNotBlank()) ": ${outcome.second}" else ""}${if (retry) " (retrying)" else ""}", "background")
             if (!retry && reason == "schedule") MiniAppScheduler.finishedOnce(ctx, appId, name)
             if (retry) Result.retry() else Result.success()
         }

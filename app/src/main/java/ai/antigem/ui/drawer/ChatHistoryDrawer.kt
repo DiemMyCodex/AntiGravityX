@@ -1085,7 +1085,7 @@ fun ChatHistoryDrawer(
                                         onSelectConversation = {
                                             Log.d(
                                                 "CHAT_OPEN_DEBUG",
-                                                "📂 [Drawer] User clicked conversation: id=${conv.id}, title='${conv.title}'"
+                                                "[Drawer] User clicked conversation: id=${conv.id}, title='${conv.title}'"
                                             )
                                             onSelectConversation(conv.id)
                                         },
@@ -1204,7 +1204,7 @@ fun ChatHistoryDrawer(
                                             onSelectConversation = {
                                                 Log.d(
                                                     "CHAT_OPEN_DEBUG",
-                                                    "📂 [Drawer Compact] User clicked conversation: id=${conv.id}, title='${conv.title}'"
+                                                    "[Drawer Compact] User clicked conversation: id=${conv.id}, title='${conv.title}'"
                                                 )
                                                 onSelectConversation(conv.id)
                                             },
@@ -1701,7 +1701,7 @@ private fun ChatHistoryItemRow(
                     }
                 } else null,
                 onClick = {
-                    Log.d("CHAT_OPEN_DEBUG", "📂 [Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
+                    Log.d("CHAT_OPEN_DEBUG", "[Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
                     onSelectConversation(conv.id)
                 }
             )
@@ -2642,7 +2642,7 @@ fun SearchChatsDialog(
                                     .clickable {
                                         Log.d(
                                             "CHAT_OPEN_DEBUG",
-                                            "📂 [Drawer Dialog] User clicked: id=${conv.id}, title='${conv.title}'"
+                                            "[Drawer Dialog] User clicked: id=${conv.id}, title='${conv.title}'"
                                         )
                                         onSelectConversation(conv.id)
                                         onDismiss()

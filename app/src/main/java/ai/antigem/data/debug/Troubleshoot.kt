@@ -912,10 +912,10 @@ object Troubleshoot {
     // ---- report ---------------------------------------------------------------------------------------------------
 
     private fun levelMark(level: Level?): String = when (level) {
-        Level.OK -> "✅"
-        Level.INFO -> "ℹ️"
-        Level.WARN -> "⚠️"
-        Level.BAD -> "❌"
+        Level.OK -> "[OK]"
+        Level.INFO -> "[INFO]"
+        Level.WARN -> "[WARN]"
+        Level.BAD -> "[ERR]"
         null -> ""
     }
 
@@ -941,7 +941,7 @@ object Troubleshoot {
         sb.append("# AntiGravityX troubleshoot report\n\n")
         val bad = r.findings.count { it.level == Level.BAD }
         val warn = r.findings.count { it.level == Level.WARN }
-        val summary = if (bad == 0 && warn == 0) "✅ ${T.noProblems}" else "${if (bad > 0) "❌" else "⚠️"} ${T.summary(bad.toString(), warn.toString())}"
+        val summary = if (bad == 0 && warn == 0) "[OK] ${T.noProblems}" else "${if (bad > 0) "[ERR]" else "[WARN]"} ${T.summary(bad.toString(), warn.toString())}"
         sb.append("**").append(inline(summary)).append("**  \n")
         sb.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(r.startedMs)))
             .append(" · ${r.tookMs} ms · AntiGravityX ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")

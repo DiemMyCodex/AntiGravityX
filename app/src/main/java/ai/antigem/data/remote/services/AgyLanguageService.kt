@@ -72,14 +72,14 @@ suspend fun <Req : Any, Resp : Any> GrpcCall<Req, Resp>.executeSafely(
     val res = execute(request)
     Result.success(res)
 } catch (e: CancellationException) {
-    android.util.Log.w("AGY_RPC", "⚠️ [AgyLanguageService.executeSafely] RPC Cancelled: ${e.message}")
+    android.util.Log.w("AGY_RPC", "[WARN] [AgyLanguageService.executeSafely] RPC Cancelled: ${e.message}")
     throw e
 } catch (e: GrpcException) {
-    android.util.Log.e("AGY_RPC", "❌ [AgyLanguageService.executeSafely] GrpcException: status=${e.grpcStatus}, msg=${e.grpcMessage}", e)
+    android.util.Log.e("AGY_RPC", "[ERR] [AgyLanguageService.executeSafely] GrpcException: status=${e.grpcStatus}, msg=${e.grpcMessage}", e)
     val isCsrfError = e.grpcStatus == GrpcStatus.UNAUTHENTICATED || e.grpcMessage?.contains("CSRF", ignoreCase = true) == true
     if (isCsrfError) {
         val hubUrl = AuthPreferences.currentHubUrl
-        android.util.Log.w("AGY_RPC", "🔄 [AgyLanguageService.executeSafely] CSRF error detected on RPC. Invalidating token...")
+        android.util.Log.w("AGY_RPC", "[AgyLanguageService.executeSafely] CSRF error detected on RPC. Invalidating token...")
         AgyCsrfManager.instance.notifyCsrfExpired(hubUrl, "executeSafely", usedToken = tokenAtStart)
     }
     val err = when {
@@ -89,10 +89,10 @@ suspend fun <Req : Any, Resp : Any> GrpcCall<Req, Resp>.executeSafely(
     }
     Result.failure(err)
 } catch (e: IOException) {
-    android.util.Log.e("AGY_RPC", "❌ [AgyLanguageService.executeSafely] IOException: ${e.message}", e)
+    android.util.Log.e("AGY_RPC", "[ERR] [AgyLanguageService.executeSafely] IOException: ${e.message}", e)
     Result.failure(AgyRpcError.DaemonOffline("Failed to connect to AGY Hub: ${e.message}", e))
 } catch (e: Throwable) {
-    android.util.Log.e("AGY_RPC", "❌ [AgyLanguageService.executeSafely] Throwable: ${e.message}", e)
+    android.util.Log.e("AGY_RPC", "[ERR] [AgyLanguageService.executeSafely] Throwable: ${e.message}", e)
     Result.failure(AgyRpcError.Unknown(e.message ?: "Unexpected error", e))
 }
 }
@@ -116,14 +116,14 @@ fun <Req : Any, Resp : Any> GrpcStreamingCall<Req, Resp>.asFlowSafely(
         }
         channel.close()
     } catch (e: CancellationException) {
-        android.util.Log.d("CHAT_OPEN_DEBUG", "⚠️ [AgyLanguageService.asFlowSafely] Stream cancelled: ${e.message}")
+        android.util.Log.d("CHAT_OPEN_DEBUG", "[WARN] [AgyLanguageService.asFlowSafely] Stream cancelled: ${e.message}")
         throw e
     } catch (e: GrpcException) {
-        android.util.Log.e("CHAT_OPEN_DEBUG", "❌ [AgyLanguageService.asFlowSafely] GrpcException: status=${e.grpcStatus}, msg=${e.grpcMessage}", e)
+        android.util.Log.e("CHAT_OPEN_DEBUG", "[ERR] [AgyLanguageService.asFlowSafely] GrpcException: status=${e.grpcStatus}, msg=${e.grpcMessage}", e)
         val isCsrfError = e.grpcStatus == GrpcStatus.UNAUTHENTICATED || e.grpcMessage?.contains("CSRF", ignoreCase = true) == true
         if (isCsrfError) {
             val hubUrl = AuthPreferences.currentHubUrl
-            android.util.Log.w("CHAT_OPEN_DEBUG", "🔄 [AgyLanguageService.asFlowSafely] CSRF error on stream. Invalidating CSRF cache for $hubUrl...")
+            android.util.Log.w("CHAT_OPEN_DEBUG", "[AgyLanguageService.asFlowSafely] CSRF error on stream. Invalidating CSRF cache for $hubUrl...")
             AgyCsrfManager.instance.notifyCsrfExpired(hubUrl, "asFlowSafely", usedToken = tokenAtStart)
         }
         val err = when (e.grpcStatus) {
@@ -133,10 +133,10 @@ fun <Req : Any, Resp : Any> GrpcStreamingCall<Req, Resp>.asFlowSafely(
         }
         channel.close(err)
     } catch (e: IOException) {
-        android.util.Log.e("CHAT_OPEN_DEBUG", "❌ [AgyLanguageService.asFlowSafely] IOException: ${e.message}", e)
+        android.util.Log.e("CHAT_OPEN_DEBUG", "[ERR] [AgyLanguageService.asFlowSafely] IOException: ${e.message}", e)
         channel.close(AgyRpcError.DaemonOffline("Stream connection broken: ${e.message}", e))
     } catch (e: Throwable) {
-        android.util.Log.e("CHAT_OPEN_DEBUG", "❌ [AgyLanguageService.asFlowSafely] Throwable: ${e.message}", e)
+        android.util.Log.e("CHAT_OPEN_DEBUG", "[ERR] [AgyLanguageService.asFlowSafely] Throwable: ${e.message}", e)
         channel.close(AgyRpcError.Unknown(e.message ?: "Stream error", e))
     } finally {
         responseChannel.cancel()
@@ -144,7 +144,7 @@ fun <Req : Any, Resp : Any> GrpcStreamingCall<Req, Resp>.asFlowSafely(
     }
 
     awaitClose {
-        android.util.Log.d("CHAT_OPEN_DEBUG", "🔒 [AgyLanguageService.asFlowSafely] awaitClose invoked, cancelling channel.")
+        android.util.Log.d("CHAT_OPEN_DEBUG", " [AgyLanguageService.asFlowSafely] awaitClose invoked, cancelling channel.")
         responseChannel.cancel()
         requestChannel.close()
         cancel()

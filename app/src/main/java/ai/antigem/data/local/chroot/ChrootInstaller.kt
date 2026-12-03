@@ -212,14 +212,14 @@ object ChrootInstaller {
             // the archive is only kept for a retry
             downloaded?.second?.delete(); downloaded = null
             _state.value = _state.value.copy(running = false, step = null, progress = 1f, detail = L.local.chrootInstaller.ready, result = install)
-            log("✅ Ubuntu chroot ready at ${install.path} (user ${install.user}, uid ${install.uid})")
+            log("[OK] Ubuntu chroot ready at ${install.path} (user ${install.user}, uid ${install.uid})")
             if (sha != null) Log.d(TAG, "installed from an archive with sha256 $sha")
         } catch (e: kotlinx.coroutines.CancellationException) {
             log("Cancelled.")
             _state.value = _state.value.copy(running = false, error = L.local.chrootInstaller.cancelled, failedStep = step)
         } catch (e: Exception) {
             val msg = e.message ?: e.toString()
-            log("❌ $msg")
+            log("[ERR] $msg")
             _state.value = _state.value.copy(running = false, error = msg, failedStep = step)
         }
     }
@@ -364,7 +364,7 @@ object ChrootInstaller {
             file.delete(); downloaded = null
             throw InstallError(L.local.chrootInstaller.checksumMismatchTheDownloadIsDamaged(actual))
         }
-        log("✅ sha256 matches")
+        log("[OK] sha256 matches")
     }
 
     private suspend fun extract(context: Context, req: ChrootInstallRequest, archive: File?) {
@@ -408,7 +408,7 @@ object ChrootInstaller {
             }
         }, onLine = { log(it) }, timeoutMs = 60 * 60_000L)
         if (!r.ok) throw InstallError(L.local.chrootInstaller.extractionFailedMessage(r.message()))
-        log("✅ Extracted")
+        log("[OK] Extracted")
         // a backup made by AntiGem brings its manifest (the one written before extracting says INSTALLING)
         val f = ChrootManager.scan(context, req.path).firstOrNull { it.path == req.path }
         restoredBackup = f?.takeIf { it.hasManifest && it.manifest["INSTALLING"] == null && !it.manifest["USER"].isNullOrBlank() }
@@ -520,7 +520,7 @@ object ChrootInstaller {
         ChrootManager.addOrUpdate(context, install)
         set(ChrootInstallStep.FINISH, L.local.chrootInstaller.puttingTheBridgeIntoTheChroot)
         val s = ChrootManager.start(context, install, withBridge = true, onLine = { log(it) })
-        if (!s.ok) log("⚠️ ${s.message}")
+        if (!s.ok) log("[WARN] ${s.message}")
         if (req.activate) ChrootManager.activate(context, install)
         createdPath = null
         return install

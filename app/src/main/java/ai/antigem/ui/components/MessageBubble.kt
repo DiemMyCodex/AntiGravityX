@@ -1004,7 +1004,7 @@ fun TokenUsageTelemetryPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "📥 ${formatCompactTokens(usage.promptTokens)}",
+                text = " ${formatCompactTokens(usage.promptTokens)}",
                 fontSize = 10.5.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
@@ -1013,7 +1013,7 @@ fun TokenUsageTelemetryPill(
                 softWrap = false
             )
             Text(
-                text = "📤 ${formatCompactTokens(usage.outputTokens)}",
+                text = "${formatCompactTokens(usage.outputTokens)}",
                 fontSize = 10.5.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
@@ -1023,7 +1023,7 @@ fun TokenUsageTelemetryPill(
             )
             if (usage.cachedTokens > 0) {
                 Text(
-                    text = "⚡ ${formatCompactTokens(usage.cachedTokens)} ($cachePct%)",
+                    text = "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)",
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -1034,7 +1034,7 @@ fun TokenUsageTelemetryPill(
             }
             if (usage.durationMs > 0) {
                 Text(
-                    text = "⏱️ ${formatDuration(usage.durationMs)}",
+                    text = " ${formatDuration(usage.durationMs)}",
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1117,7 +1117,7 @@ fun ContextSummaryCheckpointBanner(
                     color = ClaudeTerracotta,
                     // read without the 🧠 ("brain")
                     modifier = Modifier.weight(1f).clearAndSetSemantics {
-                        contentDescription = L.components.messageBubble.contextCompactedHistorySummarized.replace("🧠", "").trim()
+                        contentDescription = L.components.messageBubble.contextCompactedHistorySummarized.trim()
                     }
                 )
                 Text(

@@ -610,7 +610,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         val targets = withContext(Dispatchers.IO) { MiniAppIntents.targets(ctx, action, type) }.filter { it.id != app.id }
         val android = action in setOf("share", "view", "open") && (file != null || text != null || url != null)
         val items = targets.map { NativeDialog.SheetItem(it.id, it.name, if (it.signed) "▣" else "◇", false) } +
-            (if (android) listOf(NativeDialog.SheetItem("__android__", L.miniapps.miniApp.otherApps, "📤", false)) else emptyList())
+            (if (android) listOf(NativeDialog.SheetItem("__android__", L.miniapps.miniApp.otherApps, "↗", false)) else emptyList())
         if (items.isEmpty()) throw MiniAppError("NotFoundError", "No app accepts \"$action\" for $type")
         val title = when (action) { "share" -> L.miniapps.miniApp.shareWith; "open", "view" -> L.miniapps.miniApp.openWith; "edit" -> L.miniapps.miniApp.editWith; else -> L.miniapps.miniApp.actionWith(action.replaceFirstChar { it.uppercase() }) }
         val pick = host.showDialog(NativeDialog.Sheet(title, items)) as? String ?: return JSONObject.NULL

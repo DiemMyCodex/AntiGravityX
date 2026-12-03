@@ -1,16 +1,10 @@
 {
-  "version_code": 156,
-  "version_name": "2.0.7",
+  "version_code": 157,
+  "version_name": "2.0.8",
   "min_supported_version_code": 2,
   "changelog": [
-    "Promoted AntiGravityX to stable v2.0.7 (removed Beta suffix, Claude Dark default theme, AntiGravityX branding and launcher icon)",
-    "Your pet can now leave the app: Settings → Pets → Outside AntiGravityX shows it over the home screen and other apps, always or only while an agent works",
-    "Added an expand button to the chat's text box: from the third line of text, a button in its top-right corner makes the box fill the screen for long prompts, and shrinks it again",
-    "Added a Chat menu (⋮) to the chat header, with the same actions as a long press on the chat in the sidebar (rename, pin, share, export, delete…)",
-    "Browser: an Automation endpoint in the browser's menu lets Playwright, Puppeteer and other DevTools scripts drive its tabs",
-    "Browser MCP: agents can read a page as Markdown or as a list of its links, and can skip loading images, media, fonts and trackers on pages they only read",
-    "OpenCode installed by the app now also runs in the terminal, and ripgrep (rg) is installed in the built-in environment",
-    "If the phone turns off while AntiGravityX saves its settings and the file gets damaged, the app rebuilds the settings and restores backed-up values"
+    "Removed decorative emojis across UI labels, settings, diagnostics, and mascot menus for a cleaner, more professional interface",
+    "Replaced status/badge emojis with clean text tags ([OK], [WARN], [ERR], [INFO]) and vector Material icons"
   ],
   "is_critical": false
 }

@@ -161,7 +161,7 @@ private fun entriesOf(rows: List<ChatFeedItem>): List<PromptEntry> {
         val msg = r.message
         // only the start is shown: a long pasted prompt is never scanned whole
         val text = msg.content.take(300).trim().replace(WHITESPACE, " ")
-            .ifEmpty { if (msg.attachments.isNotEmpty()) "📎 " + L.chat.promptNav.attachmentOnly else "" }
+            .ifEmpty { if (msg.attachments.isNotEmpty()) "[File] " + L.chat.promptNav.attachmentOnly else "" }
         val time = if (msg.createdAt > 0) {
             android.text.format.DateUtils.formatSameDayTime(msg.createdAt, now, java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).toString()
         } else ""

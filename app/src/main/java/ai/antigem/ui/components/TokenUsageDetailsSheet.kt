@@ -186,13 +186,13 @@ fun TokenUsageDetailsSheet(usage: TokenUsage, onViewPayload: (() -> Unit)?, onDi
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text("#${i + 1}", fontSize = 12.sp, color = muted, fontFamily = FontFamily.Monospace, modifier = Modifier.width(30.dp))
-                                Text("📥 ${grouped(call.input)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.info, maxLines = 1, softWrap = false)
-                                Text("📤 ${grouped(call.output)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.success, maxLines = 1, softWrap = false)
+                                Text(" ${grouped(call.input)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.info, maxLines = 1, softWrap = false)
+                                Text("${grouped(call.output)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.success, maxLines = 1, softWrap = false)
                                 if (call.cacheRead > 0) {
-                                    Text("⚡ ${grouped(call.cacheRead)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = c.warning, maxLines = 1, softWrap = false)
+                                    Text("${grouped(call.cacheRead)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = c.warning, maxLines = 1, softWrap = false)
                                 }
                                 if (call.cacheWrite > 0) {
-                                    Text("💾 ${grouped(call.cacheWrite)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, softWrap = false)
+                                    Text(" ${grouped(call.cacheWrite)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, softWrap = false)
                                 }
                                 Spacer(Modifier.weight(1f))
                                 call.cost?.takeIf { it > 0 }?.let {

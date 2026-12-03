@@ -684,7 +684,7 @@ internal class PetSim(d0: Float) {
         when (t) {
             Trick.WANDER -> pickWanderTarget()
             Trick.WAVE -> if (!speechVisible && Random.nextInt(2) == 0) say(lines.hello(), 1.8f)
-            Trick.YAWN -> if (!speechVisible) say("*yawn* 🥱", 1.6f)
+            Trick.YAWN -> if (!speechVisible) say("*yawn*", 1.6f)
             Trick.SPECIAL -> art?.specialStart(this)
             else -> Unit
         }
@@ -863,7 +863,7 @@ internal class PetSim(d0: Float) {
             3 -> {
                 setMood(Mood.SURPRISED, 0.8f)
                 squash.vel -= 6f
-                say("Boop! 👉", 1.4f)
+                say("Boop!", 1.4f)
             }
             else -> {
                 setMood(Mood.LOVE, 1.4f)
@@ -896,7 +896,7 @@ internal class PetSim(d0: Float) {
         menuOpen = false
         startTrick(Trick.SPIN)
         burst(P_SPARKLE, 8)
-        say("Wheee! ✨", 1.4f)
+        say("Wheee!", 1.4f)
         light()
     }
 

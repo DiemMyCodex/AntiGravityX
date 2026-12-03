@@ -238,7 +238,7 @@ object TrajectoryParser {
                             val stepErr = extractStepError(step)
                             if (stepErr != null) {
                                 val existing = turnStepTexts[stepIndex]
-                                turnStepTexts[stepIndex] = if (existing != null) "$existing\n\n⚠️ $stepErr" else "⚠️ $stepErr"
+                                turnStepTexts[stepIndex] = if (existing != null) "$existing\n\n[WARN] $stepErr" else "[WARN] $stepErr"
                             }
                         }
                     }
@@ -682,7 +682,7 @@ object TrajectoryParser {
                     val name = item.optString("name", "")
                     val isDir = item.optBoolean("isDir", false)
                     val size = item.optString("sizeBytes", "")
-                    val prefix = if (isDir) "📁" else "📄"
+                    val prefix = if (isDir) "[dir]" else "[file]"
                     val suffix = if (size.isNotBlank()) " ($size bytes)" else ""
                     items.add("$prefix $name$suffix")
                 }

@@ -420,7 +420,7 @@ private fun RepoRow(repo: GitHubManager.Repo, ownLogin: String?, onClone: () -> 
                 if (repo.isArchived) Pill(L.settings.gitHub.archived, dim)
             }
             repo.description?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            val meta = listOfNotNull(repo.language, if (repo.stars > 0) "★ ${repo.stars}" else null, repo.pushedAt?.take(10)?.let { L.settings.gitHub.updatedValue(it) })
+            val meta = listOfNotNull(repo.language, if (repo.stars > 0) " ${repo.stars}" else null, repo.pushedAt?.take(10)?.let { L.settings.gitHub.updatedValue(it) })
             if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), fontSize = 11.sp, color = dim)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

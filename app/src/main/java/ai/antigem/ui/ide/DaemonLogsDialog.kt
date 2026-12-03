@@ -172,8 +172,8 @@ fun DaemonLogsDialog(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         color = when {
-                                            logLine.contains("🎉") || logLine.contains("✅") -> ai.antigem.theme.AppColors.success
-                                            logLine.contains("❌") -> ai.antigem.theme.AppColors.danger
+                                            logLine.contains("[OK]") || logLine.contains("Success", ignoreCase = true) -> ai.antigem.theme.AppColors.success
+                                            logLine.contains("[ERR]") || logLine.contains("Failed", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
                                             logLine.contains("SSH Execution Output") -> ai.antigem.theme.AppColors.info
                                             else -> ai.antigem.theme.AppColors.editorText
                                         }

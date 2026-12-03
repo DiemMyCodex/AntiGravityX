@@ -330,7 +330,7 @@ object IdeDaemonManager {
             val ep = AuthPreferences.currentBridgeHttpUrl.removePrefix("http://").removePrefix("https://")
             _statusMessage.value = L.daemon.ideDaemonManager.runningOnEp(ep)
             if (previousStatus != DaemonStatus.RUNNING) {
-                log("✅ Unified Bridge & IDE Daemon is online on ${AuthPreferences.currentBridgeHttpUrl}!")
+                log("[OK] Unified Bridge & IDE Daemon is online on ${AuthPreferences.currentBridgeHttpUrl}!")
                 _serverReconnectedEvent.tryEmit(Unit)
             }
             true
@@ -339,7 +339,7 @@ object IdeDaemonManager {
             val ep = AuthPreferences.currentBridgeHttpUrl.removePrefix("http://").removePrefix("https://")
             _statusMessage.value = "Server Offline ($ep)"
             if (!isSilent || previousStatus == DaemonStatus.RUNNING) {
-                log("❌ Server is offline on ${AuthPreferences.currentBridgeHttpUrl}/api/health")
+                log("[ERR] Server is offline on ${AuthPreferences.currentBridgeHttpUrl}/api/health")
             }
             false
         }

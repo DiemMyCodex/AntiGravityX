@@ -935,7 +935,7 @@ fun LocalToolsInstallDialog(
                                                 fontSize = 10.sp,
                                                 fontFamily = FontFamily.Monospace,
                                                 lineHeight = 13.sp,
-                                                color = if (logLine.contains("⚠") || logLine.contains("Fail") || logLine.contains("Error")) {
+                                                color = if (logLine.contains("[WARN]") || logLine.contains("Fail") || logLine.contains("Error")) {
                                                     ai.antigem.theme.AppColors.danger
                                                 } else if (logLine.contains("✓") || logLine.contains("Success") || logLine.contains("ready") || logLine.contains("Extracted")) {
                                                     QuotaGreen

@@ -544,14 +544,14 @@ fun MarkdownContent(
         val bStart = System.nanoTime()
         val parsed = parseMarkdownBlocks(content, toolCalls)
         val bDt = (System.nanoTime() - bStart) / 1_000_000.0
-        Log.d("PERF_TRACE", "  🔨 [Markdown Parse] len=${content.length}, blocks=${parsed.size}, took=${"%.2f".format(bDt)}ms")
+        Log.d("PERF_TRACE", " [Markdown Parse] len=${content.length}, blocks=${parsed.size}, took=${"%.2f".format(bDt)}ms")
         parsed
     }
 
     SideEffect {
         val dt = (System.nanoTime() - t0) / 1_000_000.0
         if (dt > 1.0) {
-            Log.w("PERF_TRACE", "  📦 [MarkdownContent Comp] len=${content.length}, blocks=${blocks.size}, took=${"%.2f".format(dt)}ms")
+            Log.w("PERF_TRACE", " [MarkdownContent Comp] len=${content.length}, blocks=${blocks.size}, took=${"%.2f".format(dt)}ms")
         }
     }
 
@@ -2109,7 +2109,7 @@ fun MarkdownTableView(
 
     SideEffect {
         val dt = (System.nanoTime() - t0) / 1_000_000.0
-        Log.d("PERF_TRACE", "📊 [Table Comp] rows=${table.rows.size}, cols=$numCols, took=${"%.2f".format(dt)}ms")
+        Log.d("PERF_TRACE", " [Table Comp] rows=${table.rows.size}, cols=$numCols, took=${"%.2f".format(dt)}ms")
     }
 
     BoxWithConstraints(
@@ -2541,7 +2541,7 @@ private fun buildRichAnnotatedString(
                         background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" 💬 $displayLabel ")
+                builder.append(" $displayLabel")
                 builder.pop()
                 builder.pop()
             } else if (isFile) {
@@ -2622,7 +2622,7 @@ private fun buildRichAnnotatedString(
                         background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" 💬 $displayLabel ")
+                builder.append(" $displayLabel")
                 builder.pop()
                 builder.pop()
             } else if (isFile) {
@@ -2682,7 +2682,7 @@ private fun buildRichAnnotatedString(
                     background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
                 )
             )
-            builder.append(" 💬 $displayLabel ")
+            builder.append(" $displayLabel")
             builder.pop()
             builder.pop()
         } else if (fullMatch.startsWith("file:///", ignoreCase = true)) {
@@ -2965,7 +2965,7 @@ private fun parseErrorPayloadToBlock(raw: String): MarkdownBlock.AgentError {
         }
     } catch (_: Exception) {}
 
-    val clean = raw.removePrefix("⚠️").trim()
+    val clean = raw.removePrefix("[WARN]").trim()
     val lines = clean.lines()
     val firstLine = lines.firstOrNull() ?: L.components.markdown.agentExecutionError
     val rest = if (lines.size > 1) lines.drop(1).joinToString("\n").trim() else ""
@@ -3296,7 +3296,7 @@ fun parseMarkdownBlocks(
         }
 
         // 0.5 Warning notice / fallback error notice starting with ⚠️
-        if (line.trimStart().startsWith("⚠️")) {
+        if (line.trimStart().startsWith("[WARN]")) {
             val errorLines = mutableListOf<String>()
             errorLines.add(line.trimStart())
             i++

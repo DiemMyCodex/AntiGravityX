@@ -33,6 +33,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -455,20 +464,20 @@ internal fun PetMenu(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            MascotMenuChip("💃", L.components.floatingMascot.dance, onDance)
-            MascotMenuChip(kind.specialEmoji, kind.specialLabel(look), onSpecial)
-            MascotMenuChip(kind.treatEmoji, L.pets.common.treat, onTreat)
+            MascotMenuChip(Icons.Outlined.MusicNote, L.components.floatingMascot.dance, onDance)
+            MascotMenuChip(Icons.Outlined.AutoAwesome, kind.specialLabel(look), onSpecial)
+            MascotMenuChip(Icons.Outlined.StarOutline, L.pets.common.treat, onTreat)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            MascotMenuChip("😴", L.components.floatingMascot.nap, onNap)
-            MascotMenuChip("⚙️", L.common.settings, onSettings)
-            MascotMenuChip("👋", L.common.hide, onHide)
+            MascotMenuChip(Icons.Outlined.Bedtime, L.components.floatingMascot.nap, onNap)
+            MascotMenuChip(Icons.Outlined.Settings, L.common.settings, onSettings)
+            MascotMenuChip(Icons.Outlined.VisibilityOff, L.common.hide, onHide)
         }
     }
 }
 
 @Composable
-private fun MascotMenuChip(emoji: String, label: String, onClick: () -> Unit) {
+private fun MascotMenuChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .size(width = 74.dp, height = 50.dp)
@@ -478,7 +487,7 @@ private fun MascotMenuChip(emoji: String, label: String, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(emoji, fontSize = 16.sp, lineHeight = 18.sp)
+        Icon(icon, contentDescription = null, tint = MascotText, modifier = Modifier.size(17.dp))
         Text(label, color = MascotText, fontSize = 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

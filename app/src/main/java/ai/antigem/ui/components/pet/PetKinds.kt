@@ -5,14 +5,14 @@ import org.json.JSONObject
 
 /** Every pet. [id] is what Settings saves; [emoji] follows its name in "I'm …!", [treatEmoji] is on the menu's Treat chip. */
 enum class PetKind(val id: String, val emoji: String, val treatEmoji: String, val specialEmoji: String) {
-    GEMMY("gemmy", "💜", "⭐", "✨"),
-    KITSU("kitsu", "🦊", "🍣", "🔥"),
-    FROST("frost", "🐻‍❄️", "🐟", "🪓"),
-    BEEP("beep", "🤖", "🔋", "📡"),
-    MOCHI("mochi", "🐱", "🥛", "😽"),
-    CINDER("cinder", "🐉", "🌶️", "🔥"),
-    MIST("mist", "👻", "🍬", "🌫️"),
-    LOTL("lotl", "🦎", "🦐", "🫧");
+    GEMMY("gemmy", "", "", ""),
+    KITSU("kitsu", "", "", ""),
+    FROST("frost", "", "", ""),
+    BEEP("beep", "", "", ""),
+    MOCHI("mochi", "", "", ""),
+    CINDER("cinder", "", "", ""),
+    MIST("mist", "", "", ""),
+    LOTL("lotl", "", "", "");
 
     val displayName: String get() = when (this) {
         GEMMY -> L.pets.gemmy.name
@@ -259,14 +259,14 @@ internal class PetLines(private val kind: PetKind, private val petName: String, 
     fun name(): String = L.pets.common.imName(petName, kind.emoji)
 
     fun hello(): String = when (kind) {
-        PetKind.GEMMY -> listOf("Hi! 👋", L.components.floatingMascot.heyThere, L.components.floatingMascot.helloFriend).random()
-        PetKind.KITSU -> listOf("Hi! 👋", L.pets.kitsu.hello).random()
-        PetKind.FROST -> listOf("Hi! 👋", L.pets.frost.hello).random()
-        PetKind.BEEP -> listOf("Hi! 👋", L.pets.beep.hello).random()
-        PetKind.MOCHI -> listOf("Hi! 👋", L.pets.mochi.hello).random()
-        PetKind.CINDER -> listOf("Hi! 👋", L.pets.cinder.hello).random()
-        PetKind.MIST -> listOf("Hi! 👋", L.pets.mist.hello).random()
-        PetKind.LOTL -> listOf("Hi! 👋", L.pets.lotl.hello).random()
+        PetKind.GEMMY -> listOf("Hi!", L.components.floatingMascot.heyThere, L.components.floatingMascot.helloFriend).random()
+        PetKind.KITSU -> listOf("Hi!", L.pets.kitsu.hello).random()
+        PetKind.FROST -> listOf("Hi!", L.pets.frost.hello).random()
+        PetKind.BEEP -> listOf("Hi!", L.pets.beep.hello).random()
+        PetKind.MOCHI -> listOf("Hi!", L.pets.mochi.hello).random()
+        PetKind.CINDER -> listOf("Hi!", L.pets.cinder.hello).random()
+        PetKind.MIST -> listOf("Hi!", L.pets.mist.hello).random()
+        PetKind.LOTL -> listOf("Hi!", L.pets.lotl.hello).random()
     }
 
     fun tap(): String = (
@@ -319,7 +319,7 @@ internal class PetLines(private val kind: PetKind, private val petName: String, 
     ).random()
 
     fun work(): String = listOf(
-        L.components.floatingMascot.onIt, "Thinking… 🤔", L.components.floatingMascot.agentIsCooking,
+        L.components.floatingMascot.onIt, "Thinking…", L.components.floatingMascot.agentIsCooking,
         when (kind) {
             PetKind.GEMMY -> L.components.floatingMascot.onIt
             PetKind.KITSU -> L.pets.kitsu.work
@@ -332,13 +332,13 @@ internal class PetLines(private val kind: PetKind, private val petName: String, 
         }
     ).random()
 
-    fun grab(): String = listOf("Woah! 😲", L.components.floatingMascot.whereAreWeGoing, L.components.floatingMascot.upWeGo, L.components.floatingMascot.carefulWithMe).random()
-    fun fling(): String = listOf("Wheeee! 🚀", "Yaaay! 🎢", L.components.floatingMascot.woohoo).random()
-    fun ouch(): String = listOf("Ouch! 💫", L.components.floatingMascot.oof, "Bonk! 🤕").random()
+    fun grab(): String = listOf("Woah!", L.components.floatingMascot.whereAreWeGoing, L.components.floatingMascot.upWeGo, L.components.floatingMascot.carefulWithMe).random()
+    fun fling(): String = listOf("Wheeee!", "Yaaay!", L.components.floatingMascot.woohoo).random()
+    fun ouch(): String = listOf("Ouch!", L.components.floatingMascot.oof, "Bonk!").random()
     fun dizzy(): String = listOf(L.components.floatingMascot.woahDizzy, L.components.floatingMascot.theRoomIsSpinning).random()
     fun angry(): String = listOf(L.components.floatingMascot.heyStopPoking, L.components.floatingMascot.grrThatsEnough).random()
     fun wake(): String = listOf(L.components.floatingMascot.huhImAwake, L.components.floatingMascot.fiveMoreMinutes, L.components.floatingMascot.whaOhHi).random()
-    fun done(): String = listOf("Done! ✨", L.components.floatingMascot.taDa, L.components.floatingMascot.allFinished).random()
+    fun done(): String = listOf("Done!", L.components.floatingMascot.taDa, L.components.floatingMascot.allFinished).random()
     fun dance(): String = L.components.floatingMascot.letsDance
     fun nap(): String = L.components.floatingMascot.napTime
     fun bye(): String = L.components.floatingMascot.byeBye

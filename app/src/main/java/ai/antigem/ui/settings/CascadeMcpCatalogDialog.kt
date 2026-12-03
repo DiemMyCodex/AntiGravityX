@@ -314,7 +314,7 @@ private fun CascadePluginCard(
                 if (plugin.local != null && plugin.local.commands.isNotEmpty()) {
                     val cmd = plugin.local.commands.values.firstOrNull()?.template
                     Text(
-                        text = "⚡ Stdio: ${cmd?.command ?: "CLI"} ${(cmd?.args ?: emptyList()).take(2).joinToString(" ")}...",
+                        text = "Stdio: ${cmd?.command ?:"CLI"} ${(cmd?.args ?: emptyList()).take(2).joinToString(" ")}...",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
@@ -324,7 +324,7 @@ private fun CascadePluginCard(
                     )
                 } else if (plugin.remote != null && plugin.remote.template != null) {
                     Text(
-                        text = "🌐 Remote: ${plugin.remote.template.serverUrl}",
+                        text = "Remote: ${plugin.remote.template.serverUrl}",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = GeminiBlue,

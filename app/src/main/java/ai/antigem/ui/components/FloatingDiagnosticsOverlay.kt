@@ -94,7 +94,7 @@ fun FloatingDiagnosticsOverlay(
                         )
 
                         Text(
-                            text = "🧵 ${snapshot.activeJvmThreads}",
+                            text = " ${snapshot.activeJvmThreads}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = ai.antigem.theme.AppColors.editorText,
@@ -102,7 +102,7 @@ fun FloatingDiagnosticsOverlay(
                         )
 
                         Text(
-                            text = "⚡${snapshot.agyRunning + snapshot.ideRunning}r",
+                            text = "${snapshot.agyRunning + snapshot.ideRunning}r",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (snapshot.agyRunning > 0) ai.antigem.theme.AppColors.info else ai.antigem.theme.AppColors.editorMuted,
@@ -111,7 +111,7 @@ fun FloatingDiagnosticsOverlay(
 
                         if (snapshot.agyQueued > 0 || snapshot.ideQueued > 0) {
                             Text(
-                                text = "⏳${snapshot.agyQueued + snapshot.ideQueued}q",
+                                text = "${snapshot.agyQueued + snapshot.ideQueued}q",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ai.antigem.theme.AppColors.danger,
@@ -120,7 +120,7 @@ fun FloatingDiagnosticsOverlay(
                         }
 
                         Text(
-                            text = "🔌${snapshot.agyConns + snapshot.ideConns}c",
+                            text = "${snapshot.agyConns + snapshot.ideConns}c",
                             fontSize = 11.sp,
                             color = ai.antigem.theme.AppColors.editorMuted,
                             fontFamily = FontFamily.Monospace

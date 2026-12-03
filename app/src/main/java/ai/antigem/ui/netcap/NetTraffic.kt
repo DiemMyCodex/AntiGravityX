@@ -392,12 +392,12 @@ internal fun OpenTag() = Tag(L.netcap.ui.openTag, AppColors.success)
 private fun StatusBadge(r: NetRow) {
     val live = r.liveness()
     when {
-        r.paused.isNotEmpty() -> Tag("⏸", AppColors.warning, filled = true)
+        r.paused.isNotEmpty() -> Tag("PAUSE", AppColors.warning, filled = true)
         r.error.isNotEmpty() -> Tag(if (r.status > 0) "${r.status}" else "ERR", AppColors.danger, filled = true)
         live == Liveness.WAITING -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = AppColors.textSecondary)
         live == Liveness.OPEN && r.status == 0 -> OpenTag()
         r.status > 0 -> Tag("${r.status}", statusColor(r.status))
-        r.tls == "passthrough" || r.tls == "untrusted" -> Tag("🔒", AppColors.textSecondary)
+        r.tls == "passthrough" || r.tls == "untrusted" -> Tag("TLS", AppColors.textSecondary)
         else -> Unit
     }
 }

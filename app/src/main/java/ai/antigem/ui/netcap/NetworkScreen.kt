@@ -285,7 +285,7 @@ private fun NetHome(tab: NetTab, onTab: (NetTab) -> Unit, engineState: NetcapMan
             subtitle = listOfNotNull(
                 if (st.sessionId.isNotEmpty()) L.netcap.ui.sessionLine(st.sessionName.ifEmpty { st.sessionId }, st.sessionFlows) else null,
                 // a simulated slow / lossy / offline network is easy to forget: always said here
-                if (st.conditions != "off") "⚠ " + conditionsLabel(st.conditions) else null
+                if (st.conditions != "off") "[WARN]" + conditionsLabel(st.conditions) else null
             ).joinToString(" · ").ifEmpty { null },
             onBack = null
         ) {

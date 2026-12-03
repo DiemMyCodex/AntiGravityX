@@ -888,7 +888,7 @@ object LocalEnvironmentManager {
                 val shortage = StorageSpace.shortage(appContext.filesDir, expectedArchive + StorageSpace.MARGIN_BYTES, ENV_LABEL)
                     ?: StorageSpace.shortage(appContext.filesDir, total, ENV_LABEL, reclaimable = oldEnvBytes)
                 if (shortage != null) {
-                    log("❌ $shortage")
+                    log("[ERR] $shortage")
                     return@withContext failInstall(appContext, shortage)
                 }
             }
@@ -1362,7 +1362,7 @@ object LocalEnvironmentManager {
             val unpackBytes = if (unpackedZipBytes > 0) unpackedZipBytes else (archiveToExtract.length() * UNPACK_RATIO).toLong()
             StorageSpace.shortage(appContext.filesDir, unpackBytes + StorageSpace.MARGIN_BYTES, ENV_LABEL, reclaimable = oldEnvBytes)?.let { shortage ->
                 archiveToExtract.delete()
-                log("❌ $shortage")
+                log("[ERR] $shortage")
                 return@withContext failInstall(appContext, shortage)
             }
 
@@ -1703,7 +1703,7 @@ object LocalEnvironmentManager {
 
             if (installedSize < 5 * 1024 * 1024L) {
                 val errorMsg = L.local.environmentManager.verificationFailedInstalledPackage(installedSizeStr)
-                log("❌ $errorMsg")
+                log("[ERR] $errorMsg")
                 cleanupFailedInstall(appContext, authPreferences)
                 updateInstallNotification(appContext, L.local.environmentManager.installationFailed, errorMsg, -2, ongoing = false, force = true)
                 _installerState.value = LocalInstallerState.Error(
@@ -1722,7 +1722,7 @@ object LocalEnvironmentManager {
 
             if (!testRes.output.contains("GEMINI_LOCAL_TOOLS_OK")) {
                 val errorMsg = L.local.environmentManager.shellVerificationTestFailedOutput(testRes.output)
-                log("❌ $errorMsg")
+                log("[ERR] $errorMsg")
                 cleanupFailedInstall(appContext, authPreferences)
                 updateInstallNotification(appContext, L.local.environmentManager.installationFailed, errorMsg, -2, ongoing = false, force = true)
                 _installerState.value = LocalInstallerState.Error(
@@ -1754,7 +1754,7 @@ object LocalEnvironmentManager {
                 totalDiskUsageFormatted = getFormattedDiskSpace(appContext)
             )
             updateInstallNotification(appContext, L.local.environmentManager.installationComplete, L.local.environmentManager.termuxLinuxEnvironmentIsVerifiedAnd, 100, ongoing = false, force = true)
-            log("✅ Local environment ready and verified! Total space: ${getFormattedDiskSpace(appContext)}")
+            log("[OK] Local environment ready and verified! Total space: ${getFormattedDiskSpace(appContext)}")
             if (wasChroot && ai.antigem.data.agent.AgentPreferences.hasChosenSync(appContext)) {
                 LocalServerManager.startServer(appContext, forceRestart = true)
             } else {
@@ -1770,7 +1770,7 @@ object LocalEnvironmentManager {
                 File(appContext.cacheDir, "inner_bootstrap.zip").delete()
                 if (unpackStarted) prefixDir.deleteRecursively()
                 cleanupFailedInstall(appContext, authPreferences)
-                log("❌ Out of storage: ${e.message}")
+                log("[ERR] Out of storage: ${e.message}")
                 return@withContext failInstall(appContext, StorageSpace.outOfSpaceMessage(ENV_LABEL))
             }
             cleanupFailedInstall(appContext, authPreferences)
@@ -1792,7 +1792,7 @@ object LocalEnvironmentManager {
 
     private suspend fun cleanupFailedInstall(context: Context, authPreferences: AuthPreferences) {
         try {
-            log("🧹 Cleaning up incomplete/failed installation via uninstaller (resetEnvironment)...")
+            log("[CLEAN] Cleaning up incomplete/failed installation via uninstaller (resetEnvironment)...")
             resetEnvironment(context)
             authPreferences.setLocalToolsInstalled(false)
             authPreferences.setLocalToolsEnabled(false)
@@ -1923,7 +1923,7 @@ object LocalEnvironmentManager {
                 ensureTermuxApiDispatcher(context)
             }
         }
-        else log("⚠ Could not reinstall $names (exit ${result.exitCode}). Run in the terminal later: pkg install --reinstall $names")
+        else log("[WARN] Could not reinstall $names (exit ${result.exitCode}). Run in the terminal later: pkg install --reinstall $names")
     }
 
     /**
@@ -1994,7 +1994,7 @@ object LocalEnvironmentManager {
         val inStream = try {
             context.assets.open(assetName)
         } catch (e: Exception) {
-            log("ℹ Minimal Glibc asset ($assetName) not found in APK: ${e.message}")
+            log("[INFO] Minimal Glibc asset ($assetName) not found in APK: ${e.message}")
             return false
         }
 
@@ -2043,7 +2043,7 @@ object LocalEnvironmentManager {
             TermuxRelocation.relocateIfNeeded(context, glibcDir)
             true
         } catch (e: Exception) {
-            val err = "❌ Failed extracting glibc-min asset: ${e.localizedMessage ?: e.message}"
+            val err = "[ERR] Failed extracting glibc-min asset: ${e.localizedMessage ?: e.message}"
             log(err)
             Log.e(TAG, err, e)
             false
@@ -2200,7 +2200,7 @@ object LocalEnvironmentManager {
                     extractSingleDebFile(debFile, prefixDir, dpkgStatusFile, appContext)
                     log("✓ Extracted package ($extractedCount/$totalDebs): $pkgName")
                 } catch (e: Exception) {
-                    log("⚠ Failed extracting deb ${debFile.name}: ${e.message}")
+                    log("[WARN] Failed extracting deb ${debFile.name}: ${e.message}")
                 }
                 extractedCount++
                 onProgress(extractedCount, totalDebs, debFile.name.substringBefore("_"))
@@ -2691,7 +2691,7 @@ All files created here persist inside the application.
 
         // without the environment there is no home folder to run in (starting the process would throw)
         if (!isTermuxInstalled(context)) {
-            val msg = "❌ Error: the local environment isn't installed. Install it first, then try again."
+            val msg = "[ERR] Error: the local environment isn't installed. Install it first, then try again."
             withContext(Dispatchers.Main) { onLogLine(msg) }
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
@@ -2709,7 +2709,7 @@ All files created here persist inside the application.
         }
 
         if (!scriptFile.exists()) {
-            val msg = "❌ Error: Script '$scriptName' not found at ${scriptFile.absolutePath}!"
+            val msg = "[ERR] Error: Script '$scriptName' not found at ${scriptFile.absolutePath}!"
             withContext(Dispatchers.Main) { onLogLine(msg) }
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
@@ -2741,7 +2741,7 @@ All files created here persist inside the application.
         val process = try {
             pb.start()
         } catch (e: IOException) {
-            val msg = "❌ Error: could not start $scriptName: ${e.message}"
+            val msg = "[ERR] Error: could not start $scriptName: ${e.message}"
             withContext(Dispatchers.Main) { onLogLine(msg) }
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
@@ -2785,7 +2785,7 @@ All files created here persist inside the application.
 
         // without the environment there is no home folder to run in (starting the process would throw)
         if (!isTermuxInstalled(context)) {
-            val msg = "❌ Error: the local environment isn't installed. Install it first, then try again."
+            val msg = "[ERR] Error: the local environment isn't installed. Install it first, then try again."
             withContext(Dispatchers.Main) { onLogLine(msg) }
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
@@ -2814,7 +2814,7 @@ All files created here persist inside the application.
         val process = try {
             pb.start()
         } catch (e: IOException) {
-            val msg = "❌ Error: could not start the command: ${e.message}"
+            val msg = "[ERR] Error: could not start the command: ${e.message}"
             withContext(Dispatchers.Main) { onLogLine(msg) }
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
@@ -2837,7 +2837,7 @@ All files created here persist inside the application.
                 durationMs = System.currentTimeMillis() - startTime
             )
         } catch (e: Exception) {
-            val msg = "❌ Error executing command: ${e.message}"
+            val msg = "[ERR] Error executing command: ${e.message}"
             withContext(Dispatchers.Main) { onLogLine(msg) }
             LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         } finally {
