@@ -115,6 +115,7 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         ai.antigem.theme.ChatWallpaper.init(this)
         // the app language (Settings → Language), from its cache, before the first screen draws
         ai.antigem.i18n.LanguageManager.init(this)
+        ai.antigem.data.service.AgentReplyNotifier.install(this)
         UpdateCheckWorker.schedule(this)
         PluginUpdateCheckWorker.schedule(this)
         // mini app reminders and exact-time tasks: alarms again (Android may have dropped them), off the main thread

@@ -44,7 +44,8 @@ class SettingsRowItem(
     val onClick: () -> Unit
 )
 
-/** A page of settings rows: rounded groups (no titles) like a phone's settings app; empty groups are skipped. */
+val LocalSettingsTopInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
 @Composable
 fun SettingsRowList(
     groups: List<List<SettingsRowItem>>,
@@ -52,11 +53,11 @@ fun SettingsRowList(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState()
 ) {
-    // iOS-style bounce, also when the page is short and cannot scroll
+    val topInset = LocalSettingsTopInset.current
     Column(
         modifier.fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, top = topInset + 14.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         groups.filter { it.isNotEmpty() }.forEach { SettingsRowGroup(it, cardBg) }

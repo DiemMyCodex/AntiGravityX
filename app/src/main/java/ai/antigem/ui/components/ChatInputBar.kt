@@ -688,11 +688,12 @@ fun ChatInputBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(26.dp),
                 baseColor = AppColors.card,
                 level = GlassLevel.ELEVATED,
                 accent = inputAccent,
-                shadowElevation = 6.dp
+                blurRadius = 28.dp,
+                useLiveBackdrop = true
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -1268,7 +1269,7 @@ fun ChatInputBar(
                             .padding(start = 4.dp, end = 4.dp, bottom = 2.dp, top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val pillFill = SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE)
+                        val pillFill = SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE, liveBlur = true)
                         val pillBorder = SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE)
 
                         Surface(

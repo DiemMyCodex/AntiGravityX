@@ -1,11 +1,11 @@
 {
-  "version_code": 158,
-  "version_name": "2.0.9",
+  "version_code": 159,
+  "version_name": "2.1.0",
   "min_supported_version_code": 2,
   "changelog": [
-    "Redesigned app surfaces with a soft frosted-glass UI (SoftGlass tokens, specular borders, and GPU-cached ambient backdrop)",
-    "Upgraded ChatInputBar, TopAppBar, drawers, agent cards, floating switcher, settings cards, IDE, Browser, Notes, and Private Space to unified soft glass",
-    "Optimized GitHub Actions release pipeline with Go build/mod caching, treeless git checkout, and parallel Gradle tuning"
+    "Upgraded soft glass UI to real-time blurred liquid glass (Android 12+ RenderEffect backdrop blur, curved specular rims, removed inner elevation shadow artifact)",
+    "Chat screen, navigation drawer, and Settings now blur scrolling content and atmospheric backdrop directly through floating glass panels",
+    "Added native high-priority Android notifications when AI agents finish replying or need tool approval while the app is in the background"
   ],
   "is_critical": false
 }

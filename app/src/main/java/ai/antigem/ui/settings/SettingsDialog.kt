@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -456,87 +457,35 @@ fun SettingsDialog(
     val cardBg = ai.antigem.theme.AppColors.card
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
+    val settingsBackdrop = ai.antigem.theme.rememberLiquidGlassBackdropState()
+    var settingsTopBarHeightPx by remember { mutableIntStateOf(0) }
+    val settingsDensity = androidx.compose.ui.platform.LocalDensity.current
+    val settingsTopBarDp = if (settingsTopBarHeightPx > 0) with(settingsDensity) { settingsTopBarHeightPx.toDp() } else 64.dp
+    val usesEdgeToEdgeList = currentSection == SettingsSection.MAIN || currentSection == SettingsSection.APPEARANCE ||
+        currentSection == SettingsSection.CLAUDE || currentSection == SettingsSection.COMMANDS
+
     ai.antigem.ui.components.ProvideBouncyOverscroll {
+    CompositionLocalProvider(
+        ai.antigem.theme.LocalLiquidGlassBackdrop provides settingsBackdrop,
+        LocalSettingsTopInset provides settingsTopBarDp
+    ) {
     Surface(
         modifier = Modifier
             .fillMaxSize()
             .softGlassBackdrop(),
         color = Color.Transparent
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.imeAnimationTarget)
         ) {
-            // Top App Bar
-            TopAppBar(
-                title = {
-                    // a Claude Code page names itself here (it has no header of its own)
-                    val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
-                    val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
-                    val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
-                    Column {
-                        Text(
-                            text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(claudePage.title) else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (currentSection != SettingsSection.MAIN) {
-                            Text(
-                                text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else currentSection.subtitle,
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        leave {
-                            if (currentSection != SettingsSection.MAIN) {
-                                currentSection = currentSection.parent
-                            } else {
-                                onDismiss()
-                            }
-                        }
-                    }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = L.common.back,
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(onClick = { leave(onDismiss) }) {
-                        Text(
-                            text = L.common.done,
-                            color = ClaudeTerracotta,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ai.antigem.theme.SoftGlass.topBarColor(MaterialTheme.colorScheme.surface, isDark, scrolledUnder = true)
-                )
-            )
-
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            )
-
-            // Animated Screen Content
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(ai.antigem.theme.recordLiquidGlassBackdrop(settingsBackdrop))
+            ) {
             AnimatedContent(
                 targetState = currentSection,
                 transitionSpec = {
@@ -550,7 +499,7 @@ fun SettingsDialog(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .weight(1f),
+                    .then(if (usesEdgeToEdgeList) Modifier else Modifier.padding(top = settingsTopBarDp)),
                 label = "SettingsSectionTransition"
             ) { section ->
                 // pages that use the Termux environment's tools: a notice while the Ubuntu chroot runs this phone
@@ -965,7 +914,88 @@ fun SettingsDialog(
                     )
                 }
             }
+            }
+
+            SoftGlassSurface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { settingsTopBarHeightPx = it.size.height },
+                shape = RoundedCornerShape(0.dp),
+                baseColor = MaterialTheme.colorScheme.surface,
+                level = GlassLevel.SUBTLE,
+                borderWidth = 0.dp,
+                blurRadius = 24.dp,
+                useLiveBackdrop = true
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                    TopAppBar(
+                        title = {
+                            val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
+                            val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
+                            val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
+                            Column {
+                                Text(
+                                    text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(claudePage.title) else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
+                                        else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (currentSection != SettingsSection.MAIN) {
+                                    Text(
+                                        text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
+                                            else if (isCodexPage) codexPage.subtitle else currentSection.subtitle,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = {
+                                leave {
+                                    if (currentSection != SettingsSection.MAIN) {
+                                        currentSection = currentSection.parent
+                                    } else {
+                                        onDismiss()
+                                    }
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = L.common.back,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        },
+                        actions = {
+                            TextButton(onClick = { leave(onDismiss) }) {
+                                Text(
+                                    text = L.common.done,
+                                    color = ClaudeTerracotta,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent
+                        ),
+                        windowInsets = WindowInsets(0, 0, 0, 0)
+                    )
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    )
+                }
+            }
         }
+    }
     }
     } // ProvideBouncyOverscroll
 }

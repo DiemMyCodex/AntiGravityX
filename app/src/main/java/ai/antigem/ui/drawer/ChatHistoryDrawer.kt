@@ -612,16 +612,21 @@ fun ChatHistoryDrawer(
         DeleteChatDialog(target, onDismiss = { conversationToDelete = null }, onDelete = onDeleteConversation)
     }
 
-    val sidebarWallpaper = ai.antigem.theme.hasThemeWallpaper()
     val isDarkDrawer = ai.antigem.theme.isAppInDarkTheme()
     ModalDrawerSheet(
         modifier = modifier
-            .fillMaxWidth(0.82f)
-            .clip(DrawerDefaults.shape)
-            .themeWallpaper(),
-        drawerContainerColor = if (sidebarWallpaper) Color.Transparent else ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDarkDrawer, ai.antigem.theme.GlassLevel.ELEVATED),
+            .fillMaxWidth(0.82f),
+        drawerContainerColor = Color.Transparent,
         drawerTonalElevation = 0.dp
     ) {
+        ai.antigem.theme.SoftGlassSurface(
+            modifier = Modifier.fillMaxSize(),
+            shape = DrawerDefaults.shape,
+            baseColor = MaterialTheme.colorScheme.surface,
+            level = ai.antigem.theme.GlassLevel.CARD,
+            blurRadius = 28.dp,
+            useLiveBackdrop = true
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1501,6 +1506,7 @@ fun ChatHistoryDrawer(
                     onDismiss = { showFullSearchDialog = false }
                 )
             }
+        }
         }
     }
 }

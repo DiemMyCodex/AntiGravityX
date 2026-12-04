@@ -147,10 +147,8 @@ fun ControlChip(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
-    val isDark = ai.antigem.theme.isAppInDarkTheme()
-    val glassBase = ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, ai.antigem.theme.GlassLevel.ELEVATED)
-    Surface(
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).then(
+    ai.antigem.theme.SoftGlassSurface(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).then(
             when {
                 onLongClick != null -> Modifier.combinedClickable(
                     onLongClickLabel = onLongClickLabel,
@@ -161,12 +159,12 @@ fun ControlChip(
                 else -> Modifier
             }
         ),
-        shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) color.copy(alpha = 0.15f).compositeOver(glassBase) else glassBase,
-        border = BorderStroke(
-            1.dp,
-            ai.antigem.theme.SoftGlass.borderBrush(isDark, if (highlighted) color else null, ai.antigem.theme.GlassLevel.SUBTLE)
-        )
+        shape = RoundedCornerShape(16.dp),
+        baseColor = if (highlighted) color else MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.SUBTLE,
+        accent = if (highlighted) color else null,
+        blurRadius = 20.dp,
+        useLiveBackdrop = true
     ) {
         Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {

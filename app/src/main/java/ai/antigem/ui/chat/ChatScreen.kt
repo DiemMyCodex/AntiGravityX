@@ -1,9 +1,12 @@
 package ai.antigem.ui.chat
 
 import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.LocalLiquidGlassBackdrop
 import ai.antigem.theme.SoftGlass
 import ai.antigem.theme.SoftGlassSurface
 import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.recordLiquidGlassBackdrop
+import ai.antigem.theme.rememberLiquidGlassBackdropState
 import ai.antigem.theme.softGlass
 import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.components.ChatToast
@@ -305,17 +308,15 @@ private fun ChatJumpButton(
         exit = fadeOut() + scaleOut(targetScale = 0.8f),
         modifier = modifier
     ) {
-        val isDark = isAppInDarkTheme()
-        Surface(
+        SoftGlassSurface(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onJump(showUpArrow) },
             shape = CircleShape,
-            color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.FLOATING),
-            tonalElevation = 0.dp,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, SoftGlass.borderBrush(isDark, level = GlassLevel.FLOATING))
+            baseColor = MaterialTheme.colorScheme.surface,
+            level = GlassLevel.FLOATING,
+            blurRadius = 20.dp
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -1788,15 +1789,16 @@ fun ChatScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val chatBackdrop = rememberLiquidGlassBackdropState()
 
     CompositionLocalProvider(
         LocalFileLinkHandler provides fileLinkHandler,
         ai.antigem.ui.components.LocalChatWorkspace provides currentConv?.workspaceUri?.takeIf { it.isNotBlank() }?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
         androidx.compose.ui.platform.LocalUriHandler provides safeUriHandler,
-        ai.antigem.ui.components.LocalSnackbarHostState provides snackbarHostState
+        ai.antigem.ui.components.LocalSnackbarHostState provides snackbarHostState,
+        LocalLiquidGlassBackdrop provides chatBackdrop
     ) {
-        // the theme's wallpaper behind the whole chat screen (TEST: only a few themes have one, see ThemeExtras)
-        Box(modifier = Modifier.fillMaxSize().themeWallpaper()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 // while the artifacts panel or fullscreen floating terminal is open over it, keep TalkBack & D-pad focus out of the chat behind it
@@ -2064,13 +2066,15 @@ fun ChatScreen(
                 } else null
             )
         }
-        Scaffold(
-            snackbarHost = {},
-            topBar = topBar@{
-                // no bar while the text box is expanded: the box reaches the top of the screen
-                if (inputExpanded) return@topBar
-                // The chat's title on the left, the agents' status dot with the project on the right. A thin line shows
-                // under the bar only once messages scroll beneath it.
+        var topBarHeightPx by remember { mutableIntStateOf(0) }
+        var bottomInsetPx by remember { mutableFloatStateOf(0f) }
+        var rootBottomY by remember { mutableFloatStateOf(0f) }
+        val topInsetDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() }
+            else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 52.dp
+        val bottomInsetDp = if (bottomInsetPx > 0f) with(density) { bottomInsetPx.toDp() }
+            else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 108.dp
+        val topBarContent: @Composable () -> Unit = {
+            if (!inputExpanded) {
                 val scrolledUnder by remember(listState) { derivedStateOf { listState.canScrollBackward } }
                 val isDarkTop = isAppInDarkTheme()
                 val topBarLineAlpha by androidx.compose.animation.core.animateFloatAsState(
@@ -2078,15 +2082,19 @@ fun ChatScreen(
                     animationSpec = tween(180),
                     label = "top_bar_line"
                 )
-                val topBarLineColor = if (isDarkTop) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                val topBarContainer = if (topBarLineAlpha > 0.01f) {
-                    SoftGlass.topBarColor(ai.antigem.theme.AppColors.surface, isDarkTop, scrolledUnder = true)
-                        .copy(alpha = SoftGlass.topBarColor(ai.antigem.theme.AppColors.surface, isDarkTop, scrolledUnder = true).alpha * topBarLineAlpha)
-                } else {
-                    ai.antigem.theme.chatPartBackground()
-                }
+                val topBarLineColor = if (isDarkTop) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                SoftGlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { topBarHeightPx = it.size.height },
+                    shape = RoundedCornerShape(0.dp),
+                    baseColor = ai.antigem.theme.AppColors.surface,
+                    level = GlassLevel.SUBTLE,
+                    borderWidth = 0.dp,
+                    blurRadius = 24.dp,
+                    useLiveBackdrop = scrolledUnder && messages.isNotEmpty()
+                ) {
                 TopAppBar(
-                    // shorter than Material's 64dp: one line of title and the small project pill need less
                     expandedHeight = 52.dp,
                     modifier = Modifier.drawWithContent {
                         drawContent()
@@ -2474,33 +2482,32 @@ fun ChatScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = topBarContainer
+                        containerColor = Color.Transparent
                     )
                 )
-            },
-            containerColor = ai.antigem.theme.chatPartBackground(),
-            contentWindowInsets = WindowInsets.statusBars
-        ) { paddingValues ->
-            // Synchronized container that moves seamlessly with the IME keyboard
-            Column(
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    rootBottomY = coords.localToRoot(Offset(0f, coords.size.height.toFloat())).y
+                }
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
-                    .navigationBarsPadding()
-                    .windowInsetsPadding(WindowInsets.imeAnimationTarget)
+                    .recordLiquidGlassBackdrop(chatBackdrop)
+                    .themeWallpaper()
             ) {
                 Box(
                     modifier = Modifier
-                        // the expanded text box takes the screen: the chat folds to nothing but stays loaded, so its
-                        // scroll position is still there when the box shrinks back
-                        .then(if (inputExpanded) Modifier.height(0.dp) else Modifier.weight(1f))
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            // This box ends where the input area starts; the jump button sits 12dp + 38dp above that.
-                            // Y only: the chat is hidden by moving it sideways, which doesn't change it.
-                            val bottomY = coords.localToRoot(Offset(0f, coords.size.height.toFloat())).y
-                            onBottomAreaTopChanged(if (inputExpanded) null else bottomY - with(density) { (12 + 38).dp.toPx() })
-                        }
+                        .fillMaxSize()
+                        .padding(
+                            top = if (messages.isEmpty()) topInsetDp else 0.dp,
+                            bottom = if (messages.isEmpty()) bottomInsetDp else 0.dp
+                        )
                 ) {
                     val sysStatus = systemConnectionState.status
                     val isServerInitializing = sysStatus == ai.antigem.data.remote.SystemStatus.STARTING || sysStatus == ai.antigem.data.remote.SystemStatus.ACQUIRING_CSRF || (sysStatus == ai.antigem.data.remote.SystemStatus.OFFLINE && isInitialGracePeriod)
@@ -2813,7 +2820,7 @@ fun ChatScreen(
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize().then(chatBounce.modifier),
-                                    contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
+                                    contentPadding = PaddingValues(top = topInsetDp + 8.dp, bottom = bottomInsetDp + 12.dp),
                                     userScrollEnabled = chatBounce.userScrollEnabled,
                                     overscrollEffect = chatBounce.overscrollEffect
                                 ) {
@@ -3003,13 +3010,29 @@ fun ChatScreen(
                                         }
                                     }
 
-                                    // Bottom spacer to ensure scrolling reaches comfortably above the input box
                                     item(key = "bottom_anchor") {
                                         Spacer(modifier = Modifier.height(16.dp))
                                     }
                                 }
                         }
                     }
+                }
+            }
+
+            Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                topBarContent()
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .then(if (inputExpanded) Modifier.fillMaxSize().statusBarsPadding() else Modifier)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.imeAnimationTarget)
+            ) {
+                if (!inputExpanded) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
 
                     // Floating Scroll Up / Scroll Down Button (Instant Movement). It reads the scroll flags itself, so only
                     // the button redraws when they change, not this whole area (see ChatJumpButton)
@@ -3235,6 +3258,20 @@ fun ChatScreen(
                         }
                     }
                 }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (inputExpanded) Modifier.weight(1f) else Modifier)
+                        .onGloballyPositioned { coords ->
+                            val topY = coords.localToRoot(Offset.Zero).y
+                            if (rootBottomY > 0f) {
+                                bottomInsetPx = (rootBottomY - topY).coerceAtLeast(0f)
+                            }
+                            onBottomAreaTopChanged(if (inputExpanded) null else topY - with(density) { (12 + 38).dp.toPx() })
+                        }
+                ) {
 
                 // Dynamic Bridge / Project / Model Initialization Banner
                 AnimatedVisibility(
@@ -3616,6 +3653,7 @@ fun ChatScreen(
                     onExpandedChange = { inputExpanded = it },
                     modifier = if (inputExpanded) Modifier.weight(1f) else Modifier
                 )
+                }
             }
         }
     }
