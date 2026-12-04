@@ -97,39 +97,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             store.currentConversation.map { it?.agent?.name ?: "none" }.distinctUntilChanged()
                 .collect { ai.antigem.crash.CrashBreadcrumbs.chatAgent = it }
         }
-        viewModelScope.launch {
-            var wasRunning = false
-            isCurrentChatActivelyRunning.collect { running ->
-                if (wasRunning && !running) {
-                    val conv = store.currentConversation.value
-                    val lastAssistant = store.messages.value.lastOrNull {
-                        it.role == MessageRole.ASSISTANT && !it.isStreaming && it.content.isNotBlank()
-                    }
-                    if (lastAssistant != null) {
-                        ai.antigem.data.service.AgentReplyNotifier.notifyReply(
-                            context = getApplication(),
-                            agent = conv?.agent ?: AgentKind.AGY,
-                            messageId = lastAssistant.id,
-                            rawContent = lastAssistant.content,
-                            conversationTitle = conv?.title
-                        )
-                    }
-                }
-                wasRunning = running
-            }
-        }
-        viewModelScope.launch {
-            pendingApprovals.collect { approvals ->
-                val first = approvals.firstOrNull() ?: return@collect
-                val conv = store.currentConversation.value
-                ai.antigem.data.service.AgentReplyNotifier.notifyApproval(
-                    context = getApplication(),
-                    agent = conv?.agent ?: AgentKind.AGY,
-                    detail = first.toolCall.command,
-                    key = first.toolCall.id
-                )
-            }
-        }
     }
 
     private val isClaudeActive get() = store.currentConversation.value?.agent == AgentKind.CLAUDE
@@ -1998,6 +1965,42 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             authPrefs.isDevModeEnabled.collect { _isDevModeEnabled.value = it }
+        }
+
+        // Notify in background after all StateFlow properties (isCurrentChatActivelyRunning, pendingApprovals,
+        // messages) are initialized: viewModelScope uses Dispatchers.Main.immediate and runs synchronously in init.
+        viewModelScope.launch {
+            var wasRunning = false
+            isCurrentChatActivelyRunning.collect { running ->
+                if (wasRunning && !running) {
+                    val conv = store.currentConversation.value
+                    val lastAssistant = messages.value.lastOrNull {
+                        it.role == MessageRole.ASSISTANT && !it.isStreaming && it.content.isNotBlank()
+                    }
+                    if (lastAssistant != null) {
+                        ai.antigem.data.service.AgentReplyNotifier.notifyReply(
+                            context = getApplication(),
+                            agent = conv?.agent ?: AgentKind.AGY,
+                            messageId = lastAssistant.id,
+                            rawContent = lastAssistant.content,
+                            conversationTitle = conv?.title
+                        )
+                    }
+                }
+                wasRunning = running
+            }
+        }
+        viewModelScope.launch {
+            pendingApprovals.collect { approvals ->
+                val first = approvals.firstOrNull() ?: return@collect
+                val conv = store.currentConversation.value
+                ai.antigem.data.service.AgentReplyNotifier.notifyApproval(
+                    context = getApplication(),
+                    agent = conv?.agent ?: AgentKind.AGY,
+                    detail = first.toolCall.command,
+                    key = first.toolCall.id
+                )
+            }
         }
 
     }
