@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.recordLiquidGlassBackdrop
 import ai.antigem.theme.softGlassBackdrop
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -484,7 +485,7 @@ fun SettingsDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(ai.antigem.theme.recordLiquidGlassBackdrop(settingsBackdrop))
+                    .recordLiquidGlassBackdrop(settingsBackdrop)
             ) {
             AnimatedContent(
                 targetState = currentSection,

@@ -125,10 +125,9 @@ object AgentReplyNotifier {
             val largeIcon = runCatching {
                 BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
             }.getOrNull()
-            val style = NotificationCompat.BigTextStyle().bigText(body).apply {
-                if (!subText.isNullOrBlank() && subText != "New Chat" && subText != "Conversation") {
-                    setSummaryText(subText)
-                }
+            val style = NotificationCompat.BigTextStyle().bigText(body)
+            if (!subText.isNullOrBlank() && subText != "New Chat" && subText != "Conversation") {
+                style.setSummaryText(subText)
             }
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_home_chat)
