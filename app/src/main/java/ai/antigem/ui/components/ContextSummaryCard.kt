@@ -66,13 +66,14 @@ fun ActiveContextSummaryCard(
     val isDark = MaterialTheme.colorScheme.background.red < 0.5f
     val bgColor = if (isDark) ClaudeThinkingDark else ClaudeThinkingLight
 
-    Card(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.25f)),
-        colors = CardDefaults.cardColors(containerColor = bgColor)
+        shape = RoundedCornerShape(14.dp),
+        baseColor = bgColor,
+        level = ai.antigem.theme.GlassLevel.CARD,
+        accent = ClaudeTerracotta
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -352,13 +353,14 @@ fun LiveSummarizingCard(
     pendingQueuedMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f))
+        shape = RoundedCornerShape(14.dp),
+        baseColor = MaterialTheme.colorScheme.surfaceVariant,
+        level = ai.antigem.theme.GlassLevel.CARD,
+        accent = ClaudeTerracotta
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

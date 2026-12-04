@@ -176,8 +176,9 @@ private fun NotesList(
     val pinned = shown.filter { it.pinned }
     val others = shown.filterNot { it.pinned }
 
-    Column(Modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.background, shadowElevation = 1.dp) {
+    val isDarkNotes = ai.antigem.theme.isAppInDarkTheme()
+    Column(Modifier.fillMaxSize().then(ai.antigem.theme.softGlassBackdrop())) {
+        Surface(color = ai.antigem.theme.SoftGlass.topBarColor(MaterialTheme.colorScheme.surface, isDarkNotes, scrolledUnder = true), shadowElevation = 1.dp) {
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
@@ -308,10 +309,11 @@ private fun EmptyState(message: String) {
 @Composable
 private fun NoteCard(note: Note, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    ai.antigem.theme.SoftGlassSurface(
+        shape = RoundedCornerShape(16.dp),
+        baseColor = MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.CARD,
+        accent = if (note.pinned) ClaudeTerracotta else null,
         modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

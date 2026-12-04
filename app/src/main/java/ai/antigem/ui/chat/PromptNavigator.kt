@@ -300,13 +300,12 @@ private fun PromptArrows(
         derivedStateOf { positionOf(cache.of(rows.value), listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
     }
     val p = position
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        baseColor = MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.FLOATING,
+        shadowElevation = 6.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
             ArrowButton(Icons.Filled.KeyboardArrowUp, L.chat.promptNav.previousPrompt, enabled = p.previousRow >= 0) { onJump(p.previousRow) }
@@ -374,10 +373,10 @@ private fun PromptListSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, ai.antigem.theme.isAppInDarkTheme(), ai.antigem.theme.GlassLevel.ELEVATED),
         tonalElevation = 0.dp,
         dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

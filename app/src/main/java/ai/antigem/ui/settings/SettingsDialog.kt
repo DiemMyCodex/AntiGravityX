@@ -455,11 +455,12 @@ fun SettingsDialog(
     val cardBg = ai.antigem.theme.AppColors.card
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-    // every list in settings bounces at its ends like iOS instead of Android's stretch
     ai.antigem.ui.components.ProvideBouncyOverscroll {
     Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        modifier = Modifier
+            .fillMaxSize()
+            .then(ai.antigem.theme.softGlassBackdrop()),
+        color = Color.Transparent
     ) {
         Column(
             modifier = Modifier
@@ -525,7 +526,7 @@ fun SettingsDialog(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = ai.antigem.theme.SoftGlass.topBarColor(MaterialTheme.colorScheme.surface, isDark, scrolledUnder = true)
                 )
             )
 

@@ -347,7 +347,7 @@ fun BrowserScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = barBackgroundColor
+                color = ai.antigem.theme.SoftGlass.topBarColor(barBackgroundColor, isDarkTheme, scrolledUnder = true)
             ) {
                 Column(
                     modifier = Modifier
@@ -356,14 +356,9 @@ fun BrowserScreen(
                 ) {
                     val isHttps = activeTab?.url?.startsWith("https://", ignoreCase = true) == true
                     val isLocal = activeTab?.url?.contains("localhost") == true || activeTab?.url?.contains("127.0.0.1") == true
-                    val pillBorderColor by animateColorAsState(
-                        targetValue = if (isAddressFocused) ClaudeTerracotta.copy(alpha = 0.85f) else Color.Transparent,
-                        label = "pillBorder"
-                    )
                     val showHostOnly = !isAddressFocused && hasActivePage
 
-                    // Address pill: security badge, host (full URL while editing), reload / clear
-                    Surface(
+                    ai.antigem.theme.SoftGlassSurface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -379,8 +374,10 @@ fun BrowserScreen(
                                 }
                             },
                         shape = RoundedCornerShape(22.dp),
-                        color = ai.antigem.theme.AppColors.fill,
-                        border = BorderStroke(1.5.dp, pillBorderColor)
+                        baseColor = ai.antigem.theme.AppColors.fill,
+                        level = ai.antigem.theme.GlassLevel.ELEVATED,
+                        accent = if (isAddressFocused) ClaudeTerracotta else null,
+                        borderWidth = if (isAddressFocused) 1.5.dp else 1.dp
                     ) {
                         Row(
                             modifier = Modifier
@@ -548,7 +545,7 @@ fun BrowserScreen(
                             footerHeightPx = coords.size.height.toFloat()
                         }
                     },
-                color = barBackgroundColor
+                color = ai.antigem.theme.SoftGlass.topBarColor(barBackgroundColor, isDarkTheme, scrolledUnder = true)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(thickness = 0.5.dp, color = subtleDivider)

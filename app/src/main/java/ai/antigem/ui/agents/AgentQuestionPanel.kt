@@ -134,11 +134,12 @@ fun AgentQuestionPanel(
         }
     }
 
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
+        baseColor = MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.FLOATING,
+        accent = accent,
         shadowElevation = 6.dp
     ) {
         Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)) {

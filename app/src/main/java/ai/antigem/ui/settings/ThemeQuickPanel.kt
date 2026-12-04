@@ -52,14 +52,14 @@ fun ThemeQuickPanel(themeMode: String, onSetThemeMode: (String) -> Unit, onClose
     }
     val onSurface = MaterialTheme.colorScheme.onSurface
 
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 10.dp, vertical = 10.dp),
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.10f)),
+        baseColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        level = ai.antigem.theme.GlassLevel.FLOATING,
         shadowElevation = 18.dp
     ) {
         Column(Modifier.padding(top = 10.dp, bottom = 12.dp)) {

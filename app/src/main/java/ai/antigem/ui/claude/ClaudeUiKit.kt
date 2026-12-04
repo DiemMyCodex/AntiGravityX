@@ -147,6 +147,8 @@ fun ControlChip(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
+    val isDark = ai.antigem.theme.isAppInDarkTheme()
+    val glassBase = ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, ai.antigem.theme.GlassLevel.ELEVATED)
     Surface(
         modifier = modifier.clip(RoundedCornerShape(14.dp)).then(
             when {
@@ -160,10 +162,11 @@ fun ControlChip(
             }
         ),
         shape = RoundedCornerShape(14.dp),
-        // the tint mixed onto the background, solid: over a theme's wallpaper a see-through tint let the picture
-        // show through and the chip's text got hard to read (OpenCode's green Thinking chip on Mountain Mist)
-        color = if (highlighted) color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background) else MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, if (highlighted) color.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+        color = if (highlighted) color.copy(alpha = 0.15f).compositeOver(glassBase) else glassBase,
+        border = BorderStroke(
+            1.dp,
+            ai.antigem.theme.SoftGlass.borderBrush(isDark, if (highlighted) color else null, ai.antigem.theme.GlassLevel.SUBTLE)
+        )
     ) {
         Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {

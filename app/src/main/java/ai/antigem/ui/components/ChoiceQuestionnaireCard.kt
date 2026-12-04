@@ -51,13 +51,13 @@ fun ChoiceQuestionnaireCard(
 
     if (questionnaire == null || questionnaire.questions.isEmpty()) {
         // Fallback display if unparseable
-        Surface(
+        ai.antigem.theme.SoftGlassSurface(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = ai.antigem.theme.AppColors.card,
-            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.border)
+            shape = RoundedCornerShape(14.dp),
+            baseColor = ai.antigem.theme.AppColors.card,
+            level = ai.antigem.theme.GlassLevel.CARD
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -101,16 +101,15 @@ fun ChoiceQuestionnaireCard(
     val hasSelections = selectedOptions.values.any { it.isNotEmpty() } ||
             customAnswers.values.any { it.isNotBlank() }
 
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
-        border = BorderStroke(
-            1.2.dp,
-            if (isCompleted) QuotaGreen.copy(alpha = 0.5f) else ai.antigem.theme.AppColors.border
-        )
+        shape = RoundedCornerShape(16.dp),
+        baseColor = ai.antigem.theme.AppColors.card,
+        level = ai.antigem.theme.GlassLevel.CARD,
+        accent = if (isCompleted) QuotaGreen else null,
+        borderWidth = 1.1.dp
     ) {
         Column(
             modifier = Modifier

@@ -275,9 +275,14 @@ fun CodeBlock(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(CodeBlockBgDark)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .then(
+                softGlassSurface(
+                    shape = RoundedCornerShape(14.dp),
+                    baseColor = CodeBlockBgDark,
+                    level = GlassLevel.CARD,
+                    borderWidth = 1.dp
+                )
+            )
     ) {
         // Header Bar
         Row(

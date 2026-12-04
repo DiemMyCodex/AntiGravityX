@@ -164,17 +164,12 @@ fun hasThemeWallpaper(): Boolean = when (ChatWallpaper.mode) {
  * wallpaper is drawn behind the whole screen ([themeWallpaper]), else the theme's background.
  */
 @Composable
-fun chatPartBackground(): Color = if (hasThemeWallpaper()) Color.Transparent else MaterialTheme.colorScheme.background
+fun chatPartBackground(): Color = Color.Transparent
 
-/**
- * The wallpaper behind this element (the whole chat screen, the sidebar): the user's picture under its fade, or the
- * theme's drawn art on its background; nothing when there is neither. Recorded once per size into a layer and replayed,
- * so redrawing what is in front of it (a scrolling, streaming chat) never draws it again.
- */
 @Composable
 fun Modifier.themeWallpaper(): Modifier =
     wallpaper(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onBackground, artFade = 0f, pictureBoost = 0f, contrast = 7f, screenSized = false)
-        ?.let { this.then(it) } ?: this
+        ?.let { this.then(it) } ?: this.softGlassBackdrop()
 
 /**
  * The terminal's background: the same wallpaper as the chat but more faded (small, dense text in programs' own colors

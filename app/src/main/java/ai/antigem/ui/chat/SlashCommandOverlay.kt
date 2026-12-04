@@ -81,13 +81,12 @@ fun SlashCommandOverlay(
         .toList()
         .sortedBy { (type, _) -> order.indexOf(type).let { if (it < 0) order.size else it } }
 
-    Surface(
+    ai.antigem.theme.SoftGlassSurface(
         modifier = modifier.fillMaxWidth().semantics { paneTitle = L.chat.slashCommandOverlay.commands },
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        shadowElevation = 10.dp,
-        tonalElevation = 2.dp
+        baseColor = MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.ELEVATED,
+        shadowElevation = 10.dp
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),

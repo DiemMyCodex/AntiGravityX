@@ -380,8 +380,11 @@ fun IdeScreen(
         gesturesEnabled = isVisible && (drawerState.isOpen || (runnerSession == null && !isHtmlPreview)),
         drawerContent = {
             ModalDrawerSheet(
-                // the sidebar's own color, so the sheet's strip right of it and behind the status bar match it
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                drawerContainerColor = ai.antigem.theme.SoftGlass.containerColor(
+                    MaterialTheme.colorScheme.surface,
+                    ai.antigem.theme.isAppInDarkTheme(),
+                    ai.antigem.theme.GlassLevel.ELEVATED
+                ),
                 modifier = Modifier.width(300.dp)
             ) {
                 ProjectSidebar(

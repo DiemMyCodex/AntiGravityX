@@ -37,6 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -48,6 +49,15 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: agy_ide_bridge/go.mod
+          cache-dependency-path: agy_ide_bridge/go.sum
+
+      - name: Cache Go build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('agy_ide_bridge/**/*.go', 'agy_ide_bridge/go.*') }}
+          restore-keys: |
+            go-build-${{ runner.os }}-
 
       - name: Ensure adaptive launcher icons
         run: |
@@ -110,7 +120,7 @@ jobs:
           fi
           VERSION_NAME=$(python3 scripts/release_version.py name version.json)
           ./gradlew :app:assembleRelease -Pabi=arm64 -Pnetcap=bundle ${FAST_FLAG} \
-            --parallel --build-cache --stacktrace
+            --parallel --build-cache --configuration-cache --max-workers=4 --no-scan --stacktrace
           cp app/build/outputs/apk/release/antiGravityX-release.apk "output/AntiGravityX-v${VERSION_NAME}.apk"
 
       - name: Upload Release APK
@@ -152,6 +162,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -163,6 +174,15 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: agy_ide_bridge/go.mod
+          cache-dependency-path: agy_ide_bridge/go.sum
+
+      - name: Cache Go build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('agy_ide_bridge/**/*.go', 'agy_ide_bridge/go.*') }}
+          restore-keys: |
+            go-build-${{ runner.os }}-
 
       - name: Ensure adaptive launcher icons
         run: |

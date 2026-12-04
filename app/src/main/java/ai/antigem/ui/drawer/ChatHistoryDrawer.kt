@@ -612,13 +612,14 @@ fun ChatHistoryDrawer(
         DeleteChatDialog(target, onDismiss = { conversationToDelete = null }, onDelete = onDeleteConversation)
     }
 
-    // the theme's wallpaper in the sidebar too (TEST, see ThemeExtras): drawn behind a see-through sheet, cut to its shape
     val sidebarWallpaper = ai.antigem.theme.hasThemeWallpaper()
+    val isDarkDrawer = ai.antigem.theme.isAppInDarkTheme()
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
-            .then(if (sidebarWallpaper) Modifier.clip(DrawerDefaults.shape).themeWallpaper() else Modifier),
-        drawerContainerColor = if (sidebarWallpaper) Color.Transparent else MaterialTheme.colorScheme.surface,
+            .clip(DrawerDefaults.shape)
+            .themeWallpaper(),
+        drawerContainerColor = if (sidebarWallpaper) Color.Transparent else ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDarkDrawer, ai.antigem.theme.GlassLevel.ELEVATED),
         drawerTonalElevation = 0.dp
     ) {
         Column(
@@ -693,9 +694,9 @@ fun ChatHistoryDrawer(
                     DropdownMenu(
                         expanded = headerMenu,
                         onDismissRequest = { headerMenu = false },
-                        shape = RoundedCornerShape(12.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(14.dp),
+                        containerColor = ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surfaceContainerHigh, isDarkDrawer, ai.antigem.theme.GlassLevel.FLOATING),
+                        border = BorderStroke(1.dp, ai.antigem.theme.SoftGlass.borderBrush(isDarkDrawer, level = ai.antigem.theme.GlassLevel.FLOATING)),
                         modifier = Modifier.widthIn(min = 210.dp)
                     ) {
                         @Composable
@@ -738,14 +739,11 @@ fun ChatHistoryDrawer(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                Surface(
+                ai.antigem.theme.SoftGlassSurface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (searchQuery.isNotBlank()) ClaudeTerracotta.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
-                    ),
+                    baseColor = MaterialTheme.colorScheme.surfaceVariant,
+                    level = ai.antigem.theme.GlassLevel.SUBTLE,
+                    accent = if (searchQuery.isNotBlank()) ClaudeTerracotta else null,
                     modifier = Modifier
                         .padding(top = 10.dp)
                         .fillMaxWidth()
@@ -1356,14 +1354,12 @@ fun ChatHistoryDrawer(
                     when (systemConnectionState.status) {
                         ai.antigem.data.remote.SystemStatus.READY -> {
                             // Profile avatar button with real display name
-                            Surface(
-                                onClick = { showProfileDialog = true },
+                            ai.antigem.theme.SoftGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    ClaudeTerracotta.copy(alpha = 0.4f)
-                                )
+                                baseColor = MaterialTheme.colorScheme.surfaceVariant,
+                                level = ai.antigem.theme.GlassLevel.SUBTLE,
+                                accent = ClaudeTerracotta,
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { showProfileDialog = true }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

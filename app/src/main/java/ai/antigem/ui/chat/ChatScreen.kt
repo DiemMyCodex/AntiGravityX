@@ -1,5 +1,10 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.SoftGlass
+import ai.antigem.theme.SoftGlassSurface
+import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.softGlass
 import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.components.ChatToast
 import ai.antigem.ui.components.ChatToastType
@@ -300,16 +305,17 @@ private fun ChatJumpButton(
         exit = fadeOut() + scaleOut(targetScale = 0.8f),
         modifier = modifier
     ) {
+        val isDark = isAppInDarkTheme()
         Surface(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onJump(showUpArrow) },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.FLOATING),
+            tonalElevation = 0.dp,
             shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+            border = BorderStroke(1.dp, SoftGlass.borderBrush(isDark, level = GlassLevel.FLOATING))
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -2066,12 +2072,19 @@ fun ChatScreen(
                 // The chat's title on the left, the agents' status dot with the project on the right. A thin line shows
                 // under the bar only once messages scroll beneath it.
                 val scrolledUnder by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+                val isDarkTop = isAppInDarkTheme()
                 val topBarLineAlpha by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (scrolledUnder && messages.isNotEmpty()) 1f else 0f,
                     animationSpec = tween(180),
                     label = "top_bar_line"
                 )
-                val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                val topBarLineColor = if (isDarkTop) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                val topBarContainer = if (topBarLineAlpha > 0.01f) {
+                    SoftGlass.topBarColor(ai.antigem.theme.AppColors.surface, isDarkTop, scrolledUnder = true)
+                        .copy(alpha = SoftGlass.topBarColor(ai.antigem.theme.AppColors.surface, isDarkTop, scrolledUnder = true).alpha * topBarLineAlpha)
+                } else {
+                    ai.antigem.theme.chatPartBackground()
+                }
                 TopAppBar(
                     // shorter than Material's 64dp: one line of title and the small project pill need less
                     expandedHeight = 52.dp,
@@ -2168,8 +2181,13 @@ fun ChatScreen(
                                 Row(
                                     modifier = Modifier
                                         .widthIn(max = 150.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                                        .softGlass(
+                                            shape = RoundedCornerShape(50),
+                                            baseColor = ai.antigem.theme.AppColors.surface,
+                                            isDark = isAppInDarkTheme(),
+                                            level = GlassLevel.SUBTLE,
+                                            borderWidth = 0.8.dp
+                                        )
                                         // nothing to open (chat started, no status dot): plain text for TalkBack, not a "disabled" button
                                         .then(
                                             if (!isChatStarted || showStatusDot) Modifier.clickable(
@@ -2456,8 +2474,7 @@ fun ChatScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        // see-through over the theme's wallpaper (TEST, see ThemeExtras)
-                        containerColor = ai.antigem.theme.chatPartBackground()
+                        containerColor = topBarContainer
                     )
                 )
             },
@@ -3156,14 +3173,12 @@ fun ChatScreen(
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Surface(
-                            // TalkBack announces the list and how many it has (and again when that changes)
+                        SoftGlassSurface(
                             modifier = Modifier.fillMaxWidth().semantics { paneTitle = "${L.common.files}, ${fileSuggestions.size}" },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            shadowElevation = 8.dp,
-                            tonalElevation = 6.dp
+                            shape = RoundedCornerShape(16.dp),
+                            baseColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            level = GlassLevel.ELEVATED,
+                            shadowElevation = 10.dp
                         ) {
                             LazyColumn(
                                 modifier = Modifier
@@ -3227,13 +3242,14 @@ fun ChatScreen(
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically()
                 ) {
-                    Surface(
+                    SoftGlassSurface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 3.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(12.dp),
+                        baseColor = MaterialTheme.colorScheme.surfaceVariant,
+                        level = GlassLevel.CARD,
+                        accent = ClaudeTerracotta
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -3263,13 +3279,14 @@ fun ChatScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    Surface(
+                    SoftGlassSurface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 3.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isReconnecting) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, if (isReconnecting) MaterialTheme.colorScheme.outline.copy(alpha = 0.2f) else MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+                        shape = RoundedCornerShape(12.dp),
+                        baseColor = if (isReconnecting) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer,
+                        level = GlassLevel.CARD,
+                        accent = if (isReconnecting) null else MaterialTheme.colorScheme.error
                     ) {
                         Row(
                             modifier = Modifier
@@ -4578,7 +4595,7 @@ fun ChatScreen(
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isAppInDarkTheme(), GlassLevel.ELEVATED),
                     shadowElevation = 16.dp
                 ) {
                     ArtifactsDrawerContent(
@@ -4621,10 +4638,11 @@ fun ChatScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .zIndex(99999f)
     ) { data ->
+        val isDarkBanner = isAppInDarkTheme()
         Snackbar(
             snackbarData = data,
-            shape = RoundedCornerShape(12.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(14.dp),
+            containerColor = SoftGlass.containerColor(MaterialTheme.colorScheme.surfaceContainerHighest, isDarkBanner, GlassLevel.FLOATING),
             contentColor = MaterialTheme.colorScheme.onSurface,
             actionColor = ClaudeTerracotta,
             actionContentColor = ClaudeTerracotta,
@@ -4679,11 +4697,6 @@ fun ChatToastBanner(
         ChatToastType.ERROR -> ai.antigem.theme.AppColors.dangerContainer
         ChatToastType.INFO -> ai.antigem.theme.AppColors.card
     }
-    val borderColor = when (toast.type) {
-        ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.success.copy(alpha = 0.7f)
-        ChatToastType.ERROR -> ai.antigem.theme.AppColors.danger.copy(alpha = 0.7f)
-        ChatToastType.INFO -> ClaudeTerracotta.copy(alpha = 0.7f)
-    }
     val iconColor = when (toast.type) {
         ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.success
         ChatToastType.ERROR -> ai.antigem.theme.AppColors.danger
@@ -4696,13 +4709,18 @@ fun ChatToastBanner(
     }
     val textColor = ai.antigem.theme.AppColors.onBackground
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(14.dp)),
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor)
+    val toastAccent = when (toast.type) {
+        ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.success
+        ChatToastType.ERROR -> ai.antigem.theme.AppColors.danger
+        ChatToastType.INFO -> ClaudeTerracotta
+    }
+    SoftGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        baseColor = bgColor,
+        level = GlassLevel.FLOATING,
+        accent = toastAccent,
+        shadowElevation = 12.dp
     ) {
         Row(
             modifier = Modifier

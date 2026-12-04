@@ -115,7 +115,7 @@ fun PrivateSpaceScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
     val spaceClipboard = remember(platformClipboard) { SpaceClipboard(context.applicationContext, platformClipboard) }
     CompositionLocalProvider(LocalClipboard provides spaceClipboard, LocalSpaceHideFromTools provides hideFromTools) {
         InterceptPlatformTextInput(NoLearningTextInput) {
-            Surface(modifier.fillMaxSize().hiddenFromTools(), color = MaterialTheme.colorScheme.background) {
+            Surface(modifier.fillMaxSize().hiddenFromTools().then(ai.antigem.theme.softGlassBackdrop()), color = Color.Transparent) {
                 when {
                     status == SpaceStatus.NOT_SET_UP || setupActive -> SetupFlow(
                         onClose = onClose,
@@ -505,10 +505,10 @@ private fun QuickCard(
     onToggle: (Boolean) -> Unit,
     extra: (@Composable () -> Unit)? = null
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    ai.antigem.theme.SoftGlassSurface(
+        shape = RoundedCornerShape(16.dp),
+        baseColor = MaterialTheme.colorScheme.surface,
+        level = ai.antigem.theme.GlassLevel.CARD,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp)) {

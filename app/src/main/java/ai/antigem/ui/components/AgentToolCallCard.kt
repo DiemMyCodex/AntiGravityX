@@ -450,9 +450,10 @@ fun AgentToolCallCard(
                         else -> null
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
+                SoftGlassSurface(
+                    shape = RoundedCornerShape(12.dp),
+                    baseColor = ai.antigem.theme.AppColors.terminalBg,
+                    level = GlassLevel.CARD,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
@@ -586,10 +587,10 @@ fun AgentToolCallCard(
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = ai.antigem.theme.AppColors.terminalBg,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+            SoftGlassSurface(
+                shape = RoundedCornerShape(12.dp),
+                baseColor = ai.antigem.theme.AppColors.terminalBg,
+                level = GlassLevel.CARD,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)

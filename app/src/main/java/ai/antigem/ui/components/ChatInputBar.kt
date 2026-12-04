@@ -679,17 +679,20 @@ fun ChatInputBar(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
 
-            // Claude-style unified rounded input card
-            Surface(
+            val inputAccent = when {
+                isRecordingAudio -> if (isRecordingPaused) AppColors.warning else AppColors.danger
+                isLiveDictating -> GeminiBlue
+                else -> null
+            }
+            SoftGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
                 shape = RoundedCornerShape(24.dp),
-                color = ai.antigem.theme.AppColors.card,
-                border = BorderStroke(
-                    1.dp,
-                    if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                )
+                baseColor = AppColors.card,
+                level = GlassLevel.ELEVATED,
+                accent = inputAccent,
+                shadowElevation = 6.dp
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -781,12 +784,11 @@ fun ChatInputBar(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        // 1. Pause / Resume button
                         Surface(
                             onClick = { togglePauseAudioRecording() },
                             shape = CircleShape,
-                            color = if (isRecordingPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, if (isRecordingPaused) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
+                            color = if (isRecordingPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.16f) else SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE),
+                            border = BorderStroke(1.dp, if (isRecordingPaused) SoftGlass.borderBrush(isDark, AppColors.warning, GlassLevel.SUBTLE) else SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE)),
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -816,12 +818,11 @@ fun ChatInputBar(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        // 3. Stop & Attach
                         Surface(
                             onClick = { stopAudioRecording(andSend = false) },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
+                            color = SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE),
+                            border = BorderStroke(1.dp, SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE)),
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1047,8 +1048,8 @@ fun ChatInputBar(
                             if (isUploadingAttachment) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                    color = SoftGlass.containerColor(MaterialTheme.colorScheme.surfaceContainerHigh, isDark, GlassLevel.SUBTLE),
+                                    border = BorderStroke(1.dp, SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE))
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1084,8 +1085,8 @@ fun ChatInputBar(
 
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                    color = SoftGlass.containerColor(MaterialTheme.colorScheme.surfaceContainerHigh, isDark, GlassLevel.SUBTLE),
+                                    border = BorderStroke(1.dp, SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE))
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically
@@ -1267,25 +1268,26 @@ fun ChatInputBar(
                             .padding(start = 4.dp, end = 4.dp, bottom = 2.dp, top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // [+] Attachment Button
+                        val pillFill = SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE)
+                        val pillBorder = SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE)
+
                         Surface(
                             onClick = onAttachClick,
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                            color = pillFill,
+                            border = BorderStroke(1.dp, pillBorder),
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.Add,
                                     contentDescription = L.components.chatInputBar.addAttachments,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
 
-                        // Middle Area: Model Selector Pill (takes up to 100% of the available space between [+] and right actions)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1299,11 +1301,8 @@ fun ChatInputBar(
                                     onOpenModelSelector()
                                 },
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                )
+                                color = pillFill,
+                                border = BorderStroke(1.dp, pillBorder)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1363,15 +1362,14 @@ fun ChatInputBar(
                             }
                         }
 
-                        // Live voice call with the agent (Antigravity voice mode); also while the agent works
                         if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
                             Surface(
                                 onClick = onStartVoiceCall,
                                 shape = CircleShape,
-                                color = if (voiceCallActive) GeminiBlue else MaterialTheme.colorScheme.background,
+                                color = if (voiceCallActive) GeminiBlue else pillFill,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (voiceCallActive) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    if (voiceCallActive) SoftGlass.borderBrush(isDark, GeminiBlue, GlassLevel.SUBTLE) else pillBorder
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)
@@ -1381,7 +1379,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Rounded.HeadsetMic,
                                         contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
-                                        tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                        tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1389,7 +1387,6 @@ fun ChatInputBar(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
-                        // Dedicated Speech-to-Text Live Dictation Button (AGY Hub)
                         if (voiceEnabled && !isStreaming && !isRecordingAudio) {
                             Surface(
                                 onClick = {
@@ -1400,10 +1397,10 @@ fun ChatInputBar(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = if (isLiveDictating) GeminiBlue.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
+                                color = if (isLiveDictating) GeminiBlue.copy(alpha = 0.16f) else pillFill,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isLiveDictating) GeminiBlue.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    if (isLiveDictating) SoftGlass.borderBrush(isDark, GeminiBlue, GlassLevel.SUBTLE) else pillBorder
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)

@@ -439,8 +439,14 @@ fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 330.dp)
                 .bringIntoViewRequester(bubbleBringIntoView)
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(
+                    ai.antigem.theme.softGlassSurface(
+                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
+                        baseColor = MaterialTheme.colorScheme.surfaceVariant,
+                        level = ai.antigem.theme.GlassLevel.SUBTLE,
+                        borderWidth = 0.9.dp
+                    )
+                )
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                 .semantics {

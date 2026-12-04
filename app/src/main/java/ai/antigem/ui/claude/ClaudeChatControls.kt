@@ -773,12 +773,14 @@ private fun SubagentsChip(subagents: List<ai.antigem.domain.model.Conversation>,
     val green = ai.antigem.theme.AppColors.success
     val color = if (running > 0) green else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
     var open by remember { mutableStateOf(false) }
+    val isDarkChip = ai.antigem.theme.isAppInDarkTheme()
+    val chipFill = ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDarkChip, ai.antigem.theme.GlassLevel.ELEVATED)
     Box {
         Surface(
             modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { open = true },
             shape = RoundedCornerShape(14.dp),
-            color = if (running > 0) green.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, if (running > 0) green.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+            color = if (running > 0) green.copy(alpha = 0.16f) else chipFill,
+            border = BorderStroke(1.dp, ai.antigem.theme.SoftGlass.borderBrush(isDarkChip, if (running > 0) green else null, ai.antigem.theme.GlassLevel.SUBTLE))
         ) {
             Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(

@@ -60,10 +60,11 @@ fun ArtifactsDrawerContent(
 
     var selectedImageForPreview by remember { mutableStateOf<ArtifactSnapshot?>(null) }
 
+    val isDark = ai.antigem.theme.isAppInDarkTheme()
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(ai.antigem.theme.SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, ai.antigem.theme.GlassLevel.ELEVATED))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {

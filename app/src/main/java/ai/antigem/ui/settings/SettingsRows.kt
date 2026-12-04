@@ -60,16 +60,21 @@ fun SettingsRowList(
     }
 }
 
-/** Rows in one rounded card, split by thin dividers that start after the icon. */
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
     val shape = RoundedCornerShape(18.dp)
+    val isDark = ai.antigem.theme.isAppInDarkTheme()
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(cardBg)
-            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)), shape)
+            .then(
+                ai.antigem.theme.softGlass(
+                    shape = shape,
+                    baseColor = cardBg,
+                    isDark = isDark,
+                    level = ai.antigem.theme.GlassLevel.CARD
+                )
+            )
     ) {
         items.forEachIndexed { i, item ->
             SettingsRow(item)

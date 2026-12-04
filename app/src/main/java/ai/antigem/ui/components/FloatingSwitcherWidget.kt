@@ -504,14 +504,11 @@ fun FloatingSwitcherWidget(
                     }
                 }
         ) {
-            // The pill's and panel's dp follow the chosen size (see density above)
             CompositionLocalProvider(LocalDensity provides density) {
-                // Solid fill with a single shadow: a see-through fill let the shadow underneath show through as a
-                // second, smaller circle behind the arrow
-                Surface(
+                ai.antigem.theme.SoftGlassSurface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)),
+                    baseColor = MaterialTheme.colorScheme.surface,
+                    level = ai.antigem.theme.GlassLevel.FLOATING,
                     shadowElevation = 8.dp
                 ) {
                     if (!isExpanded) {

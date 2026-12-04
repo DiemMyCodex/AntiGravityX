@@ -98,10 +98,12 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     )
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = onSurface.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)),
+    ai.antigem.theme.SoftGlassSurface(
+        shape = RoundedCornerShape(12.dp),
+        baseColor = AppColors.card,
+        level = ai.antigem.theme.GlassLevel.SUBTLE,
+        accent = if (group.live) accent else if (summary.failed > 0) danger else null,
+        borderWidth = 0.8.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
