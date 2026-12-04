@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.theme.softGlassBackdrop
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
@@ -115,7 +116,7 @@ fun PrivateSpaceScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
     val spaceClipboard = remember(platformClipboard) { SpaceClipboard(context.applicationContext, platformClipboard) }
     CompositionLocalProvider(LocalClipboard provides spaceClipboard, LocalSpaceHideFromTools provides hideFromTools) {
         InterceptPlatformTextInput(NoLearningTextInput) {
-            Surface(modifier.fillMaxSize().hiddenFromTools().then(ai.antigem.theme.softGlassBackdrop()), color = Color.Transparent) {
+            Surface(modifier.fillMaxSize().hiddenFromTools().softGlassBackdrop(), color = Color.Transparent) {
                 when {
                     status == SpaceStatus.NOT_SET_UP || setupActive -> SetupFlow(
                         onClose = onClose,

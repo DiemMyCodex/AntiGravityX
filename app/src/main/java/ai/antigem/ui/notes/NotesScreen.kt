@@ -1,5 +1,6 @@
 package ai.antigem.ui.notes
 
+import ai.antigem.theme.softGlassBackdrop
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -177,7 +178,7 @@ private fun NotesList(
     val others = shown.filterNot { it.pinned }
 
     val isDarkNotes = ai.antigem.theme.isAppInDarkTheme()
-    Column(Modifier.fillMaxSize().then(ai.antigem.theme.softGlassBackdrop())) {
+    Column(Modifier.fillMaxSize().softGlassBackdrop()) {
         Surface(color = ai.antigem.theme.SoftGlass.topBarColor(MaterialTheme.colorScheme.surface, isDarkNotes, scrolledUnder = true), shadowElevation = 1.dp) {
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                 Row(

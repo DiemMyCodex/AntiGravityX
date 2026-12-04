@@ -26,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.softGlass
 import ai.antigem.ui.components.bouncyVerticalScroll
 
 /**
@@ -63,17 +66,15 @@ fun SettingsRowList(
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
     val shape = RoundedCornerShape(18.dp)
-    val isDark = ai.antigem.theme.isAppInDarkTheme()
+    val isDark = isAppInDarkTheme()
     Column(
         Modifier
             .fillMaxWidth()
-            .then(
-                ai.antigem.theme.softGlass(
-                    shape = shape,
-                    baseColor = cardBg,
-                    isDark = isDark,
-                    level = ai.antigem.theme.GlassLevel.CARD
-                )
+            .softGlass(
+                shape = shape,
+                baseColor = cardBg,
+                isDark = isDark,
+                level = GlassLevel.CARD
             )
     ) {
         items.forEachIndexed { i, item ->

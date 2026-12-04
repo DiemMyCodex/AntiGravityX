@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.softGlassBackdrop
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -459,7 +460,7 @@ fun SettingsDialog(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .then(ai.antigem.theme.softGlassBackdrop()),
+            .softGlassBackdrop(),
         color = Color.Transparent
     ) {
         Column(
