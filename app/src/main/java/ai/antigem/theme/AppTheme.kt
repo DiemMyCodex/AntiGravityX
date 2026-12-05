@@ -321,7 +321,7 @@ object ThemeTokens {
 /** The themes that come with the app. */
 object BuiltInThemes {
     const val LIGHT_DEFAULT = "antigem_light"
-    const val DARK_DEFAULT = "claude_dark"
+    const val DARK_DEFAULT = "flagship_navy"
     /** The original AntiGem dark look (no longer the default; the id stays so a saved choice still finds it). */
     private const val ANTIGEM_DARK = "antigem_dark"
 
@@ -401,6 +401,86 @@ object BuiltInThemes {
             "ansi_11" to 0xFFFDD072, "ansi_12" to 0xFF89BCFD, "ansi_13" to 0xFFCFA4FF, "ansi_14" to 0xFF79DFCF, "ansi_15" to 0xFFD6DBF5
         )
     )
+
+    /**
+     * Flagship v2.1.3 default dark palette: deep navy base, electric blue accent,
+     * cool slate code surfaces, and restrained semantic green/amber/red indicators.
+     */
+    private fun flagshipNavy(): AppTheme {
+        val m = mutableMapOf(
+            "background" to 0xFF0A0F1A,
+            "surface" to 0xFF101726,
+            "card" to 0xFF141820,
+            "surface_variant" to 0xFF1A2233,
+            "on_background" to 0xFFF1F5F9,
+            "on_surface" to 0xFFF1F5F9,
+            "on_surface_variant" to 0xFF94A3B8,
+            "text_secondary" to 0xFF94A3B8,
+            "primary" to 0xFF3B82F6,
+            "on_primary" to 0xFFFFFFFF,
+            "primary_container" to 0xFF1E3A8A,
+            "on_primary_container" to 0xFFDBEAFE,
+            "secondary" to 0xFF2563EB,
+            "on_secondary" to 0xFFFFFFFF,
+            "secondary_container" to 0xFF172554,
+            "on_secondary_container" to 0xFFBFDBFE,
+            "tertiary" to 0xFF60A5FA,
+            "on_tertiary" to 0xFF08142B,
+            "accent_alt" to 0xFF60A5FA,
+            "inverse_primary" to 0xFF60A5FA,
+            "success" to 0xFF22C55E,
+            "warning" to 0xFFF59E0B,
+            "danger" to 0xFFEF4444,
+            "info" to 0xFF60A5FA,
+            "error" to 0xFFEF4444,
+            "on_error" to 0xFFFFFFFF,
+            "surface_container_lowest" to 0xFF060911,
+            "surface_container_low" to 0xFF0E1420,
+            "surface_container" to 0xFF141820,
+            "surface_container_high" to 0xFF1B2332,
+            "surface_container_highest" to 0xFF242E42,
+            "outline" to 0xFF334155,
+            "outline_variant" to 0xFF1E293B,
+            "border" to 0xFF233044,
+            "fill" to 0xFF1E293B,
+            "user_bubble" to 0xFF1A2540,
+            "thinking_bg" to 0xFF111827,
+            "code_bg" to 0xFF0F172A,
+            "code_text" to 0xFFE2E8F0,
+            "accent_indigo" to 0xFF6366F1,
+            "accent_teal" to 0xFF38BDF8,
+            "accent_pink" to 0xFF60A5FA,
+            "editor_bg" to 0xFF0B1120,
+            "editor_panel" to 0xFF111827,
+            "editor_text" to 0xFFE2E8F0,
+            "editor_muted" to 0xFF64748B,
+            "editor_border" to 0xFF1E293B,
+            "editor_selection" to 0xFF1D4ED8,
+            "editor_line" to 0xFF131C31,
+            "terminal_bg" to 0xFF070B14,
+            "terminal_fg" to 0xFFE2E8F0,
+            "terminal_cursor" to 0xFF3B82F6,
+            "syntax_keyword" to 0xFF93C5FD,
+            "syntax_type" to 0xFF67E8F9,
+            "syntax_string" to 0xFF86EFAC,
+            "syntax_number" to 0xFFFDE68A,
+            "syntax_comment" to 0xFF64748B,
+            "syntax_function" to 0xFF60A5FA,
+            "syntax_annotation" to 0xFFA5B4FC,
+            "syntax_punctuation" to 0xFFCBD5E1,
+            "syntax_tag" to 0xFF38BDF8,
+            "syntax_attribute" to 0xFF93C5FD
+        )
+        ThemeTokens.derive(m, m.keys.toSet(), true)
+        return AppTheme(
+            id = "flagship_navy",
+            name = "Deep Navy",
+            dark = true,
+            builtIn = true,
+            about = "Deep navy workspace with electric blue accent and frosted slate glass.",
+            colors = m
+        )
+    }
 
     private fun claudeDark(): AppTheme {
         val m = mutableMapOf(
@@ -547,7 +627,8 @@ object BuiltInThemes {
                 0xFFFDF6E3, 0xFFFDF6E3, 0xFFFFFBEF, 0xFFEEE8D5, 0xFF073642, 0xFF586E75,
                 0xFF268BD2, 0xFF2AA198, 0xFF6C71C4, 0xFF859900, 0xFFB58900, 0xFFDC322F, 0xFF268BD2,
                 0xFF002B36, listOf(0xFF859900, 0xFFB58900, 0xFF2AA198, 0xFFD33682, 0xFF657B83, 0xFF268BD2, 0xFFCB4B16, 0xFF93A1A1)),
-            // dark: the same
+            // dark: flagship Deep Navy first, keeping classic dark themes accessible below
+            flagshipNavy(),
             claudeDark(),
             discord(),
             seeded("obsidian", L.theme.appTheme.obsidian, L.theme.appTheme.refinedDeepBlackWithLayeredSurfaces, true,

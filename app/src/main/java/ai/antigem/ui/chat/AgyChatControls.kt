@@ -1,5 +1,13 @@
 package ai.antigem.ui.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.rememberReduceMotion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DataUsage
@@ -175,9 +186,17 @@ fun AgyControlsStrip(
     val maxTokens = model?.contextLimit?.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
     if (preset == null && (model == null || levels.size < 2) && usage == null && !PromptNav.available) return
 
+    val reduceMotion = rememberReduceMotion()
     Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (reduceMotion) Modifier
+                else Modifier.animateContentSize(animationSpec = MotionTokens.SheetSpring)
+            )
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = DesignSpacing.lg, vertical = DesignSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(DesignSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         preset?.let { p ->
@@ -193,17 +212,28 @@ fun AgyControlsStrip(
             ControlChip(
                 text = L.chat.agyChatControls.thinkingLevel(model.tier?.ifBlank { null } ?: model.levelKey),
                 icon = Icons.Outlined.Psychology,
-                color = AgyAccent,
+                color = MaterialTheme.colorScheme.primary,
                 highlighted = true,
                 onClick = { levelSheet = true }
             )
         }
         usage?.let { u ->
-            val fraction = u.estimated_tokens_used.toDouble() / maxTokens
+            val fraction = (u.estimated_tokens_used.toDouble() / maxTokens).coerceIn(0.0, 1.0)
+            val animatedPct by animateIntAsState(
+                targetValue = (fraction * 100).toInt(),
+                animationSpec = MotionTokens.spec(reduceMotion, tween(280)),
+                label = "ctx_pct"
+            )
+            val animatedCtxColor by animateColorAsState(
+                targetValue = usageColor(fraction),
+                animationSpec = MotionTokens.spec(reduceMotion, tween(280)),
+                label = "ctx_color"
+            )
             ControlChip(
-                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                text = L.chat.agyChatControls.contextPercent(animatedPct),
                 icon = Icons.Outlined.DataUsage,
-                color = usageColor(fraction),
+                color = animatedCtxColor,
+                highlighted = fraction >= 0.7,
                 onClick = { contextDialog = true }
             )
         }

@@ -12,8 +12,10 @@ import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.components.ChatToast
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.AppToastHelper
+import ai.antigem.ui.components.FloatingSwitcherVisibilityController
 import ai.antigem.ui.components.MotionTokens
 import ai.antigem.ui.components.pressScale
+import ai.antigem.ui.components.rememberReduceMotion
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -2072,6 +2074,19 @@ fun ChatScreen(
         var topBarHeightPx by remember { mutableIntStateOf(0) }
         var bottomInsetPx by remember { mutableFloatStateOf(0f) }
         var rootBottomY by remember { mutableFloatStateOf(0f) }
+        val reduceMotionChat = rememberReduceMotion()
+        val isListScrolling by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
+        LaunchedEffect(isListScrolling) {
+            if (isListScrolling) {
+                FloatingSwitcherVisibilityController.isScrolling = true
+            } else {
+                kotlinx.coroutines.delay(320L)
+                FloatingSwitcherVisibilityController.isScrolling = false
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose { FloatingSwitcherVisibilityController.isScrolling = false }
+        }
         val topInsetDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() }
             else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 52.dp
         val bottomInsetDp = if (bottomInsetPx > 0f) with(density) { bottomInsetPx.toDp() }
@@ -2082,19 +2097,20 @@ fun ChatScreen(
                 val isDarkTop = isAppInDarkTheme()
                 val topBarLineAlpha by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (scrolledUnder && messages.isNotEmpty()) 1f else 0f,
-                    animationSpec = tween(180),
+                    animationSpec = MotionTokens.spec(reduceMotionChat, tween(180)),
                     label = "top_bar_line"
                 )
-                val topBarLineColor = if (isDarkTop) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                val topBarLineColor = if (isDarkTop) Color.White.copy(alpha = ai.antigem.theme.DesignGlass.EdgeLightAlpha)
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
                 SoftGlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .onGloballyPositioned { topBarHeightPx = it.size.height },
                     shape = RoundedCornerShape(0.dp),
-                    baseColor = ai.antigem.theme.AppColors.surface,
+                    baseColor = ai.antigem.theme.DesignGlass.TintDark,
                     level = GlassLevel.SUBTLE,
                     borderWidth = 0.dp,
-                    blurRadius = 24.dp,
+                    blurRadius = ai.antigem.theme.DesignGlass.BlurRadius,
                     useLiveBackdrop = scrolledUnder && messages.isNotEmpty()
                 ) {
                 TopAppBar(
@@ -3207,8 +3223,8 @@ fun ChatScreen(
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = slashSuggestions.isNotEmpty(),
-                        enter = MotionTokens.panelEnter(fromBottom = true),
-                        exit = MotionTokens.panelExit(towardsBottom = true),
+                        enter = MotionTokens.panelEnter(fromBottom = true, reduceMotion = reduceMotionChat),
+                        exit = MotionTokens.panelExit(towardsBottom = true, reduceMotion = reduceMotionChat),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -3370,8 +3386,8 @@ fun ChatScreen(
                 // Dynamic Bridge / Project / Model Initialization Banner
                 AnimatedVisibility(
                     visible = isAgyChat && !bridgeStatusMessage.isNullOrBlank() && !inputExpanded,
-                    enter = MotionTokens.panelEnter(fromBottom = true),
-                    exit = MotionTokens.panelExit(towardsBottom = true)
+                    enter = MotionTokens.panelEnter(fromBottom = true, reduceMotion = reduceMotionChat),
+                    exit = MotionTokens.panelExit(towardsBottom = true, reduceMotion = reduceMotionChat)
                 ) {
                     SoftGlassSurface(
                         modifier = Modifier
@@ -3407,8 +3423,8 @@ fun ChatScreen(
                 // Disconnection / Reconnecting Inline Banner (Compact, non-intrusive with Reconnect action)
                 AnimatedVisibility(
                     visible = isAgyChat && (isServerOnline == false || isReconnecting) && messages.isNotEmpty() && !inputExpanded,
-                    enter = MotionTokens.panelEnter(fromBottom = true),
-                    exit = MotionTokens.panelExit(towardsBottom = true)
+                    enter = MotionTokens.panelEnter(fromBottom = true, reduceMotion = reduceMotionChat),
+                    exit = MotionTokens.panelExit(towardsBottom = true, reduceMotion = reduceMotionChat)
                 ) {
                     SoftGlassSurface(
                         modifier = Modifier
@@ -3543,8 +3559,8 @@ fun ChatScreen(
                 }
                 AnimatedVisibility(
                     visible = pendingQuestion != null && approvalItems.isEmpty(),
-                    enter = MotionTokens.panelEnter(fromBottom = true),
-                    exit = MotionTokens.panelExit(towardsBottom = true)
+                    enter = MotionTokens.panelEnter(fromBottom = true, reduceMotion = reduceMotionChat),
+                    exit = MotionTokens.panelExit(towardsBottom = true, reduceMotion = reduceMotionChat)
                 ) {
                     pendingQuestion?.let { q ->
                         ai.antigem.ui.agents.AgentQuestionPanel(

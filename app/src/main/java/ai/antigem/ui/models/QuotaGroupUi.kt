@@ -54,10 +54,16 @@ import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaPillWindow
 import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.domain.model.quotaPercentText
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.GlassLevel
 import ai.antigem.theme.QuotaAmber
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.SoftGlass
+import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.agents.SegmentedSelector
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.rememberReduceMotion
 import ai.antigem.i18n.L
 
 /** Green / amber / red by the share left. */
@@ -70,27 +76,37 @@ fun quotaLeftColor(remaining: Float): Color = when {
 /** "5h ▬▬▬▭ 85% · 2h 4m": a limit's share left as a small meter. */
 @Composable
 fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
     val pctText = quotaPercentText(window.remaining, window.oneDecimal)
-    val color = quotaLeftColor(window.remaining)
-    val fill by animateFloatAsState(window.remaining.coerceIn(0f, 1f), label = "quota_meter")
+    val color by animateColorAsState(
+        targetValue = quotaLeftColor(window.remaining),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(240)),
+        label = "quota_meter_color"
+    )
+    val fill by animateFloatAsState(
+        targetValue = window.remaining.coerceIn(0f, 1f),
+        animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
+        label = "quota_meter"
+    )
     val time = formatCleanCountdown(window.resetIso, window.countdown)
     val muted = MaterialTheme.colorScheme.onSurface
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = muted.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, muted.copy(alpha = 0.07f))
+        shape = RoundedCornerShape(10.dp),
+        color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.SUBTLE, liveBlur = true),
+        border = BorderStroke(DesignGlass.BorderWidth, SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE))
     ) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(window.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = muted.copy(alpha = 0.8f))
+        Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(window.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = muted.copy(alpha = 0.85f))
             Spacer(Modifier.width(6.dp))
-            Box(Modifier.width(30.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(muted.copy(alpha = 0.1f))) {
+            Box(Modifier.width(42.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(muted.copy(alpha = 0.12f))) {
                 Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
             }
             Spacer(Modifier.width(6.dp))
             Text(pctText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
             if (time.isNotBlank()) {
-                Text(" · $time", fontSize = 11.sp, color = muted.copy(alpha = 0.5f), maxLines = 1)
+                Text(" \u00B7 $time", fontSize = 11.sp, color = muted.copy(alpha = 0.58f), maxLines = 1)
             }
         }
     }

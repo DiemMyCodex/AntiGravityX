@@ -12,9 +12,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -60,8 +63,13 @@ import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.DesignPalette
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.theme.DesignTypography
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.theme.softGlassSurface
 import androidx.compose.material.icons.rounded.HeadsetMic
 import kotlinx.coroutines.delay
@@ -442,10 +450,15 @@ fun UserMessageBubble(
                 .widthIn(max = 330.dp)
                 .bringIntoViewRequester(bubbleBringIntoView)
                 .softGlassSurface(
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
-                    baseColor = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(
+                        topStart = DesignRadii.card,
+                        topEnd = DesignRadii.card,
+                        bottomStart = DesignRadii.card,
+                        bottomEnd = 6.dp
+                    ),
+                    baseColor = ai.antigem.theme.AppColors.userBubble,
                     level = GlassLevel.SUBTLE,
-                    borderWidth = 0.9.dp
+                    borderWidth = 1.dp
                 )
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
@@ -755,12 +768,14 @@ fun AssistantMessageFooter(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val actionTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .padding(horizontal = DesignSpacing.lg, vertical = DesignSpacing.xs)
     ) {
-        // Token & Cache Telemetry Badge (Displayed just above action icons)
+        // Token & Cache Telemetry Chips (Displayed above action icons)
         if (showStats && message.tokenUsage != null) {
             val payloadToShow = message.rawContent ?: message.rawPayload
             TokenUsageTelemetryPill(
@@ -769,61 +784,68 @@ fun AssistantMessageFooter(
                     { onViewRawPayload?.invoke(payloadToShow) }
                 } else null
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(DesignSpacing.xs + 2.dp))
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start,
+            horizontalArrangement = Arrangement.spacedBy(DesignSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val copyInteraction = remember { MutableInteractionSource() }
             IconButton(
                 onClick = {
-                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
+                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
+                    }
                 },
-                modifier = Modifier.size(28.dp)
+                interactionSource = copyInteraction,
+                modifier = Modifier.size(38.dp).pressScale(copyInteraction)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
                     contentDescription = L.components.messageBubble.copyMessage,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                    modifier = Modifier.size(15.dp)
+                    tint = actionTint,
+                    modifier = Modifier.size(16.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
             // the whole reply in one selection area (the feed selects one block at a time)
             var showSelectText by remember { mutableStateOf(false) }
+            val selectInteraction = remember { MutableInteractionSource() }
             IconButton(
                 onClick = { showSelectText = true },
-                modifier = Modifier.size(28.dp)
+                interactionSource = selectInteraction,
+                modifier = Modifier.size(38.dp).pressScale(selectInteraction)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.SelectAll,
                     contentDescription = L.components.messageBubble.selectText,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                    modifier = Modifier.size(16.dp)
+                    tint = actionTint,
+                    modifier = Modifier.size(17.dp)
                 )
             }
             if (showSelectText) {
                 SelectTextSheet(content = message.content) { showSelectText = false }
             }
 
-            if (canRetry) Spacer(modifier = Modifier.width(4.dp))
-
             // a mistaken tap must not replace the reply: ask first
             var confirmRetry by remember { mutableStateOf(false) }
-            if (canRetry) IconButton(
-                onClick = { confirmRetry = true },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = L.components.messageBubble.regenerateResponse,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                    modifier = Modifier.size(16.dp)
-                )
+            if (canRetry) {
+                val retryInteraction = remember { MutableInteractionSource() }
+                IconButton(
+                    onClick = { confirmRetry = true },
+                    interactionSource = retryInteraction,
+                    modifier = Modifier.size(38.dp).pressScale(retryInteraction)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = L.components.messageBubble.regenerateResponse,
+                        tint = actionTint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
             if (confirmRetry) {
                 AlertDialog(
@@ -839,7 +861,7 @@ fun AssistantMessageFooter(
                         TextButton(onClick = {
                             confirmRetry = false
                             onRetry(message)
-                        }) { Text(L.components.messageBubble.regenerate, color = ClaudeTerracotta, fontWeight = FontWeight.Bold) }
+                        }) { Text(L.components.messageBubble.regenerate, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
                     },
                     dismissButton = { TextButton(onClick = { confirmRetry = false }) { Text(L.common.cancel) } }
                 )
@@ -847,31 +869,33 @@ fun AssistantMessageFooter(
 
             val payloadToShow = message.rawContent ?: message.rawPayload
             if (!payloadToShow.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(4.dp))
+                val rawInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = { onViewRawPayload?.invoke(payloadToShow) },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = rawInteraction,
+                    modifier = Modifier.size(38.dp).pressScale(rawInteraction)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DataObject,
                         contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                        tint = ai.antigem.theme.AppColors.accentTeal,
-                        modifier = Modifier.size(16.dp)
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
             if (onShowArtifacts != null && artifactsCount > 0) {
-                Spacer(modifier = Modifier.width(4.dp))
+                val artInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onShowArtifacts,
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = artInteraction,
+                    modifier = Modifier.size(38.dp).pressScale(artInteraction)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Layers,
                         contentDescription = L.components.a11y.viewArtifacts(artifactsCount),
-                        tint = ClaudeTerracotta,
-                        modifier = Modifier.size(16.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -896,10 +920,12 @@ fun ModelTypingIndicator(
     modelId: String,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotion()
     var phraseIndex by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reduceMotion) {
         phraseIndex = (0 until WAITING_PHRASES.size).random()
+        if (reduceMotion) return@LaunchedEffect
         while (true) {
             delay(3500L)
             phraseIndex = (phraseIndex + 1) % WAITING_PHRASES.size
@@ -907,25 +933,30 @@ fun ModelTypingIndicator(
     }
 
     val phrase = WAITING_PHRASES.getOrElse(phraseIndex) { WAITING_PHRASES[0] }
+    val accent = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = ClaudeTerracotta.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.22f))
+        shape = DesignRadii.pillShape,
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f))
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            WaitingDotsText(phrase = phrase)
+            WaitingDotsText(phrase = phrase, reduceMotion = reduceMotion, accent = accent)
         }
     }
 }
 
 @Composable
-private fun WaitingDotsText(phrase: String) {
-    val dots by produceState(initialValue = ".") {
+private fun WaitingDotsText(phrase: String, reduceMotion: Boolean, accent: Color) {
+    val dots by produceState(initialValue = if (reduceMotion) "..." else ".", key1 = reduceMotion) {
+        if (reduceMotion) {
+            value = "..."
+            return@produceState
+        }
         var count = 1
         while (true) {
             delay(500L)
@@ -938,7 +969,7 @@ private fun WaitingDotsText(phrase: String) {
         text = "$phrase$dots",
         fontSize = 12.5.sp,
         fontWeight = FontWeight.SemiBold,
-        color = ClaudeTerracotta,
+        color = accent,
         letterSpacing = 0.2.sp,
         // the dots change every half second: TalkBack gets the phrase only
         modifier = Modifier.clearAndSetSemantics { contentDescription = phrase }
@@ -967,6 +998,7 @@ private fun formatCompactTokens(count: Int): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TokenUsageTelemetryPill(
     usage: ai.antigem.domain.model.TokenUsage,
@@ -976,116 +1008,110 @@ fun TokenUsageTelemetryPill(
         ((usage.cachedTokens.toDouble() / (usage.promptTokens + usage.cachedTokens)) * 100).toInt().coerceIn(0, 100)
     } else 0
 
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isDark = isAppInDarkTheme()
     val inputColor = ai.antigem.theme.AppColors.info
     val outputColor = ai.antigem.theme.AppColors.success
     val cacheColor = ai.antigem.theme.AppColors.warning
-    // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
     val showCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
+    val pillInteraction = remember { MutableInteractionSource() }
 
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.45f else 0.7f),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.12f else 0.18f)),
+    FlowRow(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClickLabel = L.common.details, role = Role.Button) { showDetails = true }
+            .clip(DesignRadii.chipShape)
+            .pressScale(pillInteraction)
+            .clickable(
+                interactionSource = pillInteraction,
+                indication = null,
+                onClickLabel = L.common.details,
+                role = Role.Button
+            ) { showDetails = true }
+            .clearAndSetSemantics {
+                contentDescription = buildList {
+                    add(L.components.a11y.tokenUsage(usage.promptTokens, usage.outputTokens))
+                    if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens} ($cachePct%)")
+                    if (usage.durationMs > 0) add("${L.components.tokenUsageDetails.time} ${formatDuration(usage.durationMs)}")
+                    usage.model?.takeIf { it.isNotBlank() }?.let { add("${L.components.tokenUsageDetails.model} ${shortModelName(it)}") }
+                    if (usage.isEstimated) add(L.components.tokenUsageDetails.tokenCountsAreEstimates)
+                }.joinToString(", ")
+            },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // one line, always: the model name gives way (…) before anything wraps
-        Row(
-            modifier = Modifier
-                .padding(horizontal = 7.dp, vertical = 3.dp)
-                // TalkBack: exact counts in words, not "inbox tray 12k, outbox tray 3k, high voltage…"
-                .clearAndSetSemantics {
-                    contentDescription = buildList {
-                        add(L.components.a11y.tokenUsage(usage.promptTokens, usage.outputTokens))
-                        if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens} ($cachePct%)")
-                        if (usage.durationMs > 0) add("${L.components.tokenUsageDetails.time} ${formatDuration(usage.durationMs)}")
-                        usage.model?.takeIf { it.isNotBlank() }?.let { add("${L.components.tokenUsageDetails.model} ${shortModelName(it)}") }
-                        if (usage.isEstimated) add(L.components.tokenUsageDetails.tokenCountsAreEstimates)
-                    }.joinToString(", ")
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = " ${formatCompactTokens(usage.promptTokens)}",
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                color = inputColor,
-                maxLines = 1,
-                softWrap = false
+        StatTelemetryChip(label = "IN", value = formatCompactTokens(usage.promptTokens), accent = inputColor, isDark = isDark)
+        StatTelemetryChip(label = "OUT", value = formatCompactTokens(usage.outputTokens), accent = outputColor, isDark = isDark)
+        if (usage.cachedTokens > 0) {
+            StatTelemetryChip(label = "CACHE", value = "$cachePct%", accent = cacheColor, isDark = isDark)
+        }
+        if (usage.durationMs > 0) {
+            StatTelemetryChip(
+                label = null,
+                value = formatDuration(usage.durationMs),
+                accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                isDark = isDark
             )
-            Text(
-                text = "${formatCompactTokens(usage.outputTokens)}",
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                color = outputColor,
-                maxLines = 1,
-                softWrap = false
+        }
+        if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
+            StatTelemetryChip(label = null, value = formatCost(cost), accent = ai.antigem.theme.AppColors.accentTeal, isDark = isDark)
+        }
+        usage.model?.takeIf { it.isNotBlank() }?.let { model ->
+            StatTelemetryChip(
+                label = null,
+                value = shortModelName(model),
+                accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                isDark = isDark
             )
-            if (usage.cachedTokens > 0) {
-                Text(
-                    text = "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)",
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = cacheColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            if (usage.durationMs > 0) {
-                Text(
-                    text = " ${formatDuration(usage.durationMs)}",
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on
-            // (off by default: the details sheet shows it either way)
-            if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
-                Text(
-                    text = formatCost(cost),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = ai.antigem.theme.AppColors.accentTeal,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            usage.model?.takeIf { it.isNotBlank() }?.let { model ->
-                Text(
-                    text = shortModelName(model),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-            }
-            if (usage.isEstimated) {
-                Text(
-                    text = "(est.)",
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+        }
+        if (usage.isEstimated) {
+            StatTelemetryChip(
+                label = null,
+                value = "est.",
+                accent = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                isDark = isDark
+            )
         }
     }
     if (showDetails) {
         TokenUsageDetailsSheet(usage, onViewPayload) { showDetails = false }
+    }
+}
+
+@Composable
+private fun StatTelemetryChip(
+    label: String?,
+    value: String,
+    accent: Color,
+    isDark: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = DesignPalette.inlineCodeBg(isDark).copy(alpha = if (isDark) 0.52f else 0.72f),
+        border = BorderStroke(0.75.dp, DesignPalette.inlineCodeBorder(isDark).copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (!label.isNullOrBlank()) {
+                Text(
+                    text = label,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Text(
+                text = value,
+                style = DesignTypography.StatsMono,
+                color = if (label != null) accent else accent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -2,8 +2,23 @@ package ai.antigem.ui.models
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.theme.FrostedDragHandle
+import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.SoftGlass
+import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.softGlass
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
+import ai.antigem.ui.components.rememberReduceMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -113,29 +128,39 @@ fun ModelSelectorBottomSheet(
     // Full height while TalkBack is on (a half-open sheet needs a two-finger drag there).
     val sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack()
     val scope = rememberCoroutineScope()
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val sheetAccent = MaterialTheme.colorScheme.primary
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = SoftGlass.sheetContainerColor(MaterialTheme.colorScheme.surface, isDark),
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        // The default top inset grows as the sheet's edge enters the status bar, which makes the sheet taller and so
-        // moves its resting point: a fast fling then bounced it up and down without end. Instead the sheet's height
-        // never depends on its position: no top inset, and at most the height that ends right below the status bar.
+        dragHandle = { FrostedDragHandle() },
+        shape = DesignRadii.sheetShape,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
-      // Back closes the picker in one press. Pulled up to full height, Material3 would first drop it to half height,
-      // so it took two presses; at half height its own handler already closes it (with the back-gesture animation).
       BackHandler(enabled = sheetState.currentValue == SheetValue.Expanded) {
           scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
       }
-      BoxWithConstraints(Modifier.fillMaxWidth()) {
+      BoxWithConstraints(
+          Modifier
+              .fillMaxWidth()
+              .softGlass(
+                  shape = DesignRadii.sheetShape,
+                  baseColor = DesignGlass.TintDark,
+                  isDark = isDark,
+                  level = GlassLevel.SUBTLE,
+                  borderWidth = DesignGlass.BorderWidth,
+                  liveBlur = true
+              )
+      ) {
         Column(
             Modifier.fillMaxWidth()
                 .heightIn(max = (maxHeight - statusBarTop).coerceAtLeast(0.dp))
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 16.dp)
+                .padding(horizontal = DesignSpacing.xl)
+                .padding(bottom = DesignSpacing.lg)
                 .navigationBarsPadding()
         ) {
             AgentSheetHeader(
@@ -144,31 +169,32 @@ fun ModelSelectorBottomSheet(
                 detail = if (availableModels.isNotEmpty()) "${availableModels.size} models" else L.models.modelSelectorBottom.noModelsLoaded,
                 refreshing = isRefreshing,
                 onRefresh = onRefresh,
-                actions = if (groups.size > 1) ({ EditGroupsAction(editing, AgyAccent) { editing = !editing } }) else null
+                actions = if (groups.size > 1) ({ EditGroupsAction(editing, sheetAccent) { editing = !editing } }) else null
             )
             when {
-                editing -> EditGroupsBanner(AgyAccent) { editing = false }
+                editing -> EditGroupsBanner(sheetAccent) { editing = false }
                 groups.any { it.fiveHour != null } ->
-                    PillWindowRow(pillWindow, AgyAccent) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
+                    PillWindowRow(pillWindow, sheetAccent) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
             }
 
             if (availableModels.isEmpty()) {
                 NoModelsCard()
             } else {
-                // the list takes the room left under the header, so the sheet only grows to its cap and then scrolls
                 LazyColumn(
                     Modifier.fillMaxWidth().weight(1f, fill = false),
-                    contentPadding = PaddingValues(bottom = 8.dp)
+                    contentPadding = PaddingValues(bottom = DesignSpacing.sm)
                 ) {
                     sections.forEach { section ->
-                        val accent = section.group?.let(::agyGroupColor) ?: AgyAccent
+                        val accent = section.group?.let(::agyGroupColor) ?: sheetAccent
                         item(key = "h_${section.group?.id ?: "_none"}") {
                             QuotaGroupHeader(
                                 title = section.group?.title ?: L.common.models,
                                 accent = accent,
                                 count = section.families.size,
                                 windows = section.group?.headerWindows.orEmpty(),
-                                modifier = Modifier.animateItem()
+                                modifier = Modifier.animateItem(
+                                    placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                )
                             )
                         }
                         items(section.families, key = { "m_${it.baseId}" }) { family ->
@@ -195,7 +221,11 @@ fun ModelSelectorBottomSheet(
                                     onSelectModel(id)
                                     onDismiss()
                                 },
-                                modifier = Modifier.padding(vertical = 3.dp).animateItem()
+                                modifier = Modifier
+                                    .padding(vertical = DesignSpacing.xs)
+                                    .animateItem(
+                                        placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                    )
                             )
                         }
                     }
@@ -250,21 +280,41 @@ private fun AgyModelCard(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
     val borderColor by animateColorAsState(
-        if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+        targetValue = if (isActive) accent.copy(alpha = 0.72f)
+        else if (isDark) Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(220)),
         label = "model_card_border"
     )
+    val baseFill = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.CARD, liveBlur = true)
+    val cardColor by animateColorAsState(
+        targetValue = if (isActive) accent.copy(alpha = if (isDark) 0.16f else 0.10f) else baseFill,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(220)),
+        label = "model_card_fill"
+    )
     Surface(
-        onClick = { onSelect((active ?: variantWithLevel(variants, currentLevel) ?: defaultVariant(variants)).model.id) },
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSelect((active ?: variantWithLevel(variants, currentLevel) ?: defaultVariant(variants)).model.id)
+        },
+        interactionSource = interaction,
         enabled = !editing,
-        shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
+        shape = DesignRadii.cardShape,
+        color = cardColor,
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
         // TalkBack: "Selected" / "Not selected"
-        modifier = modifier.fillMaxWidth().semantics { this.selected = isActive }
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(interaction, enabled = !editing)
+            .semantics { this.selected = isActive }
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

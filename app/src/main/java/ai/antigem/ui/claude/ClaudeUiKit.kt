@@ -1,14 +1,19 @@
 package ai.antigem.ui.claude
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,22 +29,35 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.theme.ClaudeDarkSurface
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignRadii
 import ai.antigem.theme.QuotaAmber
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.QuotaRed
 import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.components.ClaudeAccent
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
+import ai.antigem.ui.components.rememberReduceMotion
 import ai.antigem.i18n.L
 
 @Composable
@@ -111,24 +129,35 @@ fun usageColor(fraction: Double): Color = when {
 /** One plan-limit bar: label, percent used, reset time. */
 @Composable
 fun UsageBar(label: String, usedFraction: Double, resetText: String?, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val color = usageColor(usedFraction)
+    val reduceMotion = rememberReduceMotion()
+    val targetFraction = usedFraction.toFloat().coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
+        label = "usage_bar_fraction"
+    )
+    val animatedColor by animateColorAsState(
+        targetValue = usageColor(usedFraction),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(260)),
+        label = "usage_bar_color"
+    )
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, fontSize = if (compact) 10.5.sp else 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+            Text(label, fontSize = if (compact) 10.5.sp else 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
             Text(
-                "${(usedFraction * 100).toInt()}% used" + (resetText?.let { " · resets $it" } ?: ""),
+                "${(usedFraction * 100).toInt()}% used" + (resetText?.let { " \u00B7 resets $it" } ?: ""),
                 fontSize = if (compact) 10.sp else 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
             )
         }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(4.dp))
         Box(
-            Modifier.fillMaxWidth().height(if (compact) 4.dp else 6.dp).clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            Modifier.fillMaxWidth().height(if (compact) 5.dp else 6.dp).clip(RoundedCornerShape(3.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
         ) {
             Box(
-                Modifier.fillMaxWidth(usedFraction.toFloat().coerceIn(0f, 1f)).height(if (compact) 4.dp else 6.dp)
-                    .clip(RoundedCornerShape(3.dp)).background(color)
+                Modifier.fillMaxWidth(animatedFraction).height(if (compact) 5.dp else 6.dp)
+                    .clip(RoundedCornerShape(3.dp)).background(animatedColor)
             )
         }
     }
@@ -141,37 +170,84 @@ fun ControlChip(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+    color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val animatedAccent by animateColorAsState(
+        targetValue = color,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(240)),
+        label = "control_chip_accent"
+    )
+    // Keep neutral glass surface so colored text/icons maintain AA contrast in both light & dark modes
+    val contentTint = if (!isDark && animatedAccent.luminance() > 0.45f) {
+        MaterialTheme.colorScheme.onSurface
+    } else if (highlighted) {
+        animatedAccent
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+    }
+
     ai.antigem.theme.SoftGlassSurface(
-        modifier = modifier.clip(RoundedCornerShape(16.dp)).then(
-            when {
-                onLongClick != null -> Modifier.combinedClickable(
-                    onLongClickLabel = onLongClickLabel,
-                    onLongClick = onLongClick,
-                    onClick = { onClick?.invoke() }
-                )
-                onClick != null -> Modifier.clickable { onClick() }
-                else -> Modifier
-            }
-        ),
-        shape = RoundedCornerShape(16.dp),
-        baseColor = if (highlighted) color else MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .pressScale(interaction, enabled = onClick != null || onLongClick != null)
+            .clip(DesignRadii.pillShape)
+            .then(
+                when {
+                    onLongClick != null -> Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onLongClickLabel = onLongClickLabel,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClick?.invoke()
+                        }
+                    )
+                    onClick != null -> Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
+                    else -> Modifier
+                }
+            ),
+        shape = DesignRadii.pillShape,
+        baseColor = MaterialTheme.colorScheme.surface,
         level = ai.antigem.theme.GlassLevel.SUBTLE,
-        accent = if (highlighted) color else null,
-        blurRadius = 20.dp,
+        accent = if (highlighted) animatedAccent else null,
+        blurRadius = DesignGlass.BlurRadius,
         useLiveBackdrop = true
     ) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) {
-                Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier.background(
+                if (highlighted) animatedAccent.copy(alpha = if (isDark) 0.14f else 0.10f) else Color.Transparent
+            )
+        ) {
+            Row(
+                Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (icon != null) {
+                    Icon(icon, null, tint = contentTint, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = contentTint, maxLines = 1)
             }
-            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
         }
     }
 }

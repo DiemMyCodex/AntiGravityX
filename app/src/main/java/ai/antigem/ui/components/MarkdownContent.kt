@@ -19,11 +19,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.horizontalScroll
+import ai.antigem.theme.DesignPalette
 import ai.antigem.theme.isAppInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -2357,16 +2357,29 @@ private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     "(_(?!\\s)([^_\\n]+?)(?<!\\s)_)|" +                                               // 41: Italic _text_
     "(<i>(.*?)</i>)|" +                                                               // 43: HTML italic <i>text</i>
     "(<em>(.*?)</em>)|" +                                                             // 45: HTML em <em>text</em>
-    "(<kbd>(.*?)</kbd>)",                                                             // 47: HTML kbd <kbd>text</kbd>
+    "(<kbd>(.*?)</kbd>)|" +                                                           // 47: HTML kbd <kbd>text</kbd>
+    "(https?://[^\\s<>()]+)",                                                         // 49: Bare http(s) URL
     Pattern.DOTALL or Pattern.CASE_INSENSITIVE
 )
+
+private fun truncateDisplayUrl(rawUrl: String, maxChars: Int = 44): String {
+    val clean = rawUrl.removePrefix("https://").removePrefix("http://").trimEnd('/', '.', ',', ')')
+    if (clean.length <= maxChars) return clean
+    return clean.take(maxChars - 1) + "\u2026"
+}
 
 object MarkdownTextCache {
     /** Room for formatted text, in estimated bytes: thousands of normal paragraphs, few giant ones. */
     private const val MAX_BYTES = 8 * 1024 * 1024
 
-    /** The exact text and style flags (not a hash: two texts whose hashes collide never share a result). */
-    private data class Key(val text: String, val isDark: Boolean, val isStrikethrough: Boolean)
+    /** The exact text and style/theme flags (not a hash: two texts whose hashes collide never share a result). */
+    private data class Key(
+        val text: String,
+        val isDark: Boolean,
+        val isStrikethrough: Boolean,
+        val densityScale: Float,
+        val themeId: String
+    )
 
     private val cache = object : android.util.LruCache<Key, FormattedInlineResult>(MAX_BYTES) {
         override fun sizeOf(key: Key, value: FormattedInlineResult): Int {
@@ -2393,10 +2406,10 @@ object MarkdownTextCache {
         density: Density? = null,
         fileLinkHandler: FileLinkHandler? = null
     ): FormattedInlineResult {
-        // Fast path for plain text without markdown tokens
+        // Fast path for plain text without markdown or bare URL tokens
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
             !text.contains('[') && !text.contains('<') && !text.contains('$') &&
-            !text.contains('\\') && !text.contains('~')
+            !text.contains('\\') && !text.contains('~') && !text.contains("://")
         ) {
             val clean = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
             val str = if (isStrikethrough) {
@@ -2407,7 +2420,13 @@ object MarkdownTextCache {
             return FormattedInlineResult(str, emptyMap())
         }
 
-        val cacheKey = Key(text, isDark, isStrikethrough)
+        val cacheKey = Key(
+            text = text,
+            isDark = isDark,
+            isStrikethrough = isStrikethrough,
+            densityScale = density?.density ?: 0f,
+            themeId = ai.antigem.theme.ThemeManager.current.id
+        )
         return cache.get(cacheKey) ?: run {
             val res = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler)
             cache.put(cacheKey, res)
@@ -2569,25 +2588,29 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ClaudeTerracotta,
-                        fontWeight = FontWeight.SemiBold,
+                        color = ai.antigem.theme.AppColors.info,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.12f)
+                        background = ai.antigem.theme.AppColors.info.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" $displayLabel ")
+                builder.append("\u2009$displayLabel\u2009")
                 builder.pop()
                 builder.pop()
             } else {
+                val safeLabel = if (linkTitle.startsWith("http://", ignoreCase = true) || linkTitle.startsWith("https://", ignoreCase = true)) {
+                    truncateDisplayUrl(linkTitle)
+                } else {
+                    linkTitle
+                }
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
-                        color = GeminiBlue,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline
+                        color = ai.antigem.theme.AppColors.info,
+                        fontWeight = FontWeight.Medium
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(safeLabel)
                 builder.pop()
                 builder.pop()
             }
@@ -2640,25 +2663,29 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ClaudeTerracotta,
-                        fontWeight = FontWeight.SemiBold,
+                        color = ai.antigem.theme.AppColors.info,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.12f)
+                        background = ai.antigem.theme.AppColors.info.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" $displayLabel ")
+                builder.append("\u2009$displayLabel\u2009")
                 builder.pop()
                 builder.pop()
             } else {
+                val safeLabel = if (linkTitle.startsWith("http://", ignoreCase = true) || linkTitle.startsWith("https://", ignoreCase = true)) {
+                    truncateDisplayUrl(linkTitle)
+                } else {
+                    linkTitle
+                }
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
-                        color = GeminiBlue,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline
+                        color = ai.antigem.theme.AppColors.info,
+                        fontWeight = FontWeight.Medium
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(safeLabel)
                 builder.pop()
                 builder.pop()
             }
@@ -2700,13 +2727,13 @@ private fun buildRichAnnotatedString(
             )
             builder.pushStyle(
                 SpanStyle(
-                    color = ClaudeTerracotta,
-                    fontWeight = FontWeight.SemiBold,
+                    color = ai.antigem.theme.AppColors.info,
+                    fontWeight = FontWeight.Medium,
                     fontFamily = FontFamily.Monospace,
-                    background = ClaudeTerracotta.copy(alpha = 0.12f)
+                    background = ai.antigem.theme.AppColors.info.copy(alpha = 0.12f)
                 )
             )
-            builder.append(" $fileName ")
+            builder.append("\u2009$fileName\u2009")
             builder.pop()
             builder.pop()
         } else if ((fullMatch.startsWith("`") && fullMatch.endsWith("`")) || fullMatch.startsWith("<code", ignoreCase = true)) {
@@ -2740,19 +2767,19 @@ private fun buildRichAnnotatedString(
                         fontSize = 12.5.sp
                     )
                 )
-                builder.append(" $codeContent ")
+                builder.append("\u2009$codeContent\u2009")
                 builder.pop()
             } else {
                 builder.pushStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = ai.antigem.theme.AppColors.warning.copy(alpha = 0.14f),
-                        fontWeight = FontWeight.SemiBold,
-                        color = ClaudeTerracotta,
+                        background = DesignPalette.inlineCodeBg(isDark),
+                        fontWeight = FontWeight.Medium,
+                        color = DesignPalette.inlineCodeText(isDark),
                         fontSize = 12.5.sp
                     )
                 )
-                builder.append(" $codeContent ")
+                builder.append("\u2009$codeContent\u2009")
                 builder.pop()
             }
         } else if ((fullMatch.startsWith("$") && fullMatch.endsWith("$") && fullMatch.length > 2) || (fullMatch.startsWith("\\(") && fullMatch.endsWith("\\)"))) {
@@ -2893,12 +2920,26 @@ private fun buildRichAnnotatedString(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    background = ai.antigem.theme.AppColors.fill,
-                    color = ai.antigem.theme.AppColors.onBackground
+                    background = DesignPalette.inlineCodeBg(isDark),
+                    color = DesignPalette.inlineCodeText(isDark)
                 )
             )
-            builder.append(" $content ")
+            builder.append("\u2009$content\u2009")
             builder.pop()
+        } else if (fullMatch.startsWith("http://", ignoreCase = true) || fullMatch.startsWith("https://", ignoreCase = true)) {
+            val cleanUrl = fullMatch.trimEnd('.', ',', ';', ')')
+            val trailing = fullMatch.substring(cleanUrl.length)
+            builder.pushLink(LinkAnnotation.Url(url = cleanUrl))
+            builder.pushStyle(
+                SpanStyle(
+                    color = ai.antigem.theme.AppColors.info,
+                    fontWeight = FontWeight.Medium
+                )
+            )
+            builder.append(truncateDisplayUrl(cleanUrl))
+            builder.pop()
+            builder.pop()
+            if (trailing.isNotEmpty()) builder.append(trailing)
         } else {
             builder.append(fullMatch)
         }

@@ -7,6 +7,8 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,7 +17,24 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.selected
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.theme.FrostedDragHandle
+import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.SoftGlass
+import ai.antigem.theme.softGlass
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
+import ai.antigem.ui.components.rememberReduceMotion
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
@@ -613,18 +632,21 @@ fun ChatHistoryDrawer(
     }
 
     val isDarkDrawer = ai.antigem.theme.isAppInDarkTheme()
+    val drawerShape = RoundedCornerShape(topEnd = DesignRadii.glass, bottomEnd = DesignRadii.glass)
     ModalDrawerSheet(
         modifier = modifier
-            .fillMaxWidth(0.82f),
+            .fillMaxWidth(0.84f)
+            .widthIn(max = 340.dp),
+        drawerShape = drawerShape,
         drawerContainerColor = Color.Transparent,
         drawerTonalElevation = 0.dp
     ) {
         ai.antigem.theme.SoftGlassSurface(
             modifier = Modifier.fillMaxSize(),
-            shape = DrawerDefaults.shape,
-            baseColor = MaterialTheme.colorScheme.surface,
-            level = ai.antigem.theme.GlassLevel.CARD,
-            blurRadius = 28.dp,
+            shape = drawerShape,
+            baseColor = DesignGlass.TintDark,
+            level = GlassLevel.ELEVATED,
+            blurRadius = DesignGlass.BlurRadius,
             useLiveBackdrop = true
         ) {
         androidx.compose.runtime.CompositionLocalProvider(ai.antigem.theme.LocalLiquidGlassBackdrop provides null) {
@@ -1138,39 +1160,44 @@ fun ChatHistoryDrawer(
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Spacer(modifier = Modifier.width(7.dp))
-                                            Text(
-                                                text = when (groupName) {
-                                                    PINNED_GROUP -> L.drawer.chatHistoryDrawer.pinned
-                                                    "General" -> L.drawer.chatHistoryDrawer.general // group key stays English
-                                                    else -> groupName
-                                                },
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                                letterSpacing = 0.2.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "${chats.size}",
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    text = when (groupName) {
+                                                        PINNED_GROUP -> L.drawer.chatHistoryDrawer.pinned
+                                                        "General" -> L.drawer.chatHistoryDrawer.general // group key stays English
+                                                        else -> groupName
+                                                    },
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
+                                                    letterSpacing = 0.2.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = DesignRadii.pillShape,
+                                                    color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDarkDrawer, GlassLevel.SUBTLE)
+                                                ) {
+                                                    Text(
+                                                        text = "${chats.size}",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                             }
                                             if (chats.size > 5) {
-                                                Spacer(modifier = Modifier.weight(1f))
+                                                Spacer(modifier = Modifier.width(6.dp))
                                                 Icon(
                                                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -1359,73 +1386,94 @@ fun ChatHistoryDrawer(
                 } else {
                     when (systemConnectionState.status) {
                         ai.antigem.data.remote.SystemStatus.READY -> {
-                            // Profile avatar button with real display name
+                            // Profile avatar button with frosted glass ring and online indicator
+                            val profileInteraction = remember { MutableInteractionSource() }
+                            val profileAccent = MaterialTheme.colorScheme.primary
                             ai.antigem.theme.SoftGlassSurface(
-                                shape = RoundedCornerShape(20.dp),
-                                baseColor = MaterialTheme.colorScheme.surfaceVariant,
-                                level = ai.antigem.theme.GlassLevel.SUBTLE,
-                                accent = ClaudeTerracotta,
-                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { showProfileDialog = true }
+                                shape = DesignRadii.pillShape,
+                                baseColor = DesignGlass.TintDark,
+                                level = GlassLevel.SUBTLE,
+                                accent = profileAccent,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .pressScale(profileInteraction)
+                                    .clip(DesignRadii.pillShape)
+                                    .clickable(
+                                        interactionSource = profileInteraction,
+                                        indication = null,
+                                        role = Role.Button
+                                    ) { showProfileDialog = true }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(LocalContext.current)
-                                            .data(parseProfileAvatarModel(authInfo.profilePictureUrl))
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = L.drawer.chatHistoryDrawer.profilePicture,
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                        loading = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(ClaudeTerracotta),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                val initial =
-                                                    authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
-                                                Text(
-                                                    text = initial,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
+                                    Box(modifier = Modifier.size(28.dp)) {
+                                        SubcomposeAsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current)
+                                                .data(parseProfileAvatarModel(authInfo.profilePictureUrl))
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = L.drawer.chatHistoryDrawer.profilePicture,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .border(1.dp, profileAccent.copy(alpha = 0.55f), CircleShape),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            loading = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(profileAccent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val initial =
+                                                        authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+                                                    Text(
+                                                        text = initial,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onPrimary
+                                                    )
+                                                }
+                                            },
+                                            error = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(profileAccent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val initial =
+                                                        authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+                                                    Text(
+                                                        text = initial,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onPrimary
+                                                    )
+                                                }
                                             }
-                                        },
-                                        error = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(ClaudeTerracotta),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                val initial =
-                                                    authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
-                                                Text(
-                                                    text = initial,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                    )
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(ai.antigem.theme.AppColors.success)
+                                                .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                        )
+                                    }
                                     val nameToShow = authInfo.displayName
                                     if (nameToShow.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(7.dp))
                                         Text(
                                             text = nameToShow,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 110.dp),
+                                            modifier = Modifier.widthIn(max = 112.dp),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
@@ -1677,44 +1725,124 @@ private fun ChatHistoryItemRow(
         isScheduledOrBackground -> ai.antigem.theme.AppColors.warning
         else -> null
     }
-    // the chat's actions: a long press on the row opens them in a sheet (no ⋮ button on each row)
+    val isDarkRow = ai.antigem.theme.isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
     var showActions by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     val hasActions = conversationHasActions(conv)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Row(
+    val swipeScope = rememberCoroutineScope()
+    val swipeOffset = remember { Animatable(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val maxSwipePx = with(density) { 68.dp.toPx() }
+    val triggerSwipePx = with(density) { 46.dp.toPx() }
+    var swipeThresholdReached by remember { mutableStateOf(false) }
+    val selectedAccent = MaterialTheme.colorScheme.primary
+    val rowInteraction = remember { MutableInteractionSource() }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = startPadding,
-                end = 0.dp,
-                top = if (isSubagent) 1.dp else 2.dp,
-                bottom = if (isSubagent) 1.dp else 2.dp
-            )
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                if (isSelected) MaterialTheme.colorScheme.surfaceVariant
-                else Color.Transparent
-            )
-            .combinedClickable(
-                onLongClickLabel = if (hasActions) L.common.options else null,
-                onLongClick = if (hasActions) {
-                    {
-                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        showActions = true
-                    }
-                } else null,
-                onClick = {
-                    Log.d("CHAT_OPEN_DEBUG", "[Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
-                    onSelectConversation(conv.id)
-                }
-            )
-            .padding(
-                horizontal = if (isSubagent) 8.dp else 10.dp,
-                vertical = if (isSubagent) 7.dp else 9.dp
-            ),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = startPadding, top = if (isSubagent) 1.dp else 2.dp, bottom = if (isSubagent) 1.dp else 2.dp)
+            .clip(DesignRadii.chipShape)
     ) {
+        // Revealed background cue when swiping right to pin / open quick actions
+        if (swipeOffset.value > 4f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(selectedAccent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (onTogglePin != null) Icons.Outlined.PushPin else Icons.Default.MoreVert,
+                        contentDescription = null,
+                        tint = selectedAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (onTogglePin != null) (if (isPinned) L.drawer.chatHistoryDrawer.unpin else L.drawer.chatHistoryDrawer.pin) else L.common.options,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = selectedAccent
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeOffset.value.roundToInt(), 0) }
+                .clip(DesignRadii.chipShape)
+                .background(
+                    if (isSelected) selectedAccent.copy(alpha = if (isDarkRow) 0.15f else 0.10f)
+                    else Color.Transparent
+                )
+                .then(
+                    if (isSelected) Modifier.border(
+                        1.dp,
+                        selectedAccent.copy(alpha = if (isDarkRow) 0.42f else 0.35f),
+                        DesignRadii.chipShape
+                    ) else Modifier
+                )
+                .then(
+                    if (onTogglePin != null || hasActions) {
+                        Modifier.draggable(
+                            orientation = Orientation.Horizontal,
+                            state = rememberDraggableState { delta ->
+                                val next = (swipeOffset.value + delta).coerceIn(0f, maxSwipePx)
+                                if (!swipeThresholdReached && next >= triggerSwipePx) {
+                                    swipeThresholdReached = true
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                } else if (swipeThresholdReached && next < triggerSwipePx) {
+                                    swipeThresholdReached = false
+                                }
+                                swipeScope.launch { swipeOffset.snapTo(next) }
+                            },
+                            onDragStopped = {
+                                val fired = swipeOffset.value >= triggerSwipePx
+                                swipeThresholdReached = false
+                                if (fired) {
+                                    if (onTogglePin != null) onTogglePin() else showActions = true
+                                }
+                                swipeScope.launch {
+                                    if (reduceMotion) swipeOffset.snapTo(0f)
+                                    else swipeOffset.animateTo(0f, MotionTokens.ChipSpring)
+                                }
+                            }
+                        )
+                    } else Modifier
+                )
+                .pressScale(rowInteraction)
+                .semantics { selected = isSelected }
+                .combinedClickable(
+                    interactionSource = rowInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onLongClickLabel = if (hasActions) L.common.options else null,
+                    onLongClick = if (hasActions) {
+                        {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            showActions = true
+                        }
+                    } else null,
+                    onClick = {
+                        Log.d("CHAT_OPEN_DEBUG", "[Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
+                        onSelectConversation(conv.id)
+                    }
+                )
+                .padding(
+                    horizontal = if (isSubagent) 10.dp else 12.dp,
+                    vertical = if (isSubagent) 9.dp else 11.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         if (isSubagent) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -1800,17 +1928,15 @@ private fun ChatHistoryItemRow(
             ) {
                 if (subagents.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSubagentsExpanded) ClaudeTerracotta.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(
-                            alpha = 0.7f
-                        ),
+                        shape = DesignRadii.chipShape,
+                        color = if (isSubagentsExpanded) selectedAccent.copy(alpha = 0.16f) else SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDarkRow, GlassLevel.SUBTLE),
                         border = BorderStroke(
                             1.dp,
-                            if (isSubagentsExpanded) ClaudeTerracotta.copy(alpha = 0.4f) else Color.Transparent
+                            if (isSubagentsExpanded) selectedAccent.copy(alpha = 0.45f) else Color.Transparent
                         ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onToggleSubagents?.invoke() }
+                            .clip(DesignRadii.chipShape)
+                            .clickable(role = Role.Button) { onToggleSubagents?.invoke() }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1820,13 +1946,13 @@ private fun ChatHistoryItemRow(
                                 text = "${subagents.size}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isSubagentsExpanded) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isSubagentsExpanded) selectedAccent else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                             Icon(
                                 imageVector = if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                 contentDescription = if (isSubagentsExpanded) L.drawer.chatHistoryDrawer.collapseSubagents else L.drawer.chatHistoryDrawer.expandSubagents,
-                                tint = if (isSubagentsExpanded) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isSubagentsExpanded) selectedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -1885,13 +2011,8 @@ private fun ChatHistoryItemRow(
             }
             Spacer(modifier = Modifier.width(6.dp))
         } else if (statusDotColor != null) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 2.dp)
-                    .size(7.dp)
-                    .background(statusDotColor, CircleShape)
-            )
             Spacer(modifier = Modifier.width(4.dp))
+        }
         }
     }
 
@@ -2141,23 +2262,34 @@ internal class ChatAction(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatActionsSheet(title: String, groups: List<List<ChatAction>>, onDismiss: () -> Unit) {
+    val isDark = ai.antigem.theme.isAppInDarkTheme()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = SoftGlass.sheetContainerColor(MaterialTheme.colorScheme.surface, isDark),
         tonalElevation = 0.dp,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        dragHandle = { FrostedDragHandle() },
+        shape = DesignRadii.sheetShape
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .softGlass(
+                    shape = DesignRadii.sheetShape,
+                    baseColor = DesignGlass.TintDark,
+                    isDark = isDark,
+                    level = GlassLevel.SUBTLE,
+                    borderWidth = DesignGlass.BorderWidth,
+                    liveBlur = true
+                )
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+                .padding(horizontal = DesignSpacing.lg)
+                .navigationBarsPadding()
+                .padding(bottom = DesignSpacing.xl)
         ) {
             Text(
                 text = title,
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -2169,9 +2301,9 @@ private fun ChatActionsSheet(title: String, groups: List<List<ChatAction>>, onDi
             groups.forEachIndexed { groupIndex, group ->
                 if (groupIndex > 0) Spacer(modifier = Modifier.height(10.dp))
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                    shape = DesignRadii.cardShape,
+                    color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.CARD, liveBlur = true),
+                    border = BorderStroke(DesignGlass.BorderWidth, SoftGlass.borderBrush(isDark, level = GlassLevel.CARD)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {

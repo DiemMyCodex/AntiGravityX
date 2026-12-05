@@ -1,11 +1,12 @@
 {
-  "version_code": 161,
-  "version_name": "2.1.2",
+  "version_code": 162,
+  "version_name": "2.1.3",
   "min_supported_version_code": 2,
   "changelog": [
-    "Restyled SoftGlass surfaces and floating ChatInputBar with thick frosted dark glass tint, 32dp blur + saturation boost, and crisp 1dp edge lighting",
-    "Added Model & Token Quick HUD pill in chat TopAppBar and shared MotionTokens spring animations across chat lists and overlays",
-    "Filtered internal thought, tool_call, and memory tags from AgentReplyNotifier notification previews"
+    "Introduced centralized DesignTokens system and Flagship Deep Navy palette with electric blue accent and cool slate inline code chips",
+    "Unified frosted dark glass across input bar, bottom sheets, drawer, pages switcher, and floating controls with 32dp blur and blue/purple radial backdrop glows",
+    "Redesigned Add to Chat as a compact 2x2 grid, TokenUsageTelemetryPill as a clean FlowRow chip set, and upgraded CodeBlock headers with pill copy buttons",
+    "Added scroll-aware auto-tuck for the floating Pages pill, drawer swipe-to-pin gestures, live Pages switcher refresh, empty states, and system Reduce Motion support"
   ],
   "is_critical": false
 }

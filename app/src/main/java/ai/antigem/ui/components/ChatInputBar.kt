@@ -12,13 +12,23 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.consume
@@ -679,34 +689,43 @@ fun ChatInputBar(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
 
+            val reduceMotion = rememberReduceMotion()
+            val haptic = LocalHapticFeedback.current
             val inputAccent = when {
                 isRecordingAudio -> if (isRecordingPaused) AppColors.warning else AppColors.danger
-                isLiveDictating -> GeminiBlue
+                isLiveDictating -> MaterialTheme.colorScheme.primary
                 else -> null
             }
             SoftGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (reduceMotion) Modifier
+                        else Modifier.animateContentSize(animationSpec = MotionTokens.SheetSpring)
+                    )
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = RoundedCornerShape(28.dp),
-                baseColor = AppColors.card,
+                shape = DesignRadii.glassShape,
+                baseColor = DesignGlass.TintDark,
                 level = GlassLevel.ELEVATED,
                 accent = inputAccent,
-                shadowElevation = 14.dp,
-                blurRadius = 32.dp,
+                shadowElevation = DesignElevation.floating,
+                blurRadius = DesignGlass.BlurRadius,
                 useLiveBackdrop = true
             ) {
                 if (isRecordingAudio) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
-                    val pulseAlpha by infiniteTransition.animateFloat(
-                        initialValue = 0.25f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(600, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "recAlpha"
-                    )
+                    val pulseAlpha = if (reduceMotion) 0.9f else {
+                        val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
+                        val anim by infiniteTransition.animateFloat(
+                            initialValue = 0.30f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(600, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "recAlpha"
+                        )
+                        anim
+                    }
 
                     Row(
                         modifier = Modifier
@@ -1003,7 +1022,7 @@ fun ChatInputBar(
                             unfocusedIndicatorColor = Color.Transparent,
                             focusedTextColor = MaterialTheme.colorScheme.onSurface,
                             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = ClaudeTerracotta
+                            cursorColor = MaterialTheme.colorScheme.primary
                         ),
                         textStyle = TextStyle(
                             fontSize = 15.sp,
@@ -1014,23 +1033,31 @@ fun ChatInputBar(
                         onTextLayout = { getResult -> textLineCount = getResult()?.lineCount ?: 0 },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
                     )
-                        // Expand / shrink, in the top-right corner beside the first line. The text ends 20dp before the
-                        // box's edge (the field's own padding), so the icon fits there without covering any of it.
+                        // Expand / shrink, neatly inset top-right without overlapping typed text
                         if (showExpandButton) {
+                            val expandInteraction = remember { MutableInteractionSource() }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .offset(x = 4.dp, y = 14.dp)
+                                    .padding(top = DesignSpacing.sm, end = DesignSpacing.xs)
                                     .a11yMinTouchTarget(talkBackOn)
-                                    .size(28.dp)
+                                    .size(36.dp)
+                                    .pressScale(expandInteraction)
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onExpandedChange(!expanded) },
+                                    .clickable(
+                                        interactionSource = expandInteraction,
+                                        indication = null,
+                                        role = Role.Button
+                                    ) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onExpandedChange(!expanded)
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
                                     contentDescription = if (expanded) L.components.chatInputBar.shrinkTheTextBox else L.components.chatInputBar.expandTheTextBox,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1275,12 +1302,17 @@ fun ChatInputBar(
                         val pillIconTint = if (isDark) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
                         val pillTextTint = if (isDark) Color.White.copy(alpha = 0.95f) else MaterialTheme.colorScheme.onSurface
 
+                        val attachInteraction = remember { MutableInteractionSource() }
                         Surface(
-                            onClick = onAttachClick,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAttachClick()
+                            },
+                            interactionSource = attachInteraction,
                             shape = CircleShape,
                             color = pillFill,
                             border = BorderStroke(1.dp, pillBorder),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(38.dp).pressScale(attachInteraction)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1295,21 +1327,25 @@ fun ChatInputBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = DesignSpacing.sm),
                             contentAlignment = Alignment.CenterStart
                         ) {
+                            val modelPillInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
                                     onOpenModelSelector()
                                 },
-                                shape = RoundedCornerShape(18.dp),
+                                interactionSource = modelPillInteraction,
+                                shape = DesignRadii.pillShape,
                                 color = pillFill,
-                                border = BorderStroke(1.dp, pillBorder)
+                                border = BorderStroke(1.dp, pillBorder),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp).pressScale(modelPillInteraction)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -1422,115 +1458,146 @@ fun ChatInputBar(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
-                        // Action Button (Send / Stop / Voice Recorder). While the agent works, a typed message is
-                        // sent (it is queued, or injected by Claude); Stop shows when the box is empty.
-                        if (isStreaming && !canSend) {
-                            Surface(
-                                onClick = onStopStreaming,
-                                shape = CircleShape,
-                                color = ClaudeTerracotta,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Stop,
-                                        contentDescription = L.common.stop,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        } else if (canSend) {
-                            // can't send yet (signed out, offline, attachments loading): the same faint circle as the inactive
-                            // Send, so the arrow (textSecondary) stays visible; it used to be textSecondary on textSecondary
-                            val sendBlocked = !isAuth || !isOnline || attachmentsBusy
-                            val sendBtnColor = if (sendBlocked) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else if (isBackgroundActive) ai.antigem.theme.AppColors.warning else ClaudeTerracotta
-                            val sendStateDesc = when {
-                                !isAuth -> L.common.needsSignIn
-                                attachmentsBusy -> L.components.chatInputBar.preparingAttachment
-                                !isOnline -> offlineMessage
-                                else -> null
-                            }
-                            Surface(
-                                onClick = {
-                                    val trimmed = textFieldState.text.toString().trim()
-                                        if (!isAuth) {
-                                            Toast.makeText(context, L.components.chatInputBar.pleaseSignInFirstToSend, Toast.LENGTH_SHORT).show()
-                                            return@Surface
+                        // Action Button (Stop / Send / Voice Recorder) with animated transitions & haptics
+                        val actionState = when {
+                            isStreaming && !canSend -> 0
+                            canSend -> 1
+                            !voiceEnabled || !voiceNotesEnabled -> 2
+                            else -> 3
+                        }
+                        AnimatedContent(
+                            targetState = actionState,
+                            transitionSpec = {
+                                if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                                else (fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = MotionTokens.ChipSpring))
+                                    .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.86f, animationSpec = tween(120)))
+                            },
+                            label = "input_action_state"
+                        ) { state ->
+                            when (state) {
+                                0 -> {
+                                    val stopInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onStopStreaming()
+                                        },
+                                        interactionSource = stopInteraction,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(40.dp).pressScale(stopInteraction)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Stop,
+                                                contentDescription = L.common.stop,
+                                                tint = MaterialTheme.colorScheme.onError,
+                                                modifier = Modifier.size(19.dp)
+                                            )
                                         }
-                                        if (attachmentsBusy) {
-                                            Toast.makeText(context, L.components.chatInputBar.waitUntilTheAttachmentsAreReady, Toast.LENGTH_SHORT).show()
-                                            return@Surface
-                                        }
-                                        if (!isOnline) {
-                                            Toast.makeText(context, offlineMessage, Toast.LENGTH_SHORT).show()
-                                            return@Surface
-                                        }
-                                        if (isLiveDictating) {
-                                            stopLiveDictation()
-                                        }
-                                        onSendMessage(trimmed)
-                                        textFieldState.clearText()
-                                },
-                                shape = CircleShape,
-                                color = sendBtnColor,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .then(if (sendStateDesc != null) Modifier.semantics { stateDescription = sendStateDesc } else Modifier)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowUpward,
-                                        contentDescription = L.common.send,
-                                        tint = if (sendBlocked) ai.antigem.theme.AppColors.textSecondary else if (isBackgroundActive) ai.antigem.theme.AppColors.onBackground else Color.White,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        } else if (!voiceEnabled || !voiceNotesEnabled) {
-                            // no voice notes for this agent: an inactive Send until something is typed
-                            Surface(
-                                onClick = {},
-                                enabled = false,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowUpward,
-                                        contentDescription = L.common.send,
-                                        tint = ai.antigem.theme.AppColors.textSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            // Claude-style Microphone Voice Recorder Button
-                            val voiceBgColor = ai.antigem.theme.AppColors.onBackground
-                            val voiceIconColor = ai.antigem.theme.AppColors.background
-
-                            Surface(
-                                onClick = {
-                                    if (voiceNotesAsText) {
-                                        startAutoTranscribe()
-                                    } else {
-                                        recordMode = AudioRecordMode.VOICE_NOTE
-                                        triggerMicClick()
                                     }
-                                },
-                                shape = CircleShape,
-                                color = voiceBgColor,
-                                shadowElevation = 1.dp,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = if (voiceNotesAsText) L.components.chatInputBar.recordAndTranscribe else L.components.chatInputBar.recordVoiceNote,
-                                        tint = voiceIconColor,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                }
+                                1 -> {
+                                    val sendBlocked = !isAuth || !isOnline || attachmentsBusy
+                                    val sendBtnColor = if (sendBlocked) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    else if (isBackgroundActive) ai.antigem.theme.AppColors.warning
+                                    else MaterialTheme.colorScheme.primary
+                                    val sendStateDesc = when {
+                                        !isAuth -> L.common.needsSignIn
+                                        attachmentsBusy -> L.components.chatInputBar.preparingAttachment
+                                        !isOnline -> offlineMessage
+                                        else -> null
+                                    }
+                                    val sendInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            val trimmed = textFieldState.text.toString().trim()
+                                            if (!isAuth) {
+                                                Toast.makeText(context, L.components.chatInputBar.pleaseSignInFirstToSend, Toast.LENGTH_SHORT).show()
+                                                return@Surface
+                                            }
+                                            if (attachmentsBusy) {
+                                                Toast.makeText(context, L.components.chatInputBar.waitUntilTheAttachmentsAreReady, Toast.LENGTH_SHORT).show()
+                                                return@Surface
+                                            }
+                                            if (!isOnline) {
+                                                Toast.makeText(context, offlineMessage, Toast.LENGTH_SHORT).show()
+                                                return@Surface
+                                            }
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (isLiveDictating) {
+                                                stopLiveDictation()
+                                            }
+                                            onSendMessage(trimmed)
+                                            textFieldState.clearText()
+                                        },
+                                        interactionSource = sendInteraction,
+                                        shape = CircleShape,
+                                        color = sendBtnColor,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .pressScale(sendInteraction, enabled = !sendBlocked)
+                                            .then(if (sendStateDesc != null) Modifier.semantics { stateDescription = sendStateDesc } else Modifier)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowUpward,
+                                                contentDescription = L.common.send,
+                                                tint = if (sendBlocked) ai.antigem.theme.AppColors.textSecondary
+                                                else if (isBackgroundActive) ai.antigem.theme.AppColors.onBackground
+                                                else MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                2 -> {
+                                    Surface(
+                                        onClick = {},
+                                        enabled = false,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowUpward,
+                                                contentDescription = L.common.send,
+                                                tint = ai.antigem.theme.AppColors.textSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    val voiceBgColor = MaterialTheme.colorScheme.primary
+                                    val voiceIconColor = MaterialTheme.colorScheme.onPrimary
+                                    val micInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (voiceNotesAsText) {
+                                                startAutoTranscribe()
+                                            } else {
+                                                recordMode = AudioRecordMode.VOICE_NOTE
+                                                triggerMicClick()
+                                            }
+                                        },
+                                        interactionSource = micInteraction,
+                                        shape = CircleShape,
+                                        color = voiceBgColor,
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.size(40.dp).pressScale(micInteraction)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Mic,
+                                                contentDescription = if (voiceNotesAsText) L.components.chatInputBar.recordAndTranscribe else L.components.chatInputBar.recordVoiceNote,
+                                                tint = voiceIconColor,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -8,18 +8,20 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -217,6 +219,8 @@ fun CodeBlock(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val isDark = isAppInDarkTheme()
     var isCopied by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
     var reloadKey by remember { mutableStateOf(0) }
@@ -274,26 +278,26 @@ fun CodeBlock(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
+            .padding(vertical = DesignSpacing.xs + 2.dp)
             .softGlassSurface(
-                shape = RoundedCornerShape(14.dp),
+                shape = DesignRadii.cardShape,
                 baseColor = CodeBlockBgDark,
                 level = GlassLevel.CARD,
-                borderWidth = 1.dp
+                borderWidth = DesignGlass.BorderWidth
             )
     ) {
         // Header Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CodeBlockBgDark.copy(alpha = 0.95f))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .background(if (isDark) DesignPalette.NavyCard.copy(alpha = 0.85f) else CodeBlockBgDark.copy(alpha = 0.92f))
+                .padding(horizontal = DesignSpacing.md, vertical = DesignSpacing.xs + 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Language Badge + Line count
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(DesignSpacing.xs + 2.dp),
                 // TalkBack: "kotlin code, 12 lines" as a heading (not "K-O-T-L-I-N, bullet, 12 lines")
                 modifier = Modifier.clearAndSetSemantics {
                     val lines = L.components.toolOutput.lineCount(lineCount)
@@ -305,14 +309,15 @@ fun CodeBlock(
                     text = language.ifEmpty { "code" }.uppercase(),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
-                    letterSpacing = 0.5.sp
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.6.sp
                 )
                 if (lineCount > 1) {
                     Text(
-                        text = "•  $lineCount lines",
-                        fontSize = 10.5.sp,
-                        color = AppColors.codeText.copy(alpha = 0.5f)
+                        text = "\u00B7 $lineCount",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.codeText.copy(alpha = 0.55f)
                     )
                 }
             }
@@ -321,109 +326,129 @@ fun CodeBlock(
 
             // Code / Preview switch, when previewable
             if (isPreviewable) {
+                val previewInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = { selectedTab = if (selectedTab == 1) 0 else 1 },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = previewInteraction,
+                    modifier = Modifier.size(36.dp).pressScale(previewInteraction)
                 ) {
-                    // one button that shows where a tap goes: the eye opens the preview, </> goes back to the code
                     Icon(
                         imageVector = if (selectedTab == 1) Icons.Outlined.Code else Icons.Outlined.Visibility,
                         contentDescription = if (selectedTab == 1) L.components.codeBlock.showCode else L.components.codeBlock.showPreview,
-                        tint = if (selectedTab == 1) ClaudeTerracotta else AppColors.codeText.copy(alpha = 0.7f),
-                        modifier = Modifier.size(15.dp)
+                        tint = if (selectedTab == 1) MaterialTheme.colorScheme.primary else AppColors.codeText.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // In Preview Mode: Reload button
                 if (selectedTab == 1) {
+                    val reloadInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = { reloadKey++ },
-                        modifier = Modifier.size(28.dp)
+                        interactionSource = reloadInteraction,
+                        modifier = Modifier.size(36.dp).pressScale(reloadInteraction)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = L.components.codeBlock.reloadPreview,
-                            tint = AppColors.codeText.copy(alpha = 0.7f),
-                            modifier = Modifier.size(15.dp)
+                            tint = AppColors.codeText.copy(alpha = 0.78f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // Fullscreen Button (always present for all code blocks and preview modes)
-            IconButton(
-                onClick = { isFullscreen = true },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.OpenInFull,
-                    contentDescription = L.components.codeBlock.fullscreen,
-                    tint = AppColors.codeText.copy(alpha = 0.7f),
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            // Expand / Collapse toggle for long code
+            val expandInteraction = remember { MutableInteractionSource() }
             if (isLongCode && selectedTab == 0) {
                 IconButton(
                     onClick = { toggleExpand() },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = expandInteraction,
+                    modifier = Modifier.size(36.dp).pressScale(expandInteraction)
                 ) {
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (isExpanded) L.components.codeBlock.collapseCodeBlock else L.components.codeBlock.expandFullHeight,
-                        tint = if (isExpanded) ClaudeTerracotta else AppColors.codeText.copy(alpha = 0.7f),
-                        modifier = Modifier.size(17.dp)
+                        tint = if (isExpanded) MaterialTheme.colorScheme.primary else AppColors.codeText.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // Copy Button
+            val fullInteraction = remember { MutableInteractionSource() }
             IconButton(
-                onClick = {
-                    if (SafeClipboard.copy(context, "Copied Code", code)) {
-                        isCopied = true
-                        Toast.makeText(context, L.components.codeBlock.codeCopiedToClipboard, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier.size(28.dp)
+                onClick = { isFullscreen = true },
+                interactionSource = fullInteraction,
+                modifier = Modifier.size(36.dp).pressScale(fullInteraction)
             ) {
-                if (isCopied) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = L.common.copied,
-                        tint = QuotaGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = L.components.codeBlock.copyCode,
-                        tint = AppColors.codeText.copy(alpha = 0.7f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.OpenInFull,
+                    contentDescription = L.components.codeBlock.fullscreen,
+                    tint = AppColors.codeText.copy(alpha = 0.78f),
+                    modifier = Modifier.size(15.dp)
+                )
             }
 
-            // Run Button (shell code only): edit the command, then run it in a terminal over the chat
             if (isShellCode) {
+                val runInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = { showRunDialog = true },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = runInteraction,
+                    modifier = Modifier.size(36.dp).pressScale(runInteraction)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = L.components.codeBlock.runInTerminal,
-                        tint = ClaudeTerracotta,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(DesignSpacing.xs))
+
+            // Copy pill affordance with comfortable target and haptic confirmation
+            val copyInteraction = remember { MutableInteractionSource() }
+            Surface(
+                onClick = {
+                    if (SafeClipboard.copy(context, "Copied Code", code)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isCopied = true
+                        Toast.makeText(context, L.components.codeBlock.codeCopiedToClipboard, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                interactionSource = copyInteraction,
+                shape = DesignRadii.pillShape,
+                color = if (isCopied) QuotaGreen.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f),
+                border = BorderStroke(
+                    1.dp,
+                    if (isCopied) QuotaGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
+                ),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .pressScale(copyInteraction)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isCopied) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = if (isCopied) L.common.copied else L.components.codeBlock.copyCode,
+                        tint = if (isCopied) QuotaGreen else AppColors.codeText.copy(alpha = 0.88f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isCopied) L.common.copied else L.common.copy,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isCopied) QuotaGreen else AppColors.codeText.copy(alpha = 0.88f),
+                        maxLines = 1
                     )
                 }
             }
         }
 
-        HorizontalDivider(thickness = 0.7.dp, color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(thickness = 0.8.dp, color = DesignPalette.inlineCodeBorder(isDark = true))
 
         // Body Content
         if (selectedTab == 1 && isPreviewable) {
@@ -432,11 +457,11 @@ fun CodeBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 220.dp, max = 450.dp)
-                    .background(Color.White)
+                    .background(if (isDark) Color(0xFF0E1420) else Color.White)
             ) {
                 key(reloadKey) {
-                    val previewHtml = remember(code) {
-                        prepareHtmlForPreview(code, isDark = false)
+                    val previewHtml = remember(code, isDark) {
+                        prepareHtmlForPreview(code, isDark = isDark)
                     }
                     var previewLink by remember { mutableStateOf<String?>(null) }
                     AndroidView(
@@ -626,11 +651,11 @@ fun CodeBlock(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.White)
+                                .background(if (isDark) Color(0xFF0E1420) else Color.White)
                         ) {
                             key(reloadKey) {
-                                val previewHtml = remember(code) {
-                                    prepareHtmlForPreview(code, isDark = false)
+                                val previewHtml = remember(code, isDark) {
+                                    prepareHtmlForPreview(code, isDark = isDark)
                                 }
                                 var previewLink by remember { mutableStateOf<String?>(null) }
                                 AndroidView(
@@ -693,7 +718,7 @@ fun CodeBlock(
                             )
 
                             // Syntax-highlighted code
-                            Box(
+                            SelectionContainer(
                                 modifier = Modifier
                                     .weight(1f)
                                     .horizontalScroll(modalHorizontalScroll)

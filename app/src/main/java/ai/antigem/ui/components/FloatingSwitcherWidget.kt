@@ -1,7 +1,22 @@
 package ai.antigem.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.graphicsLayer
+import ai.antigem.theme.DesignElevation
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.theme.isAppInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -69,6 +84,11 @@ import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
+
+/** Coordinates scroll-aware auto-tuck so the floating pill recedes when reading scrolling chat feeds. */
+object FloatingSwitcherVisibilityController {
+    var isScrolling by mutableStateOf(false)
+}
 
 /** Expanded panel: holding an icon / the collapse arrow this long flips VERTICAL <-> HORIZONTAL. */
 private const val ORIENTATION_HOLD_MS = 500L
@@ -334,16 +354,25 @@ fun FloatingSwitcherWidget(
             }
         }
 
+        val haptic = LocalHapticFeedback.current
         val collapseButton: @Composable () -> Unit = {
+            val collapseInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(38.dp)
+                    .pressScale(collapseInteraction)
                     .clip(CircleShape)
                     .combinedClickable(
+                        interactionSource = collapseInteraction,
+                        indication = null,
                         onClickLabel = L.components.floatingSwitcherWidget.collapseSwitcher,
                         onLongClickLabel = L.components.floatingSwitcherWidget.toggleSwitcherOrientation,
-                        onLongClick = toggleOrientation,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            toggleOrientation()
+                        },
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             lastInteractionTimestamp = System.currentTimeMillis()
                             collapse()
                         }
@@ -353,7 +382,7 @@ fun FloatingSwitcherWidget(
                 Icon(
                     imageVector = collapseArrowIcon,
                     contentDescription = L.components.floatingSwitcherWidget.collapseSwitcher,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -505,91 +534,124 @@ fun FloatingSwitcherWidget(
                 }
         ) {
             CompositionLocalProvider(LocalDensity provides density) {
+                val reduceMotion = rememberReduceMotion()
+                val shouldRecede = FloatingSwitcherVisibilityController.isScrolling && !isExpanded && !isDragging
+                val scrollAlpha by animateFloatAsState(
+                    targetValue = if (shouldRecede) 0.18f else 1f,
+                    animationSpec = MotionTokens.spec(reduceMotion, tween(220)),
+                    label = "switcher_scroll_alpha"
+                )
+                val scrollScale by animateFloatAsState(
+                    targetValue = if (shouldRecede) 0.86f else 1f,
+                    animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
+                    label = "switcher_scroll_scale"
+                )
+                val edgeTuckPx = with(density) { (if (anchorRight) 14.dp else -14.dp).toPx() }
+                val scrollTuck by animateFloatAsState(
+                    targetValue = if (shouldRecede) edgeTuckPx else 0f,
+                    animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
+                    label = "switcher_scroll_tuck"
+                )
+                val isDarkSwitcher = isAppInDarkTheme()
+                val pillTint = if (isDarkSwitcher) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.primary
+
                 ai.antigem.theme.SoftGlassSurface(
-                    shape = RoundedCornerShape(24.dp),
-                    baseColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = scrollAlpha
+                        scaleX = scrollScale
+                        scaleY = scrollScale
+                        translationX = scrollTuck
+                    },
+                    shape = DesignRadii.glassShape,
+                    baseColor = DesignGlass.TintDark,
                     level = ai.antigem.theme.GlassLevel.FLOATING,
-                    shadowElevation = 8.dp
+                    shadowElevation = DesignElevation.floating,
+                    blurRadius = DesignGlass.BlurRadius,
+                    useLiveBackdrop = true
                 ) {
-                    if (!isExpanded) {
-                        // Collapsed Compact Pill with the chosen icon (by default not an arrow, so it can't be mistaken for
-                        // the chat's jump-to-top/bottom button; the "arrow" choice brings the first switcher's back).
-                        // Touch is handled by the widget's gesture handler above (tap / double-tap / drag).
-                        // 44dp = same footprint as the expanded panel's arrow cell, so the pill doesn't shift on toggle.
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(24.dp))
-                                .indication(pillInteractionSource, ripple())
-                                .semantics {
-                                    onClick(label = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher) {
-                                        if (tapOpensOverview) onOpenOverview() else expand()
-                                        true
-                                    }
-                                    // the pill's double-tap "go back" is touch only (TalkBack's double-tap presses it)
-                                    customActions = listOf(
-                                        CustomAccessibilityAction(L.common.back) { onNavigateBack(); true }
-                                    )
-                                }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = pillIcon,
-                                contentDescription = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher,
-                                tint = ClaudeTerracotta,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    } else CompositionLocalProvider(LocalViewConfiguration provides orientationHoldViewConfiguration) {
-                        if (isVertical) {
-                            // Collapse arrow sits at the anchored end (top when growing down, bottom when growing up).
-                            Column(
-                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                val divider: @Composable () -> Unit = {
-                                    HorizontalDivider(
-                                        modifier = Modifier
-                                            .width(22.dp)
-                                            .padding(vertical = 2.dp),
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                                    )
-                                }
-                                if (!anchorBottom) {
-                                    collapseButton()
-                                    divider()
-                                    switcherItems()
-                                } else {
-                                    switcherItems()
-                                    divider()
-                                    collapseButton()
-                                }
-                            }
-                        } else {
-                            // Collapse arrow sits at the anchored end (right when growing left, left when growing right).
+                    AnimatedContent(
+                        targetState = isExpanded,
+                        transitionSpec = {
+                            if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                            else (fadeIn(tween(170)) + scaleIn(initialScale = 0.88f, animationSpec = MotionTokens.ChipSpring))
+                                .togetherWith(fadeOut(tween(130)) + scaleOut(targetScale = 0.88f, animationSpec = tween(130)))
+                        },
+                        label = "switcher_expand_morph"
+                    ) { expanded ->
+                        if (!expanded) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(DesignRadii.glassShape)
+                                    .indication(pillInteractionSource, ripple())
+                                    .semantics {
+                                        onClick(label = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher) {
+                                            if (tapOpensOverview) onOpenOverview() else expand()
+                                            true
+                                        }
+                                        customActions = listOf(
+                                            CustomAccessibilityAction(L.common.back) { onNavigateBack(); true }
+                                        )
+                                    }
+                                    .padding(13.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                val divider: @Composable () -> Unit = {
-                                    VerticalDivider(
-                                        modifier = Modifier
-                                            .height(22.dp)
-                                            .padding(horizontal = 2.dp),
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                                    )
+                                Icon(
+                                    imageVector = pillIcon,
+                                    contentDescription = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher,
+                                    tint = pillTint,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        } else CompositionLocalProvider(LocalViewConfiguration provides orientationHoldViewConfiguration) {
+                            if (isVertical) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    val divider: @Composable () -> Unit = {
+                                        HorizontalDivider(
+                                            modifier = Modifier
+                                                .width(24.dp)
+                                                .padding(vertical = 2.dp),
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                        )
+                                    }
+                                    if (!anchorBottom) {
+                                        collapseButton()
+                                        divider()
+                                        switcherItems()
+                                    } else {
+                                        switcherItems()
+                                        divider()
+                                        collapseButton()
+                                    }
                                 }
-                                if (anchorRight) {
-                                    switcherItems()
-                                    divider()
-                                    collapseButton()
-                                } else {
-                                    collapseButton()
-                                    divider()
-                                    switcherItems()
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    val divider: @Composable () -> Unit = {
+                                        VerticalDivider(
+                                            modifier = Modifier
+                                                .height(24.dp)
+                                                .padding(horizontal = 2.dp),
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                        )
+                                    }
+                                    if (anchorRight) {
+                                        switcherItems()
+                                        divider()
+                                        collapseButton()
+                                    } else {
+                                        collapseButton()
+                                        divider()
+                                        switcherItems()
+                                    }
                                 }
                             }
                         }
@@ -608,26 +670,37 @@ private fun FloatingSwitcherItemButton(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val accent = MaterialTheme.colorScheme.primary
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = CircleShape,
-        color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.20f) else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)) else null,
+        color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
         modifier = Modifier
-            .size(36.dp)
+            .size(40.dp)
+            .pressScale(interaction)
             .clip(CircleShape)
-            // TalkBack: the page shown now reads "Selected"
             .semantics { selected = isSelected }
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onLongClickLabel = L.components.floatingSwitcherWidget.toggleSwitcherOrientation,
-                onLongClick = onLongClick,
-                onClick = onClick
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
             )
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
                 modifier = Modifier.size(20.dp)
             )
         }

@@ -21,11 +21,28 @@ import android.view.PixelCopy
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalContext
+import ai.antigem.theme.DesignElevation
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignPalette
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.DesignSpacing
+import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.SoftGlass
+import ai.antigem.theme.isAppInDarkTheme
+import ai.antigem.theme.softGlassBackdrop
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -41,6 +58,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -318,10 +336,32 @@ fun PageOverview(
     // ([keepScroll], Settings → Appearance; off: made new each time it opens, so at the top)
     val keptCardsScroll = rememberScrollState()
     val keptListScroll = rememberScrollState()
+    val reduceMotion = rememberReduceMotion()
+    val activity = LocalContext.current as? Activity
+
+    // Refresh the active page's live thumbnail periodically while overview is open
+    LaunchedEffect(visible, currentViewMode) {
+        if (!visible || activity == null) return@LaunchedEffect
+        while (true) {
+            if (!activity.isDestroyed && !activity.isFinishing) {
+                PageSnapshots.capture(activity, currentViewMode)
+            }
+            delay(900L)
+        }
+    }
+
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
-        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120)),
+        enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(180)) + scaleIn(
+            initialScale = 0.90f,
+            transformOrigin = TransformOrigin(0.92f, 0.55f),
+            animationSpec = MotionTokens.ChipSpring
+        ),
+        exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(140)) + scaleOut(
+            targetScale = 0.92f,
+            transformOrigin = TransformOrigin(0.92f, 0.55f),
+            animationSpec = tween(140)
+        ),
         modifier = Modifier
             .fillMaxSize()
             .zIndex(998f)
@@ -329,7 +369,6 @@ fun PageOverview(
         BackHandler(enabled = visible, onBack = onDismiss)
         val cardsScroll = if (keepScroll) keptCardsScroll else rememberScrollState()
         val listScroll = if (keepScroll) keptListScroll else rememberScrollState()
-        // The keyboard would keep typing into the hidden page (also the terminal's own View, so not Compose's controller)
         val view = LocalView.current
         LaunchedEffect(Unit) {
             view.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
@@ -341,10 +380,16 @@ fun PageOverview(
         reorder.onLift = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
         reorder.onDropped = onReorder
         AutoScrollWhileDragging(reorder)
-        // The header's switch shows the new layout at once; the saved setting follows
         var shownLayout by remember(layout) { mutableStateOf(knownOverviewLayout(layout)) }
+        val isDarkOverview = isAppInDarkTheme()
 
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .softGlassBackdrop(
+                    base = if (isDarkOverview) DesignPalette.NavyBase else MaterialTheme.colorScheme.background
+                )
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -354,21 +399,21 @@ fun PageOverview(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+                        .padding(start = DesignSpacing.lg, end = DesignSpacing.sm, top = DesignSpacing.sm, bottom = DesignSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = L.components.pageOverview.pages,
-                            fontSize = 18.sp,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.semantics { heading() }
                         )
                         Text(
                             text = L.components.pageOverview.tapToOpenHoldAndDrag,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -384,18 +429,19 @@ fun PageOverview(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = L.components.pageOverview.closePageOverview,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     }
                 }
                 val pages = reorder.order.mapNotNull { pagesById[it] }
                 val openOrClose: (OverviewPage) -> Unit = { page ->
-                    // the release of a hold-and-drag is no tap
                     if (reorder.clickAllowed()) {
                         if (page.mode == currentViewMode) onDismiss() else onOpenPage(page.id)
                     }
                 }
-                when (shownLayout) {
+                if (pages.isEmpty()) {
+                    PagesEmptyState()
+                } else when (shownLayout) {
                     "FIT" -> FitPages(pages, reorder) { page, modifier ->
                         FitPageCard(
                             page = page,
@@ -565,41 +611,54 @@ private class OverviewReorder(initial: List<String>) {
     fun liftOffset(id: String): Offset = tilePos[id]?.let { finger - grab - it } ?: Offset.Zero
 }
 
-/** A tile that can be held and dragged to a new place (see [OverviewReorder]). */
-private fun Modifier.reorderTile(id: String, reorder: OverviewReorder): Modifier = this
-    .zIndex(if (reorder.draggedId == id) 1f else 0f)
-    // before the lift below: the tile's own place, not where it is dragged to
-    .onGloballyPositioned { reorder.placed(id, it) }
-    // hold-and-drag is touch only: TalkBack gets "Move earlier" / "Move later" in its actions menu
-    .semantics {
-        val i = reorder.order.indexOf(id)
-        customActions = buildList {
-            if (i > 0) add(CustomAccessibilityAction(L.components.a11y.moveEarlier) { reorder.step(id, -1) })
-            if (i >= 0 && i < reorder.order.lastIndex) add(CustomAccessibilityAction(L.components.a11y.moveLater) { reorder.step(id, 1) })
+/** A tile that can be held and dragged to a new place (see [OverviewReorder]) with spring lift feedback. */
+@Composable
+private fun Modifier.reorderTile(id: String, reorder: OverviewReorder): Modifier {
+    val reduceMotion = rememberReduceMotion()
+    val isDragged = reorder.draggedId == id
+    val liftScale by animateFloatAsState(
+        targetValue = if (isDragged) 1.045f else 1f,
+        animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
+        label = "page_tile_lift_scale"
+    )
+    val liftShadow by animateDpAsState(
+        targetValue = if (isDragged) 16.dp else 0.dp,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(180)),
+        label = "page_tile_lift_shadow"
+    )
+    return this
+        .zIndex(if (isDragged) 1f else 0f)
+        .onGloballyPositioned { reorder.placed(id, it) }
+        .semantics {
+            val i = reorder.order.indexOf(id)
+            customActions = buildList {
+                if (i > 0) add(CustomAccessibilityAction(L.components.a11y.moveEarlier) { reorder.step(id, -1) })
+                if (i >= 0 && i < reorder.order.lastIndex) add(CustomAccessibilityAction(L.components.a11y.moveLater) { reorder.step(id, 1) })
+            }
         }
-    }
-    .pointerInput(id, reorder) {
-        detectDragGesturesAfterLongPress(
-            onDragStart = { at -> reorder.start(id, at) },
-            onDrag = { change, _ ->
-                change.consume()
-                reorder.move(id, change.position)
-            },
-            onDragEnd = { reorder.end() },
-            onDragCancel = { reorder.end() }
-        )
-    }
-    .graphicsLayer {
-        if (reorder.draggedId == id) {
-            val lift = reorder.liftOffset(id)
-            translationX = lift.x
-            translationY = lift.y
-            scaleX = 1.05f
-            scaleY = 1.05f
-            shadowElevation = 12.dp.toPx()
-            shape = RoundedCornerShape(12.dp)
+        .pointerInput(id, reorder) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { at -> reorder.start(id, at) },
+                onDrag = { change, _ ->
+                    change.consume()
+                    reorder.move(id, change.position)
+                },
+                onDragEnd = { reorder.end() },
+                onDragCancel = { reorder.end() }
+            )
         }
-    }
+        .graphicsLayer {
+            if (isDragged) {
+                val lift = reorder.liftOffset(id)
+                translationX = lift.x
+                translationY = lift.y
+            }
+            scaleX = liftScale
+            scaleY = liftScale
+            shadowElevation = liftShadow.toPx()
+            shape = DesignRadii.cardShape
+        }
+}
 
 /** While a tile is dragged near the top or bottom edge of a scrolling overview, scroll it (faster nearer the edge). */
 @Composable
@@ -694,6 +753,81 @@ private fun PageTiles(
 }
 
 @Composable
+private fun PagesEmptyState() {
+    val isDark = isAppInDarkTheme()
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(DesignSpacing.xxxl),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(DesignSpacing.md)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(DesignRadii.cardShape)
+                    .background(accent.copy(alpha = if (isDark) 0.16f else 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesomeMosaic,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Text(
+                text = L.components.pageOverview.pages,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = L.components.pageOverview.tapToOpenHoldAndDrag,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageCardPlaceholder(page: OverviewPage) {
+    val isDark = isAppInDarkTheme()
+    val lineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.10f else 0.08f)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = page.icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Box(Modifier.fillMaxWidth(0.75f).height(8.dp).clip(DesignRadii.pillShape).background(lineColor))
+        Box(Modifier.fillMaxWidth(0.92f).height(8.dp).clip(DesignRadii.pillShape).background(lineColor))
+        Box(Modifier.fillMaxWidth(0.55f).height(8.dp).clip(DesignRadii.pillShape).background(lineColor))
+    }
+}
+
+@Composable
 private fun PageCard(
     page: OverviewPage,
     isCurrent: Boolean,
@@ -702,24 +836,29 @@ private fun PageCard(
     modifier: Modifier = Modifier
 ) {
     val shot = PageSnapshots.shots[page.mode]
-    val shape = RoundedCornerShape(14.dp)
+    val shape = DesignRadii.cardShape
+    val isDark = isAppInDarkTheme()
+    val accent = MaterialTheme.colorScheme.primary
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = shape,
-        color = AppColors.card,
-        border = if (isCurrent) BorderStroke(2.dp, ClaudeTerracotta)
-        else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.CARD, liveBlur = true),
+        border = if (isCurrent) BorderStroke(2.dp, accent)
+        else BorderStroke(DesignGlass.BorderWidth, SoftGlass.borderBrush(isDark, level = GlassLevel.CARD)),
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(interaction)
             .clip(shape)
-            // TalkBack: "Current page" on the page shown now (a tap on it just closes the overview)
             .semantics { if (isCurrent) stateDescription = L.components.a11y.currentPage }
             .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
                 onClickLabel = if (isCurrent) L.components.pageOverview.closePageOverview else L.components.pageOverview.openLabel(page.label),
                 onClick = onClick
             )
     ) {
         Column {
-            // The top of the page as it looked when it was left (or its icon before it has a picture)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -736,22 +875,17 @@ private fun PageCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = page.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
-                        modifier = Modifier.size(40.dp)
-                    )
+                    PageCardPlaceholder(page)
                 }
             }
             Row(
-                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = page.icon,
                     contentDescription = null,
-                    tint = if (isCurrent) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    tint = if (isCurrent) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -766,8 +900,8 @@ private fun PageCard(
             StatusLine(
                 status = status,
                 fontSize = 11.sp,
-                normalColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp)
+                normalColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 11.dp)
             )
         }
     }
@@ -825,17 +959,23 @@ private fun FitPageCard(
     modifier: Modifier
 ) {
     val shot = PageSnapshots.shots[page.mode]
-    val shape = RoundedCornerShape(12.dp)
+    val shape = DesignRadii.cardShape
+    val isDark = isAppInDarkTheme()
+    val accent = MaterialTheme.colorScheme.primary
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = shape,
-        color = AppColors.card,
-        border = if (isCurrent) BorderStroke(2.dp, ClaudeTerracotta)
-        else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.CARD, liveBlur = true),
+        border = if (isCurrent) BorderStroke(2.dp, accent)
+        else BorderStroke(DesignGlass.BorderWidth, SoftGlass.borderBrush(isDark, level = GlassLevel.CARD)),
         modifier = modifier
+            .pressScale(interaction)
             .clip(shape)
-            // TalkBack: "Current page" on the page shown now (a tap on it just closes the overview)
             .semantics { if (isCurrent) stateDescription = L.components.a11y.currentPage }
             .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
                 onClickLabel = if (isCurrent) L.components.pageOverview.closePageOverview else L.components.pageOverview.openLabel(page.label),
                 onClick = onClick
             )
@@ -850,29 +990,20 @@ private fun FitPageCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Icon(
-                    imageVector = page.icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(bottom = 24.dp)
-                        .size(34.dp)
-                )
+                PageCardPlaceholder(page)
             }
-            // Name and status over the bottom of the picture, on a dark fade so they read on any page
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-                    .padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 7.dp)
+                    .padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = page.icon,
                         contentDescription = null,
-                        tint = if (isCurrent) ClaudeTerracotta else Color.White,
+                        tint = if (isCurrent) accent else Color.White,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))

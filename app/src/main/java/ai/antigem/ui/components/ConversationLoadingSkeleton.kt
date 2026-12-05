@@ -22,17 +22,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.DesignGlass
+import ai.antigem.theme.DesignPalette
+import ai.antigem.theme.DesignRadii
+import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.i18n.L
 
 @Composable
 fun EngineWarmingUpView(
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -44,14 +50,21 @@ fun EngineWarmingUpView(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(accent.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
+            if (!reduceMotion) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(56.dp),
+                    strokeWidth = 2.dp,
+                    color = accent.copy(alpha = 0.35f)
+                )
+            }
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
-                modifier = Modifier.size(32.dp)
+                tint = accent,
+                modifier = Modifier.size(30.dp)
             )
         }
 
@@ -88,17 +101,18 @@ fun DrawerEngineWarmingUpView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val accent = MaterialTheme.colorScheme.primary
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(accent.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = accent,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -127,25 +141,33 @@ fun DrawerEngineWarmingUpView(
 
 @Composable
 fun shimmerBrush(): Brush {
+    val reduceMotion = rememberReduceMotion()
+    val isDark = isAppInDarkTheme()
+    val baseSurface = if (isDark) DesignPalette.NavyElevated else MaterialTheme.colorScheme.surfaceVariant
     val shimmerColors = listOf(
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        baseSurface.copy(alpha = 0.55f),
+        baseSurface.copy(alpha = 0.28f),
+        baseSurface.copy(alpha = 0.55f)
     )
+    if (reduceMotion) {
+        return Brush.linearGradient(colors = listOf(shimmerColors.first(), shimmerColors.first()))
+    }
+    val spanPx = with(LocalDensity.current) { 360.dp.toPx() }
+    val bandPx = spanPx * 0.42f
     val transition = rememberInfiniteTransition(label = "shimmerTransition")
     val translateAnim by transition.animateFloat(
         initialValue = 0f,
-        targetValue = 1200f,
+        targetValue = spanPx + bandPx,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmerTranslate"
     )
     return Brush.linearGradient(
         colors = shimmerColors,
-        start = Offset(translateAnim - 400f, translateAnim - 400f),
-        end = Offset(translateAnim, translateAnim)
+        start = Offset(translateAnim - bandPx, (translateAnim - bandPx) * 0.45f),
+        end = Offset(translateAnim, translateAnim * 0.45f)
     )
 }
 

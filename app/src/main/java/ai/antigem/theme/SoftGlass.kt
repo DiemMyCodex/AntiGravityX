@@ -8,6 +8,10 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -124,21 +128,21 @@ object SoftGlass {
             }
             return base.copy(alpha = alpha)
         }
-        // Flat dark glass tint (rgba(18, 22, 30, a)) without milky white mixing
-        val darkGlassTint = Color(0xFF12161E)
+        // Flat dark glass tint (#141820 at ~35% alpha) without milky white mixing
+        val darkGlassTint = DesignGlass.TintDark
         val alpha = if (liveBlur) {
             when (level) {
-                GlassLevel.SUBTLE -> 0.30f
-                GlassLevel.CARD -> 0.32f
-                GlassLevel.ELEVATED -> 0.36f
-                GlassLevel.FLOATING -> 0.40f
+                GlassLevel.SUBTLE -> DesignGlass.TintAlphaSubtle
+                GlassLevel.CARD -> DesignGlass.TintAlphaCard
+                GlassLevel.ELEVATED -> DesignGlass.TintAlphaElevated
+                GlassLevel.FLOATING -> DesignGlass.TintAlphaFloating
             }
         } else {
             when (level) {
-                GlassLevel.SUBTLE -> 0.60f
-                GlassLevel.CARD -> 0.68f
-                GlassLevel.ELEVATED -> 0.76f
-                GlassLevel.FLOATING -> 0.82f
+                GlassLevel.SUBTLE -> DesignGlass.FallbackAlphaSubtle
+                GlassLevel.CARD -> DesignGlass.FallbackAlphaCard
+                GlassLevel.ELEVATED -> DesignGlass.FallbackAlphaElevated
+                GlassLevel.FLOATING -> DesignGlass.FallbackAlphaFloating
             }
         }
         return darkGlassTint.copy(alpha = alpha)
@@ -148,7 +152,7 @@ object SoftGlass {
         if (!isDark) {
             return base.copy(alpha = if (scrolledUnder) 0.84f else 0.62f)
         }
-        return Color(0xFF12161E).copy(alpha = if (scrolledUnder) 0.42f else 0.30f)
+        return DesignGlass.TintDark.copy(alpha = if (scrolledUnder) 0.44f else DesignGlass.TintAlphaSubtle)
     }
 
     fun sheenBrush(isDark: Boolean, level: GlassLevel = GlassLevel.CARD): Brush =
@@ -156,40 +160,57 @@ object SoftGlass {
 
     fun borderBrush(isDark: Boolean, accent: Color? = null, level: GlassLevel = GlassLevel.CARD): Brush {
         val edgeColor = when {
-            accent != null -> accent.copy(alpha = if (isDark) 0.24f else 0.28f)
-            isDark -> when (level) {
-                GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.10f)
-                GlassLevel.CARD -> Color.White.copy(alpha = 0.11f)
-                GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.12f)
-                GlassLevel.FLOATING -> Color.White.copy(alpha = 0.14f)
-            }
+            accent != null -> accent.copy(alpha = if (isDark) 0.26f else 0.28f)
+            isDark -> Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
             else -> Color.Black.copy(alpha = 0.08f)
         }
         return SolidColor(edgeColor)
     }
+
+    /** Translucent sheet container tint (dialogs/sheets render in a separate window from chat backdrop). */
+    fun sheetContainerColor(base: Color, isDark: Boolean): Color =
+        if (isDark) DesignGlass.TintDark.copy(alpha = 0.88f)
+        else base.copy(alpha = 0.94f)
+}
+
+@Composable
+fun FrostedDragHandle(modifier: Modifier = Modifier) {
+    val isDark = isAppInDarkTheme()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 6.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(38.dp)
+                .height(4.dp)
+                .clip(DesignRadii.pillShape)
+                .background(
+                    if (isDark) Color.White.copy(alpha = 0.24f)
+                    else Color.Black.copy(alpha = 0.18f)
+                )
+        )
+    }
 }
 
 fun Modifier.softGlass(
-    shape: Shape,
+    shape: Shape = DesignRadii.glassShape,
     baseColor: Color,
     isDark: Boolean,
     level: GlassLevel = GlassLevel.CARD,
     accent: Color? = null,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = DesignGlass.BorderWidth,
     liveBlur: Boolean = false
 ): Modifier {
     val bg = SoftGlass.containerColor(baseColor, isDark, level, liveBlur)
     val rimColor = when {
-        accent != null -> accent.copy(alpha = if (isDark) 0.26f else 0.30f)
-        isDark -> when (level) {
-            GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.10f)
-            GlassLevel.CARD -> Color.White.copy(alpha = 0.11f)
-            GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.12f)
-            GlassLevel.FLOATING -> Color.White.copy(alpha = 0.14f)
-        }
+        accent != null -> accent.copy(alpha = if (isDark) 0.28f else 0.30f)
+        isDark -> Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
         else -> Color.Black.copy(alpha = 0.08f)
     }
-    val topInsetHighlight = if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.45f)
+    val topInsetHighlight = if (isDark) Color.White.copy(alpha = DesignGlass.TopHighlightAlpha) else Color.White.copy(alpha = 0.45f)
     return this
         .clip(shape)
         .background(bg, shape)
@@ -351,9 +372,9 @@ fun SoftGlassSurface(
 @Composable
 fun Modifier.softGlassBackdrop(
     base: Color = MaterialTheme.colorScheme.background,
-    accent: Color = AppColors.primary,
-    secondaryAccent: Color = AppColors.info,
-    tertiaryAccent: Color = AppColors.accentAlt
+    accent: Color = DesignPalette.BackdropGlowBlue,
+    secondaryAccent: Color = DesignPalette.BackdropGlowPurple,
+    tertiaryAccent: Color = AppColors.info
 ): Modifier {
     val isDark = isAppInDarkTheme()
     return this.then(
@@ -366,9 +387,9 @@ fun Modifier.softGlassBackdrop(
                 layer.record(size = IntSize(w, h)) {
                     drawRect(base)
                     val span = max(size.width, size.height).coerceAtLeast(1f)
-                    val a1 = if (isDark) 0.24f else 0.14f
-                    val a2 = if (isDark) 0.20f else 0.12f
-                    val a3 = if (isDark) 0.15f else 0.10f
+                    val a1 = if (isDark) 0.22f else 0.12f
+                    val a2 = if (isDark) 0.18f else 0.10f
+                    val a3 = if (isDark) 0.14f else 0.08f
                     drawRect(
                         Brush.radialGradient(
                             colors = listOf(accent.copy(alpha = a1), Color.Transparent),
