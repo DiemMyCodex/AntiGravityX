@@ -192,7 +192,7 @@ fun AgyControlsStrip(
             .fillMaxWidth()
             .then(
                 if (reduceMotion) Modifier
-                else Modifier.animateContentSize(animationSpec = MotionTokens.SheetSpring)
+                else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
             )
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = DesignSpacing.lg, vertical = DesignSpacing.xs),

@@ -701,7 +701,7 @@ fun ChatInputBar(
                     .fillMaxWidth()
                     .then(
                         if (reduceMotion) Modifier
-                        else Modifier.animateContentSize(animationSpec = MotionTokens.SheetSpring)
+                        else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
                     )
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
                 shape = DesignRadii.glassShape,

@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 /**
  * Shared spring & GPU-only motion tokens for Jetpack Compose UI.
@@ -58,6 +59,11 @@ object MotionTokens {
     )
 
     val SheetSpring = spring<IntOffset>(
+        dampingRatio = 0.86f,
+        stiffness = 420f
+    )
+
+    val SizeSpring = spring<IntSize>(
         dampingRatio = 0.86f,
         stiffness = 420f
     )

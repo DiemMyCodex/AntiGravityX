@@ -1766,7 +1766,7 @@ private fun ChatHistoryItemRow(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (onTogglePin != null) (if (isPinned) L.drawer.chatHistoryDrawer.unpin else L.drawer.chatHistoryDrawer.pin) else L.common.options,
+                        text = if (onTogglePin != null) (if (isPinned) L.drawer.chatHistoryDrawer.unpin else L.drawer.chatHistoryDrawer.pinToTop) else L.common.options,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = selectedAccent
