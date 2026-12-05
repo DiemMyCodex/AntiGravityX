@@ -12,6 +12,8 @@ import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.components.ChatToast
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.AppToastHelper
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -2455,6 +2457,78 @@ fun ChatScreen(
                         }
                     },
                     actions = {
+                        val hudModelLabel = remember(currentModel) {
+                            currentModel.baseName.ifBlank { currentModel.displayName }
+                        }
+                        val sessionTokens = remember(messages) {
+                            messages.sumOf { it.tokenUsage?.totalTokens ?: 0 }
+                        }
+                        val hudInteraction = remember { MutableInteractionSource() }
+                        val isDarkHud = isAppInDarkTheme()
+                        Row(
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .widthIn(max = 164.dp)
+                                .pressScale(hudInteraction)
+                                .softGlass(
+                                    shape = RoundedCornerShape(50),
+                                    baseColor = ai.antigem.theme.AppColors.surface,
+                                    isDark = isDarkHud,
+                                    level = GlassLevel.SUBTLE,
+                                    borderWidth = 1.dp,
+                                    liveBlur = SoftGlass.supportsLiveBlur
+                                )
+                                .clickable(
+                                    interactionSource = hudInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = L.components.chatInputBar.switchModel
+                                ) {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    showModelSelector = true
+                                }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = ai.antigem.theme.AppColors.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = hudModelLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkHud) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (sessionTokens > 0) {
+                                Text(
+                                    text = " \u00B7 ",
+                                    fontSize = 10.5.sp,
+                                    color = if (isDarkHud) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                )
+                                AnimatedContent(
+                                    targetState = formatCompactTokens(sessionTokens),
+                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                    label = "hud_tokens"
+                                ) { compactCount ->
+                                    Text(
+                                        text = compactCount,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isDarkHud) Color.White.copy(alpha = 0.86f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
                         // Browser, Terminal and the IDE are in the floating switcher (always on)
                         if (isInFloatingWindow) {
                             IconButton(onClick = onMinimizeWindow) {
@@ -2946,14 +3020,24 @@ fun ChatScreen(
                                         is ChatFeedItem.StepGroup -> StepGroupPill(
                                             group = feedItem,
                                             onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
-                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                            modifier = Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .animateItem(
+                                                    fadeInSpec = tween(200),
+                                                    placementSpec = MotionTokens.PlacementSpring,
+                                                    fadeOutSpec = tween(160)
+                                                )
                                         )
                                         is ChatFeedItem.AssistantFooter -> {
                                             AssistantMessageFooter(
                                                 message = feedItem.message,
                                                 showStats = showMessageStats,
                                                 // fades in where the working row fades out (no pop-in at the end of a turn)
-                                                modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = null, fadeOutSpec = null),
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = tween(220),
+                                                    placementSpec = MotionTokens.PlacementSpring,
+                                                    fadeOutSpec = tween(160)
+                                                ),
                                                 isDevModeEnabled = isDevModeEnabled,
                                                 canRetry = !isReadOnlyChat,
                                                 onRetry = { targetMsg ->
@@ -3009,7 +3093,11 @@ fun ChatScreen(
                                                 // "Clauding" only in Claude chats
                                                 claude = isClaudeChat,
                                                 // leaves in the frame the reply's footer arrives, which fades in in its place
-                                                modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = tween(180),
+                                                    placementSpec = MotionTokens.PlacementSpring,
+                                                    fadeOutSpec = tween(160)
+                                                )
                                             )
                                         }
                                     }
@@ -3119,8 +3207,8 @@ fun ChatScreen(
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = slashSuggestions.isNotEmpty(),
-                        enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
-                        exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+                        enter = MotionTokens.panelEnter(fromBottom = true),
+                        exit = MotionTokens.panelExit(towardsBottom = true),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -3282,8 +3370,8 @@ fun ChatScreen(
                 // Dynamic Bridge / Project / Model Initialization Banner
                 AnimatedVisibility(
                     visible = isAgyChat && !bridgeStatusMessage.isNullOrBlank() && !inputExpanded,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
+                    enter = MotionTokens.panelEnter(fromBottom = true),
+                    exit = MotionTokens.panelExit(towardsBottom = true)
                 ) {
                     SoftGlassSurface(
                         modifier = Modifier
@@ -3319,8 +3407,8 @@ fun ChatScreen(
                 // Disconnection / Reconnecting Inline Banner (Compact, non-intrusive with Reconnect action)
                 AnimatedVisibility(
                     visible = isAgyChat && (isServerOnline == false || isReconnecting) && messages.isNotEmpty() && !inputExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = MotionTokens.panelEnter(fromBottom = true),
+                    exit = MotionTokens.panelExit(towardsBottom = true)
                 ) {
                     SoftGlassSurface(
                         modifier = Modifier
@@ -3455,8 +3543,8 @@ fun ChatScreen(
                 }
                 AnimatedVisibility(
                     visible = pendingQuestion != null && approvalItems.isEmpty(),
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = MotionTokens.panelEnter(fromBottom = true),
+                    exit = MotionTokens.panelExit(towardsBottom = true)
                 ) {
                     pendingQuestion?.let { q ->
                         ai.antigem.ui.agents.AgentQuestionPanel(
@@ -4654,8 +4742,8 @@ fun ChatScreen(
     // Bottom-Level Floating Toast Banner (Renders above all drawers, sidebar, dialogs, and scaffolds)
     AnimatedVisibility(
         visible = currentToast != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = MotionTokens.PlacementSpring) + fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200)),
+        exit = slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(160)) + fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)),
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .zIndex(99999f)
@@ -4730,6 +4818,12 @@ fun ChatScreen(
     } // End of CompositionLocalProvider
 } // End of fun ChatScreen
 
+private fun formatCompactTokens(tokens: Int): String = when {
+    tokens >= 1_000_000 -> String.format("%.1fM", tokens / 1_000_000f)
+    tokens >= 1_000 -> String.format("%.1fk", tokens / 1_000f)
+    else -> tokens.toString()
+}
+
 @Composable
 fun ChatToastBanner(
     toast: ChatToast,
@@ -4760,11 +4854,12 @@ fun ChatToastBanner(
     }
     SoftGlassSurface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(28.dp),
         baseColor = bgColor,
         level = GlassLevel.FLOATING,
         accent = toastAccent,
-        shadowElevation = 12.dp
+        shadowElevation = 14.dp,
+        blurRadius = 32.dp
     ) {
         Row(
             modifier = Modifier

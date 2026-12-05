@@ -1,10 +1,11 @@
 {
-  "version_code": 160,
-  "version_name": "2.1.1",
+  "version_code": 161,
+  "version_name": "2.1.2",
   "min_supported_version_code": 2,
   "changelog": [
-    "Fixed cyclic GraphicsLayer backdrop recording crash in SoftGlassSurface when rendering tool cards, step pills, and settings chips inside chat/settings screens",
-    "Guarded live liquid glass blur layers against unrecorded, zero-sized, released, or detached layout states"
+    "Restyled SoftGlass surfaces and floating ChatInputBar with thick frosted dark glass tint, 32dp blur + saturation boost, and crisp 1dp edge lighting",
+    "Added Model & Token Quick HUD pill in chat TopAppBar and shared MotionTokens spring animations across chat lists and overlays",
+    "Filtered internal thought, tool_call, and memory tags from AgentReplyNotifier notification previews"
   ],
   "is_critical": false
 }

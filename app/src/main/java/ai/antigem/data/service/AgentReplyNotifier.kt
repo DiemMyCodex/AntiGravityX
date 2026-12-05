@@ -126,8 +126,12 @@ object AgentReplyNotifier {
                 BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
             }.getOrNull()
             val style = NotificationCompat.BigTextStyle().bigText(body)
-            if (!subText.isNullOrBlank() && subText != "New Chat" && subText != "Conversation") {
-                style.setSummaryText(subText)
+            val cleanSub = subText
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "New Chat" && it != "Conversation" }
+                ?.let { if (it.length > 26) it.take(23).trimEnd() + "…" else it }
+            if (cleanSub != null) {
+                style.setSummaryText(cleanSub)
             }
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_home_chat)
@@ -158,13 +162,21 @@ object AgentReplyNotifier {
     }
 
     private fun cleanPreview(raw: String): String {
-        val text = raw
+        val withoutHidden = raw
+            .replace(Regex("<!--\\s*thought\\b[^>]*-->[\\s\\S]*?(?:<!--\\s*/thought\\s*-->|$)", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<thought\\b[^>]*>[\\s\\S]*?(?:</thought>|$)", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<!--\\s*tool_call:[^>]*-->", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<tool_call\\b[^>]*>[\\s\\S]*?(?:</tool_call>|$)", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("```antigem-memory[\\s\\S]*?```", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<!--\\s*/?error\\s*-->", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<!--[\\s\\S]*?-->"), " ")
+        val text = withoutHidden
             .replace(Regex("```[a-zA-Z0-9_-]*\\n?"), "")
             .replace("```", "")
             .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
             .replace(Regex("[*_`>#]+"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        return if (text.length > 260) text.take(257).trimEnd() + "..." else text
+        return if (text.length > 260) text.take(257).trimEnd() + "…" else text
     }
 }

@@ -688,11 +688,12 @@ fun ChatInputBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(28.dp),
                 baseColor = AppColors.card,
                 level = GlassLevel.ELEVATED,
                 accent = inputAccent,
-                blurRadius = 28.dp,
+                shadowElevation = 14.dp,
+                blurRadius = 32.dp,
                 useLiveBackdrop = true
             ) {
                 if (isRecordingAudio) {
@@ -1271,6 +1272,8 @@ fun ChatInputBar(
                     ) {
                         val pillFill = SoftGlass.containerColor(AppColors.surface, isDark, GlassLevel.SUBTLE, liveBlur = true)
                         val pillBorder = SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE)
+                        val pillIconTint = if (isDark) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                        val pillTextTint = if (isDark) Color.White.copy(alpha = 0.95f) else MaterialTheme.colorScheme.onSurface
 
                         Surface(
                             onClick = onAttachClick,
@@ -1283,7 +1286,7 @@ fun ChatInputBar(
                                 Icon(
                                     imageVector = Icons.Outlined.Add,
                                     contentDescription = L.components.chatInputBar.addAttachments,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                    tint = pillIconTint,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -1320,7 +1323,7 @@ fun ChatInputBar(
                                         text = selectedModel.displayName,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = pillTextTint,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -1356,7 +1359,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Default.KeyboardArrowDown,
                                         contentDescription = L.components.chatInputBar.switchModel,
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                        tint = if (isDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
@@ -1380,7 +1383,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Rounded.HeadsetMic,
                                         contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
-                                        tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                        tint = if (voiceCallActive) Color.White else pillIconTint,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1411,7 +1414,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
-                                        tint = if (isLiveDictating) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                        tint = if (isLiveDictating) GeminiBlue else pillIconTint,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

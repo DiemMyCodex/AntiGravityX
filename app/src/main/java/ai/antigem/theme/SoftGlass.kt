@@ -1,5 +1,9 @@
 package ai.antigem.theme
 
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,20 +28,24 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -99,104 +107,65 @@ object SoftGlass {
         level: GlassLevel = GlassLevel.CARD,
         liveBlur: Boolean = false
     ): Color {
-        if (liveBlur) {
-            val (lift, alpha) = if (isDark) {
-                when (level) {
-                    GlassLevel.SUBTLE -> 0.10f to 0.22f
-                    GlassLevel.CARD -> 0.11f to 0.28f
-                    GlassLevel.ELEVATED -> 0.12f to 0.34f
-                    GlassLevel.FLOATING -> 0.13f to 0.38f
+        if (!isDark) {
+            val alpha = when {
+                liveBlur -> when (level) {
+                    GlassLevel.SUBTLE -> 0.56f
+                    GlassLevel.CARD -> 0.64f
+                    GlassLevel.ELEVATED -> 0.72f
+                    GlassLevel.FLOATING -> 0.78f
                 }
-            } else {
-                when (level) {
-                    GlassLevel.SUBTLE -> 0.72f to 0.34f
-                    GlassLevel.CARD -> 0.76f to 0.42f
-                    GlassLevel.ELEVATED -> 0.80f to 0.48f
-                    GlassLevel.FLOATING -> 0.84f to 0.54f
+                else -> when (level) {
+                    GlassLevel.SUBTLE -> 0.72f
+                    GlassLevel.CARD -> 0.78f
+                    GlassLevel.ELEVATED -> 0.86f
+                    GlassLevel.FLOATING -> 0.90f
                 }
             }
-            return lerp(base.copy(alpha = 1f), Color.White, lift).copy(alpha = alpha)
+            return base.copy(alpha = alpha)
         }
-        val (lift, alpha) = if (isDark) {
+        // Flat dark glass tint (rgba(18, 22, 30, a)) without milky white mixing
+        val darkGlassTint = Color(0xFF12161E)
+        val alpha = if (liveBlur) {
             when (level) {
-                GlassLevel.SUBTLE -> 0.09f to 0.34f
-                GlassLevel.CARD -> 0.10f to 0.40f
-                GlassLevel.ELEVATED -> 0.11f to 0.62f
-                GlassLevel.FLOATING -> 0.12f to 0.70f
+                GlassLevel.SUBTLE -> 0.30f
+                GlassLevel.CARD -> 0.32f
+                GlassLevel.ELEVATED -> 0.36f
+                GlassLevel.FLOATING -> 0.40f
             }
         } else {
             when (level) {
-                GlassLevel.SUBTLE -> 0.68f to 0.52f
-                GlassLevel.CARD -> 0.74f to 0.60f
-                GlassLevel.ELEVATED -> 0.80f to 0.76f
-                GlassLevel.FLOATING -> 0.84f to 0.82f
+                GlassLevel.SUBTLE -> 0.60f
+                GlassLevel.CARD -> 0.68f
+                GlassLevel.ELEVATED -> 0.76f
+                GlassLevel.FLOATING -> 0.82f
             }
         }
-        return lerp(base.copy(alpha = 1f), Color.White, lift).copy(alpha = alpha)
+        return darkGlassTint.copy(alpha = alpha)
     }
 
     fun topBarColor(base: Color, isDark: Boolean, scrolledUnder: Boolean): Color {
-        val alpha = when {
-            isDark && scrolledUnder -> 0.48f
-            isDark -> 0.26f
-            scrolledUnder -> 0.68f
-            else -> 0.42f
+        if (!isDark) {
+            return base.copy(alpha = if (scrolledUnder) 0.84f else 0.62f)
         }
-        val lift = if (isDark) 0.10f else 0.75f
-        return lerp(base.copy(alpha = 1f), Color.White, lift).copy(alpha = alpha)
+        return Color(0xFF12161E).copy(alpha = if (scrolledUnder) 0.42f else 0.30f)
     }
 
-    fun sheenBrush(isDark: Boolean, level: GlassLevel = GlassLevel.CARD): Brush {
-        val topAlpha = if (isDark) {
-            when (level) {
-                GlassLevel.SUBTLE -> 0.10f
-                GlassLevel.CARD -> 0.13f
-                GlassLevel.ELEVATED -> 0.16f
-                GlassLevel.FLOATING -> 0.18f
-            }
-        } else {
-            when (level) {
-                GlassLevel.SUBTLE -> 0.36f
-                GlassLevel.CARD -> 0.44f
-                GlassLevel.ELEVATED -> 0.52f
-                GlassLevel.FLOATING -> 0.58f
-            }
-        }
-        val bottomCatch = if (isDark) 0.05f else 0.18f
-        return Brush.verticalGradient(
-            0f to Color.White.copy(alpha = topAlpha),
-            0.38f to Color.Transparent,
-            0.84f to Color.Transparent,
-            1f to Color.White.copy(alpha = bottomCatch)
-        )
-    }
+    fun sheenBrush(isDark: Boolean, level: GlassLevel = GlassLevel.CARD): Brush =
+        SolidColor(Color.Transparent)
 
     fun borderBrush(isDark: Boolean, accent: Color? = null, level: GlassLevel = GlassLevel.CARD): Brush {
-        val topHighlight = when {
-            accent != null -> accent.copy(alpha = if (isDark) 0.62f else 0.55f)
+        val edgeColor = when {
+            accent != null -> accent.copy(alpha = if (isDark) 0.24f else 0.28f)
             isDark -> when (level) {
-                GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.28f)
-                GlassLevel.CARD -> Color.White.copy(alpha = 0.34f)
-                GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.42f)
-                GlassLevel.FLOATING -> Color.White.copy(alpha = 0.48f)
+                GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.10f)
+                GlassLevel.CARD -> Color.White.copy(alpha = 0.11f)
+                GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.12f)
+                GlassLevel.FLOATING -> Color.White.copy(alpha = 0.14f)
             }
-            else -> Color.White.copy(alpha = 0.88f)
-        }
-        val midRim = when {
-            accent != null -> accent.copy(alpha = if (isDark) 0.24f else 0.22f)
-            isDark -> Color.White.copy(alpha = 0.10f)
             else -> Color.Black.copy(alpha = 0.08f)
         }
-        val bottomRim = when {
-            accent != null -> accent.copy(alpha = if (isDark) 0.34f else 0.28f)
-            isDark -> Color.White.copy(alpha = 0.22f)
-            else -> Color.White.copy(alpha = 0.55f)
-        }
-        return Brush.verticalGradient(
-            0f to topHighlight,
-            0.48f to midRim,
-            1f to bottomRim
-        )
+        return SolidColor(edgeColor)
     }
 }
 
@@ -210,47 +179,34 @@ fun Modifier.softGlass(
     liveBlur: Boolean = false
 ): Modifier {
     val bg = SoftGlass.containerColor(baseColor, isDark, level, liveBlur)
-    val sheen = SoftGlass.sheenBrush(isDark, level)
+    val rimColor = when {
+        accent != null -> accent.copy(alpha = if (isDark) 0.26f else 0.30f)
+        isDark -> when (level) {
+            GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.10f)
+            GlassLevel.CARD -> Color.White.copy(alpha = 0.11f)
+            GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.12f)
+            GlassLevel.FLOATING -> Color.White.copy(alpha = 0.14f)
+        }
+        else -> Color.Black.copy(alpha = 0.08f)
+    }
+    val topInsetHighlight = if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.45f)
     return this
         .clip(shape)
         .background(bg, shape)
         .drawWithCache {
-            val w = size.width.coerceAtLeast(1f)
-            val h = size.height.coerceAtLeast(1f)
             val strokePx = borderWidth.toPx()
-            val topLeft = when {
-                accent != null -> accent.copy(alpha = if (isDark) 0.65f else 0.58f)
-                isDark -> when (level) {
-                    GlassLevel.SUBTLE -> Color.White.copy(alpha = 0.32f)
-                    GlassLevel.CARD -> Color.White.copy(alpha = 0.38f)
-                    GlassLevel.ELEVATED -> Color.White.copy(alpha = 0.48f)
-                    GlassLevel.FLOATING -> Color.White.copy(alpha = 0.56f)
-                }
-                else -> Color.White.copy(alpha = 0.90f)
-            }
-            val mid = when {
-                accent != null -> accent.copy(alpha = if (isDark) 0.22f else 0.20f)
-                isDark -> Color.White.copy(alpha = 0.09f)
-                else -> Color.Black.copy(alpha = 0.08f)
-            }
-            val bottomRight = when {
-                accent != null -> accent.copy(alpha = if (isDark) 0.38f else 0.32f)
-                isDark -> Color.White.copy(alpha = 0.26f)
-                else -> Color.White.copy(alpha = 0.62f)
-            }
-            val rimBrush = Brush.linearGradient(
-                0f to topLeft,
-                0.48f to mid,
-                1f to bottomRight,
-                start = Offset.Zero,
-                end = Offset(w, h)
-            )
+            val topHighlightPx = 1.dp.toPx()
             val outline = shape.createOutline(size, layoutDirection, this)
             onDrawWithContent {
-                drawRect(sheen)
                 drawContent()
                 if (strokePx > 0f) {
-                    drawOutline(outline = outline, brush = rimBrush, style = Stroke(width = strokePx))
+                    drawOutline(outline = outline, color = rimColor, style = Stroke(width = strokePx))
+                    drawLine(
+                        color = topInsetHighlight,
+                        start = Offset(0f, strokePx + topHighlightPx * 0.5f),
+                        end = Offset(size.width, strokePx + topHighlightPx * 0.5f),
+                        strokeWidth = topHighlightPx
+                    )
                 }
             }
         }
@@ -285,7 +241,7 @@ fun SoftGlassSurface(
     accent: Color? = null,
     borderWidth: Dp = 1.dp,
     shadowElevation: Dp = 0.dp,
-    blurRadius: Dp = 24.dp,
+    blurRadius: Dp = 32.dp,
     useLiveBackdrop: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -295,9 +251,42 @@ fun SoftGlassSurface(
     var myPosInWindow by remember { mutableStateOf(Offset.Zero) }
     val resolvedContentColor = contentColorFor(MaterialTheme.colorScheme.surface)
     val contentColor = if (resolvedContentColor != Color.Unspecified) resolvedContentColor else MaterialTheme.colorScheme.onSurface
+    val density = LocalDensity.current
+    val blurPx = with(density) { blurRadius.toPx() }
+    val backdropRenderEffect = remember(blurPx, isDark) {
+        if (blurPx > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurEffect = AndroidRenderEffect.createBlurEffect(
+                blurPx,
+                blurPx,
+                Shader.TileMode.CLAMP
+            )
+            val satMatrix = ColorMatrix().apply {
+                setSaturation(if (isDark) 1.65f else 1.25f)
+            }
+            val satEffect = AndroidRenderEffect.createColorFilterEffect(
+                ColorMatrixColorFilter(satMatrix)
+            )
+            AndroidRenderEffect.createChainEffect(satEffect, blurEffect).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.25f),
+                        spotColor = Color.Black.copy(alpha = 0.25f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .then(
                 if (hasLiveBlur) {
                     Modifier.onGloballyPositioned { coords ->
@@ -317,8 +306,15 @@ fun SoftGlassSurface(
                     .matchParentSize()
                     .clipToBounds()
                     .then(
-                        if (blurRadius > 0.dp) Modifier.blur(blurRadius, BlurredEdgeTreatment.Rectangle)
-                        else Modifier
+                        if (backdropRenderEffect != null) {
+                            Modifier.graphicsLayer {
+                                renderEffect = backdropRenderEffect
+                            }
+                        } else if (blurRadius > 0.dp) {
+                            Modifier.blur(blurRadius, BlurredEdgeTreatment.Rectangle)
+                        } else {
+                            Modifier
+                        }
                     )
                     .drawBehind {
                         if (
@@ -370,9 +366,9 @@ fun Modifier.softGlassBackdrop(
                 layer.record(size = IntSize(w, h)) {
                     drawRect(base)
                     val span = max(size.width, size.height).coerceAtLeast(1f)
-                    val a1 = if (isDark) 0.18f else 0.14f
-                    val a2 = if (isDark) 0.16f else 0.12f
-                    val a3 = if (isDark) 0.12f else 0.10f
+                    val a1 = if (isDark) 0.24f else 0.14f
+                    val a2 = if (isDark) 0.20f else 0.12f
+                    val a3 = if (isDark) 0.15f else 0.10f
                     drawRect(
                         Brush.radialGradient(
                             colors = listOf(accent.copy(alpha = a1), Color.Transparent),
