@@ -627,6 +627,7 @@ fun ChatHistoryDrawer(
             blurRadius = 28.dp,
             useLiveBackdrop = true
         ) {
+        androidx.compose.runtime.CompositionLocalProvider(ai.antigem.theme.LocalLiquidGlassBackdrop provides null) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1506,6 +1507,7 @@ fun ChatHistoryDrawer(
                     onDismiss = { showFullSearchDialog = false }
                 )
             }
+        }
         }
         }
     }

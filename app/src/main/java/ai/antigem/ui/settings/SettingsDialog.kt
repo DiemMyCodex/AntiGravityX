@@ -487,6 +487,7 @@ fun SettingsDialog(
                     .fillMaxSize()
                     .recordLiquidGlassBackdrop(settingsBackdrop)
             ) {
+            CompositionLocalProvider(ai.antigem.theme.LocalLiquidGlassBackdrop provides null) {
             AnimatedContent(
                 targetState = currentSection,
                 transitionSpec = {
@@ -914,6 +915,7 @@ fun SettingsDialog(
                         onNavigate = { currentSection = it }
                     )
                 }
+            }
             }
             }
 

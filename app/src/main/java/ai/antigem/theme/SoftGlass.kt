@@ -54,6 +54,8 @@ enum class GlassLevel {
 class LiquidGlassBackdropState(val layer: GraphicsLayer) {
     var rootInWindow by mutableStateOf(Offset.Zero)
     var ready by mutableStateOf(false)
+    @Volatile var isRecording: Boolean = false
+    @Volatile var hasRecorded: Boolean = false
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
@@ -72,8 +74,18 @@ fun Modifier.recordLiquidGlassBackdrop(state: LiquidGlassBackdropState): Modifie
         }
     }
     .drawWithContent {
-        state.layer.record {
-            this@drawWithContent.drawContent()
+        if (size.width <= 0f || size.height <= 0f || state.isRecording || state.layer.isReleased) {
+            drawContent()
+            return@drawWithContent
+        }
+        state.isRecording = true
+        try {
+            state.layer.record {
+                this@drawWithContent.drawContent()
+            }
+            state.hasRecorded = true
+        } finally {
+            state.isRecording = false
         }
         drawLayer(state.layer)
     }
@@ -274,12 +286,12 @@ fun SoftGlassSurface(
     borderWidth: Dp = 1.dp,
     shadowElevation: Dp = 0.dp,
     blurRadius: Dp = 24.dp,
-    useLiveBackdrop: Boolean = true,
+    useLiveBackdrop: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val isDark = isAppInDarkTheme()
     val backdrop = if (useLiveBackdrop && SoftGlass.supportsLiveBlur) LocalLiquidGlassBackdrop.current else null
-    val hasLiveBlur = backdrop != null && backdrop.ready
+    val hasLiveBlur = backdrop != null && backdrop.ready && !backdrop.isRecording && !backdrop.layer.isReleased
     var myPosInWindow by remember { mutableStateOf(Offset.Zero) }
     val resolvedContentColor = contentColorFor(MaterialTheme.colorScheme.surface)
     val contentColor = if (resolvedContentColor != Color.Unspecified) resolvedContentColor else MaterialTheme.colorScheme.onSurface
@@ -304,8 +316,15 @@ fun SoftGlassSurface(
                 modifier = Modifier
                     .matchParentSize()
                     .clipToBounds()
-                    .blur(blurRadius, BlurredEdgeTreatment.Rectangle)
+                    .then(
+                        if (blurRadius > 0.dp) Modifier.blur(blurRadius, BlurredEdgeTreatment.Rectangle)
+                        else Modifier
+                    )
                     .drawBehind {
+                        if (
+                            size.width <= 0f || size.height <= 0f ||
+                            !backdrop.hasRecorded || backdrop.isRecording || backdrop.layer.isReleased
+                        ) return@drawBehind
                         val dx = backdrop.rootInWindow.x - myPosInWindow.x
                         val dy = backdrop.rootInWindow.y - myPosInWindow.y
                         translate(left = dx, top = dy) {

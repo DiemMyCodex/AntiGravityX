@@ -316,7 +316,8 @@ private fun ChatJumpButton(
             shape = CircleShape,
             baseColor = MaterialTheme.colorScheme.surface,
             level = GlassLevel.FLOATING,
-            blurRadius = 20.dp
+            blurRadius = 20.dp,
+            useLiveBackdrop = true
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -2492,7 +2493,9 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { coords ->
-                    rootBottomY = coords.localToRoot(Offset(0f, coords.size.height.toFloat())).y
+                    if (coords.isAttached) {
+                        rootBottomY = coords.localToRoot(Offset(0f, coords.size.height.toFloat())).y
+                    }
                 }
         ) {
             Box(
@@ -2501,6 +2504,7 @@ fun ChatScreen(
                     .recordLiquidGlassBackdrop(chatBackdrop)
                     .themeWallpaper()
             ) {
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -3017,6 +3021,7 @@ fun ChatScreen(
                         }
                     }
                 }
+                }
             }
 
             Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
@@ -3265,6 +3270,7 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .then(if (inputExpanded) Modifier.weight(1f) else Modifier)
                         .onGloballyPositioned { coords ->
+                            if (!coords.isAttached) return@onGloballyPositioned
                             val topY = coords.localToRoot(Offset.Zero).y
                             if (rootBottomY > 0f) {
                                 bottomInsetPx = (rootBottomY - topY).coerceAtLeast(0f)

@@ -1,11 +1,10 @@
 {
-  "version_code": 159,
-  "version_name": "2.1.0",
+  "version_code": 160,
+  "version_name": "2.1.1",
   "min_supported_version_code": 2,
   "changelog": [
-    "Upgraded soft glass UI to real-time blurred liquid glass (Android 12+ RenderEffect backdrop blur, curved specular rims, removed inner elevation shadow artifact)",
-    "Chat screen, navigation drawer, and Settings now blur scrolling content and atmospheric backdrop directly through floating glass panels",
-    "Added native high-priority Android notifications when AI agents finish replying or need tool approval while the app is in the background"
+    "Fixed cyclic GraphicsLayer backdrop recording crash in SoftGlassSurface when rendering tool cards, step pills, and settings chips inside chat/settings screens",
+    "Guarded live liquid glass blur layers against unrecorded, zero-sized, released, or detached layout states"
   ],
   "is_critical": false
 }
