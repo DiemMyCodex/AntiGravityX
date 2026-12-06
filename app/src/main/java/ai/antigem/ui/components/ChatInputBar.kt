@@ -1352,18 +1352,33 @@ fun ChatInputBar(
                                         imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
                                         tint = familyColor,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .breathePulse(
+                                                enabled = isStreaming,
+                                                minAlpha = 0.65f,
+                                                maxAlpha = 1f,
+                                                minScale = 0.92f,
+                                                maxScale = 1.08f,
+                                                durationMs = 1100
+                                            )
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = selectedModel.displayName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = pillTextTint,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+                                    AnimatedContent(
+                                        targetState = selectedModel.displayName,
+                                        transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        label = "input_model_name"
+                                    ) { modelName ->
+                                        Text(
+                                            text = modelName,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = pillTextTint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
 
                                     // 5h or 7d share left (picked in the model sheet; 7d when the model has no 5h limit)
                                     val left = quota?.pillRemaining
@@ -1403,8 +1418,10 @@ fun ChatInputBar(
                         }
 
                         if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
+                            val voiceCallInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = onStartVoiceCall,
+                                interactionSource = voiceCallInteraction,
                                 shape = CircleShape,
                                 color = if (voiceCallActive) GeminiBlue else pillFill,
                                 border = BorderStroke(
@@ -1413,6 +1430,7 @@ fun ChatInputBar(
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)
+                                    .pressScale(voiceCallInteraction)
                                     .then(if (voiceCallActive) Modifier.semantics { stateDescription = L.common.active } else Modifier)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1420,7 +1438,9 @@ fun ChatInputBar(
                                         imageVector = Icons.Rounded.HeadsetMic,
                                         contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
                                         tint = if (voiceCallActive) Color.White else pillIconTint,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .breathePulse(enabled = voiceCallActive, minAlpha = 0.72f, maxAlpha = 1f, durationMs = 1200)
                                     )
                                 }
                             }
@@ -1428,6 +1448,7 @@ fun ChatInputBar(
                         }
 
                         if (voiceEnabled && !isStreaming && !isRecordingAudio) {
+                            val dictationInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = {
                                     if (isLiveDictating) {
@@ -1436,6 +1457,7 @@ fun ChatInputBar(
                                         startLiveDictation()
                                     }
                                 },
+                                interactionSource = dictationInteraction,
                                 shape = CircleShape,
                                 color = if (isLiveDictating) GeminiBlue.copy(alpha = 0.16f) else pillFill,
                                 border = BorderStroke(
@@ -1444,6 +1466,7 @@ fun ChatInputBar(
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)
+                                    .pressScale(dictationInteraction)
                                     .then(if (isLiveDictating) Modifier.semantics { stateDescription = L.common.active } else Modifier)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1451,7 +1474,9 @@ fun ChatInputBar(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
                                         tint = if (isLiveDictating) GeminiBlue else pillIconTint,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .breathePulse(enabled = isLiveDictating, minAlpha = 0.65f, maxAlpha = 1f, minScale = 0.90f, maxScale = 1.10f, durationMs = 900)
                                     )
                                 }
                             }
@@ -1467,11 +1492,7 @@ fun ChatInputBar(
                         }
                         AnimatedContent(
                             targetState = actionState,
-                            transitionSpec = {
-                                if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
-                                else (fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = MotionTokens.ChipSpring))
-                                    .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.86f, animationSpec = tween(120)))
-                            },
+                            transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
                             label = "input_action_state"
                         ) { state ->
                             when (state) {
@@ -1539,7 +1560,16 @@ fun ChatInputBar(
                                             .pressScale(sendInteraction, enabled = !sendBlocked)
                                             .then(if (sendStateDesc != null) Modifier.semantics { stateDescription = sendStateDesc } else Modifier)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.shimmerSweep(
+                                                enabled = !sendBlocked,
+                                                color = Color.White,
+                                                maxAlpha = 0.16f,
+                                                durationMs = 1100,
+                                                delayBetweenMs = 2800
+                                            )
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Default.ArrowUpward,
                                                 contentDescription = L.common.send,

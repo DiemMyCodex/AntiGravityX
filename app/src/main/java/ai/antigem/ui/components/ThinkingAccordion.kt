@@ -47,9 +47,10 @@ fun ThinkingAccordion(
         }
     }
 
+    val reduceMotion = rememberReduceMotion()
     val rotation by animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(durationMillis = 180, easing = MotionTokens.EaseOut)),
         label = "thought_chevron_rotation"
     )
 
@@ -105,6 +106,14 @@ fun ThinkingAccordion(
                 Box(
                     modifier = Modifier
                         .size(6.dp)
+                        .breathePulse(
+                            enabled = true,
+                            minAlpha = 0.45f,
+                            maxAlpha = 1f,
+                            minScale = 0.88f,
+                            maxScale = 1.16f,
+                            durationMs = 1100
+                        )
                         .clip(CircleShape)
                         .background(ClaudeTerracotta)
                 )

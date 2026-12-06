@@ -1,9 +1,11 @@
 {
-  "version_code": 164,
-  "version_name": "2.1.5",
+  "version_code": 165,
+  "version_name": "2.1.6",
   "min_supported_version_code": 2,
   "changelog": [
-    "Fixed ART VerifyError (invalid arg count 0 in invoke-direct/range) in ChatScreenKt.ChatScreen by extracting ChatSettingsOverlay, ChatDialogsHost, and ChatUiModalState to reduce lambda capture count well below the 255 DEX limit"
+    "Fixed rectangular shadow bleed on translucent active model cards in Select Model sheet (replaced hardware RenderNode shadow with GPU specular edge catch)",
+    "Aligned quota card horizontal margins (20dp) with model cards and segmented control",
+    "Added 120fps GPU-only motion tokens & specular glass effects across Model Selector, Quota Meters, Chat Input Bar, Message Actions, Code Blocks, Thinking Accordion, Jump FAB, Toast Banner, and Floating Switcher"
   ],
   "is_critical": false
 }

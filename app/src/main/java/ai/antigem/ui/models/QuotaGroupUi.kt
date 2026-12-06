@@ -1,7 +1,7 @@
 package ai.antigem.ui.models
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +53,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,8 +80,10 @@ import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.QuotaRed
 import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.glassSpecularEdge
 import ai.antigem.ui.components.pressScale
 import ai.antigem.ui.components.rememberReduceMotion
+import ai.antigem.ui.components.shimmerSweep
 
 private val QuotaCardBgDark = Color(0xFF1A2233).copy(alpha = 0.68f)
 private val QuotaCardBorderDark = Color.White.copy(alpha = 0.10f)
@@ -99,17 +104,21 @@ fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
     val isDark = isAppInDarkTheme()
     val reduceMotion = rememberReduceMotion()
     val targetRemaining = window.remaining.coerceIn(0f, 1f)
+    var barReady by remember { mutableStateOf(reduceMotion) }
+    LaunchedEffect(reduceMotion) {
+        barReady = true
+    }
     val animatedRemaining by animateFloatAsState(
-        targetValue = targetRemaining,
+        targetValue = if (barReady) targetRemaining else 0f,
         animationSpec = MotionTokens.spec(
             reduceMotion,
-            spring(dampingRatio = 0.85f, stiffness = 360f)
+            tween(durationMillis = 320, easing = MotionTokens.EaseOut)
         ),
         label = "quota_meter_value"
     )
     val color by animateColorAsState(
         targetValue = quotaLeftColor(targetRemaining),
-        animationSpec = MotionTokens.spec(reduceMotion, tween(240)),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(220, easing = MotionTokens.EaseOut)),
         label = "quota_meter_color"
     )
     val pctText = quotaPercentText(animatedRemaining, window.oneDecimal)
@@ -129,6 +138,7 @@ fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .glassSpecularEdge(cornerRadius = 14.dp, isDark = isDark)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -162,10 +172,20 @@ fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedRemaining)
-                        .fillMaxHeight()
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = animatedRemaining
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
                         .clip(RoundedCornerShape(2.dp))
                         .background(color)
+                        .shimmerSweep(
+                            enabled = targetRemaining > 0.01f,
+                            color = Color.White,
+                            maxAlpha = 0.22f,
+                            durationMs = 1150,
+                            delayBetweenMs = 2800
+                        )
                 )
             }
 
@@ -311,6 +331,7 @@ private fun SlidingWindowSegmentedControl(
     val isDark = isAppInDarkTheme()
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val options = remember { listOf(QuotaPillWindow.FIVE_HOUR to "5h", QuotaPillWindow.WEEKLY to "7d") }
     val selectedIndex = if (selected == QuotaPillWindow.FIVE_HOUR) 0 else 1
     val shape = RoundedCornerShape(12.dp)
@@ -331,28 +352,36 @@ private fun SlidingWindowSegmentedControl(
             .selectableGroup()
     ) {
         val segmentWidth = (maxWidth / options.size).coerceAtLeast(0.dp)
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = MotionTokens.spec(
-                reduceMotion,
-                spring(dampingRatio = 0.8f, stiffness = 400f)
-            ),
+        val targetOffsetPx = with(density) { (segmentWidth * selectedIndex).toPx() }
+        val indicatorOffsetPx by animateFloatAsState(
+            targetValue = targetOffsetPx,
+            animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.DetentSpring),
             label = "window_segment_slide"
         )
 
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .graphicsLayer { translationX = indicatorOffsetPx }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .clip(thumbShape)
                 .background(accent.copy(alpha = if (isDark) 0.24f else 0.16f))
                 .border(1.dp, accent.copy(alpha = 0.55f), thumbShape)
+                .glassSpecularEdge(cornerRadius = 9.dp, accent = accent, isActive = true, isDark = isDark)
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEach { (value, label) ->
                 val isSelected = value == selected
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (isDark) Color(0xFFF8FAFC) else accent
+                    } else {
+                        if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = MotionTokens.spec(reduceMotion, tween(160, easing = MotionTokens.EaseOut)),
+                    label = "segment_label_color"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -371,11 +400,7 @@ private fun SlidingWindowSegmentedControl(
                         text = label,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) {
-                            if (isDark) Color(0xFFF8FAFC) else accent
-                        } else {
-                            if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = labelColor,
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )
@@ -393,7 +418,7 @@ fun EditGroupsAction(editing: Boolean, accent: Color, onToggle: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (editing) accent.copy(alpha = 0.18f) else Color.Transparent,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(180)),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(180, easing = MotionTokens.EaseOut)),
         label = "edit_groups_bg"
     )
     IconButton(
@@ -413,12 +438,18 @@ fun EditGroupsAction(editing: Boolean, accent: Color, onToggle: () -> Unit) {
                 .background(bg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (editing) Icons.Filled.Check else Icons.Outlined.Edit,
-                contentDescription = if (editing) L.models.quotaGroupUi.doneEditingGroups else L.models.quotaGroupUi.editQuotaGroups,
-                tint = accent,
-                modifier = Modifier.size(18.dp)
-            )
+            AnimatedContent(
+                targetState = editing,
+                transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                label = "edit_groups_icon"
+            ) { isEditing ->
+                Icon(
+                    imageVector = if (isEditing) Icons.Filled.Check else Icons.Outlined.Edit,
+                    contentDescription = if (isEditing) L.models.quotaGroupUi.doneEditingGroups else L.models.quotaGroupUi.editQuotaGroups,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -477,14 +508,24 @@ fun GroupMoveButton(
     onPick: (String?) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(180, easing = MotionTokens.EaseOut)),
+        label = "group_move_chevron"
+    )
     val muted = MaterialTheme.colorScheme.onSurface
     Box {
         Surface(
             onClick = { open = true },
+            interactionSource = interaction,
             shape = RoundedCornerShape(10.dp),
             color = accent.copy(alpha = 0.12f),
             border = BorderStroke(1.dp, accent.copy(alpha = 0.32f)),
-            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+            modifier = Modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .pressScale(interaction)
         ) {
             Row(
                 modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -506,7 +547,14 @@ fun GroupMoveButton(
                         color = muted.copy(alpha = 0.55f)
                     )
                 }
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Filled.ArrowDropDown,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                )
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -555,6 +603,13 @@ fun ActiveModelBadge(accent: Color) {
             .clip(RoundedCornerShape(8.dp))
             .background(accent.copy(alpha = 0.18f))
             .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+            .shimmerSweep(
+                enabled = true,
+                color = accent,
+                maxAlpha = 0.16f,
+                durationMs = 1200,
+                delayBetweenMs = 2800
+            )
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .semantics { contentDescription = L.common.active },
         verticalAlignment = Alignment.CenterVertically

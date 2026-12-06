@@ -1,6 +1,7 @@
 package ai.antigem.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -389,7 +390,7 @@ fun FloatingSwitcherWidget(
         }
 
         val switcherItems: @Composable () -> Unit = {
-            items.forEach { itemId ->
+            items.forEachIndexed { idx, itemId ->
                 val id = itemId.lowercase()
                 val isSelected = when (id) {
                     "chat" -> currentViewMode == AppViewMode.CHAT
@@ -431,6 +432,7 @@ fun FloatingSwitcherWidget(
                     icon = iconVector,
                     contentDescription = contentDesc,
                     isSelected = isSelected,
+                    staggerIndex = idx,
                     onClick = {
                         lastInteractionTimestamp = System.currentTimeMillis()
                         navigateTo(id)
@@ -582,6 +584,7 @@ fun FloatingSwitcherWidget(
                             Row(
                                 modifier = Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .pressScale(pillInteractionSource, pressedScale = 0.93f)
                                     .clip(DesignRadii.glassShape)
                                     .indication(pillInteractionSource, ripple())
                                     .semantics {
@@ -667,18 +670,31 @@ private fun FloatingSwitcherItemButton(
     icon: ImageVector,
     contentDescription: String,
     isSelected: Boolean,
+    staggerIndex: Int = 0,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(160, easing = MotionTokens.EaseOut)),
+        label = "switcher_item_bg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(160, easing = MotionTokens.EaseOut)),
+        label = "switcher_item_tint"
+    )
     Surface(
         shape = CircleShape,
-        color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        color = bg,
         border = if (isSelected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
         modifier = Modifier
             .size(40.dp)
+            .staggeredEntrance(index = staggerIndex, maxStagger = 6, offsetDp = 6.dp, initialScale = 0.92f, stepDelayMs = 16L)
             .pressScale(interaction)
             .clip(CircleShape)
             .semantics { selected = isSelected }
@@ -700,7 +716,7 @@ private fun FloatingSwitcherItemButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+                tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
         }

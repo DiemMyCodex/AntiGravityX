@@ -14,6 +14,7 @@ import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.FloatingSwitcherVisibilityController
 import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.breathePulse
 import ai.antigem.ui.components.pressScale
 import ai.antigem.ui.components.rememberReduceMotion
 import dev.chrisbanes.haze.hazeSource
@@ -27,14 +28,19 @@ import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -304,21 +310,28 @@ private fun ChatJumpButton(
     modifier: Modifier,
     onJump: (toTop: Boolean) -> Unit
 ) {
+    val reduceMotion = rememberReduceMotion()
     val showUpArrow = showScrollButton() && scrollDirection() == ScrollDirection.UP && !isAtTop()
     val showDownArrow = showScrollButton() && scrollDirection() == ScrollDirection.DOWN && !isAtBottom()
     val isVisible = (showUpArrow || showDownArrow) && rowCount > 2
 
     androidx.compose.animation.AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn() + scaleIn(initialScale = 0.8f),
-        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        enter = MotionTokens.fabEnter(reduceMotion),
+        exit = MotionTokens.fabExit(reduceMotion),
         modifier = modifier
     ) {
+        val jumpInteraction = remember { MutableInteractionSource() }
         SoftGlassSurface(
             modifier = Modifier
                 .size(38.dp)
+                .pressScale(jumpInteraction, pressedScale = 0.92f)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { onJump(showUpArrow) },
+                .clickable(
+                    interactionSource = jumpInteraction,
+                    indication = null,
+                    role = Role.Button
+                ) { onJump(showUpArrow) },
             shape = CircleShape,
             baseColor = MaterialTheme.colorScheme.surface,
             level = GlassLevel.FLOATING,
@@ -329,12 +342,18 @@ private fun ChatJumpButton(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize()
             ) {
-                Icon(
-                    imageVector = if (showUpArrow) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (showUpArrow) L.chat.screen.jumpToTop else L.chat.screen.jumpToBottom,
-                    tint = ClaudeTerracotta,
-                    modifier = Modifier.size(22.dp)
-                )
+                AnimatedContent(
+                    targetState = showUpArrow,
+                    transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                    label = "jump_arrow_direction"
+                ) { isUp ->
+                    Icon(
+                        imageVector = if (isUp) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (isUp) L.chat.screen.jumpToTop else L.chat.screen.jumpToBottom,
+                        tint = ClaudeTerracotta,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -2239,18 +2258,33 @@ fun ChatScreen(
                                 imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
                                 tint = ai.antigem.theme.AppColors.primary,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .breathePulse(
+                                        enabled = isActivelyRunning,
+                                        minAlpha = 0.60f,
+                                        maxAlpha = 1f,
+                                        minScale = 0.92f,
+                                        maxScale = 1.08f,
+                                        durationMs = 1100
+                                    )
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = hudModelLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkHud) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
+                            AnimatedContent(
+                                targetState = hudModelLabel,
+                                transitionSpec = { MotionTokens.pillSwapTransition(reduceMotionChat) },
+                                modifier = Modifier.weight(1f, fill = false),
+                                label = "hud_model_label"
+                            ) { modelLabel ->
+                                Text(
+                                    text = modelLabel,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDarkHud) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             if (sessionTokens > 0) {
                                 Text(
                                     text = " \u00B7 ",
@@ -4799,6 +4833,12 @@ fun ChatToastBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val dragX = remember(toast) { Animatable(0f) }
+
     val bgColor = when (toast.type) {
         ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.successContainer
         ChatToastType.ERROR -> ai.antigem.theme.AppColors.dangerContainer
@@ -4822,7 +4862,28 @@ fun ChatToastBanner(
         ChatToastType.INFO -> ClaudeTerracotta
     }
     SoftGlassSurface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationX = dragX.value
+                alpha = (1f - (kotlin.math.abs(dragX.value) / (dismissThresholdPx * 2f)).coerceIn(0f, 0.75f))
+            }
+            .draggable(
+                orientation = Orientation.Horizontal,
+                state = rememberDraggableState { delta ->
+                    scope.launch { dragX.snapTo(dragX.value + delta) }
+                },
+                onDragStopped = { velocity ->
+                    if (kotlin.math.abs(dragX.value) >= dismissThresholdPx || kotlin.math.abs(velocity) > 850f) {
+                        onDismiss()
+                    } else {
+                        scope.launch {
+                            if (reduceMotion) dragX.snapTo(0f)
+                            else dragX.animateTo(0f, MotionTokens.DetentSpring)
+                        }
+                    }
+                }
+            ),
         shape = RoundedCornerShape(28.dp),
         baseColor = bgColor,
         level = GlassLevel.FLOATING,
@@ -4840,7 +4901,16 @@ fun ChatToastBanner(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier
+                    .size(20.dp)
+                    .breathePulse(
+                        enabled = toast.type == ChatToastType.ERROR,
+                        minAlpha = 0.72f,
+                        maxAlpha = 1f,
+                        minScale = 0.95f,
+                        maxScale = 1.05f,
+                        durationMs = 1200
+                    )
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
@@ -4854,9 +4924,11 @@ fun ChatToastBanner(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.width(8.dp))
+            val dismissInteraction = remember { MutableInteractionSource() }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(24.dp)
+                interactionSource = dismissInteraction,
+                modifier = Modifier.size(24.dp).pressScale(dismissInteraction, pressedScale = 0.88f)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,

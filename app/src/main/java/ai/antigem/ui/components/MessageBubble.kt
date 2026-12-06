@@ -3,12 +3,17 @@ package ai.antigem.ui.components
 import ai.antigem.data.clipboard.SafeClipboard
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +27,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
@@ -69,6 +75,7 @@ import ai.antigem.theme.DesignSpacing
 import ai.antigem.theme.DesignTypography
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.theme.GlassLevel
+import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.theme.softGlassSurface
 import androidx.compose.material.icons.rounded.HeadsetMic
@@ -445,10 +452,12 @@ fun UserMessageBubble(
             }
         }
 
+        val bubbleInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .widthIn(max = 330.dp)
                 .bringIntoViewRequester(bubbleBringIntoView)
+                .pressScale(bubbleInteraction, pressedScale = 0.985f)
                 .softGlassSurface(
                     shape = RoundedCornerShape(
                         topStart = DesignRadii.card,
@@ -480,7 +489,11 @@ fun UserMessageBubble(
                         }
                     }
                 }
-                .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
+                .clickable(
+                    interactionSource = bubbleInteraction,
+                    indication = null,
+                    onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions
+                ) { showUserActions = !showUserActions }
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -635,10 +648,11 @@ fun UserMessageBubble(
         }
 
         // Action icons shown on tap/press below sent user message
+        val reduceMotion = rememberReduceMotion()
         AnimatedVisibility(
             visible = showUserActions,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
+            enter = MotionTokens.panelEnter(fromBottom = false, reduceMotion = reduceMotion),
+            exit = MotionTokens.panelExit(towardsBottom = false, reduceMotion = reduceMotion)
         ) {
             Row(
                 modifier = Modifier.padding(top = 4.dp, end = 2.dp),
@@ -646,12 +660,14 @@ fun UserMessageBubble(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Copy Prompt
+                val copyPromptInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = {
                         if (SafeClipboard.copy(context, "Copied Prompt", message.content)) Toast.makeText(context, L.components.messageBubble.copiedPrompt, Toast.LENGTH_SHORT).show()
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = copyPromptInteraction,
+                    modifier = Modifier.size(28.dp).pressScale(copyPromptInteraction, pressedScale = 0.90f)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
@@ -663,12 +679,14 @@ fun UserMessageBubble(
 
                 // The full prompt as sent, hidden parts included
                 Spacer(modifier = Modifier.width(4.dp))
+                val fullPromptInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = {
                         showFullPrompt = true
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = fullPromptInteraction,
+                    modifier = Modifier.size(28.dp).pressScale(fullPromptInteraction, pressedScale = 0.90f)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Visibility,
@@ -792,24 +810,18 @@ fun AssistantMessageFooter(
             horizontalArrangement = Arrangement.spacedBy(DesignSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val copyInteraction = remember { MutableInteractionSource() }
-            IconButton(
-                onClick = {
-                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) {
+            CopyActionIconButton(
+                contentDescription = L.components.messageBubble.copyMessage,
+                defaultTint = actionTint,
+                onCopy = {
+                    val ok = SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))
+                    if (ok) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
                     }
-                },
-                interactionSource = copyInteraction,
-                modifier = Modifier.size(38.dp).pressScale(copyInteraction)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentCopy,
-                    contentDescription = L.components.messageBubble.copyMessage,
-                    tint = actionTint,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+                    ok
+                }
+            )
 
             // the whole reply in one selection area (the feed selects one block at a time)
             var showSelectText by remember { mutableStateOf(false) }
@@ -1539,4 +1551,48 @@ internal fun formatCostFull(cost: Double): String {
     val text = String.format(java.util.Locale.US, "%.${decimals}f", cost).trimEnd('0')
     val shown = text.length - text.indexOf('.') - 1
     return "$" + text + "0".repeat((2 - shown).coerceAtLeast(0))
+}
+
+@Composable
+private fun CopyActionIconButton(
+    contentDescription: String,
+    defaultTint: Color,
+    onCopy: () -> Boolean
+) {
+    val reduceMotion = rememberReduceMotion()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1400L)
+            copied = false
+        }
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val tint by animateColorAsState(
+        targetValue = if (copied) QuotaGreen else defaultTint,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(160, easing = MotionTokens.EaseOut)),
+        label = "copy_action_tint"
+    )
+    IconButton(
+        onClick = {
+            if (onCopy()) copied = true
+        },
+        interactionSource = interaction,
+        modifier = Modifier
+            .size(38.dp)
+            .pressScale(interaction)
+    ) {
+        AnimatedContent(
+            targetState = copied,
+            transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+            label = "copy_action_icon"
+        ) { isDone ->
+            Icon(
+                imageVector = if (isDone) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
 }

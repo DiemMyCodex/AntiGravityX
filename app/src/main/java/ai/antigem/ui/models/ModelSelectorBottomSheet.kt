@@ -1,6 +1,7 @@
 package ai.antigem.ui.models
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -20,7 +21,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -72,9 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,7 +89,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgyQuotaGroups
@@ -114,13 +111,15 @@ import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.components.AgyAccent
 import ai.antigem.ui.components.ClaudeAccent
 import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.breathePulse
+import ai.antigem.ui.components.glassSpecularEdge
 import ai.antigem.ui.components.pressScale
 import ai.antigem.ui.components.rememberReduceMotion
+import ai.antigem.ui.components.staggeredEntrance
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -152,6 +151,85 @@ fun ModelSelectorBottomSheet(
     visible: Boolean = true,
     hazeState: HazeState? = null
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val density = LocalDensity.current
+    val dragOffsetPx = remember { Animatable(0f) }
+    val dismissDragThresholdPx = with(density) { 112.dp.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            dragOffsetPx.snapTo(0f)
+        }
+    }
+
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 40% black scrim behind sheet, dimming smoothly as user drags down
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(220, easing = MotionTokens.EaseOut)),
+            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(180, easing = MotionTokens.EaseOut))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val dragProgress = (dragOffsetPx.value / (dismissDragThresholdPx * 2.2f)).coerceIn(0f, 0.72f)
+                        alpha = 1f - dragProgress
+                    }
+                    .background(ScrimColor)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { onDismiss() })
+                    }
+                    .semantics { contentDescription = L.common.close }
+            )
+        }
+
+        // Animated bottom sheet entering & exiting with crisp EaseDrawer / spring
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (reduceMotion) fadeIn(snap()) else slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+            ) + fadeIn(tween(190, easing = MotionTokens.EaseOut)),
+            exit = if (reduceMotion) fadeOut(snap()) else slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(210, easing = MotionTokens.EaseDrawer)
+            ) + fadeOut(tween(160, easing = MotionTokens.EaseOut)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            ModelSelectorSheetBody(
+                selectedModelId = selectedModelId,
+                availableModels = availableModels,
+                quotaSummary = quotaSummary,
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                onSelectModel = onSelectModel,
+                onDismiss = onDismiss,
+                hazeState = hazeState,
+                dragOffsetPx = dragOffsetPx,
+                dismissDragThresholdPx = dismissDragThresholdPx
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelSelectorSheetBody(
+    selectedModelId: String,
+    availableModels: List<AiModel>,
+    quotaSummary: QuotaSummaryResponse?,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    onSelectModel: (String) -> Unit,
+    onDismiss: () -> Unit,
+    hazeState: HazeState?,
+    dragOffsetPx: Animatable<Float, *>,
+    dismissDragThresholdPx: Float
+) {
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
     remember(inPreview) {
@@ -161,6 +239,7 @@ fun ModelSelectorBottomSheet(
     val overrides by ModelGroupPrefs.overrides(QuotaAgent.AGY).collectAsState()
     val pillWindow by ModelGroupPrefs.pillWindow(QuotaAgent.AGY).collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
 
     val groups = remember(quotaSummary) { AgyQuotaGroups.groups(quotaSummary) }
     val families = remember(availableModels) { groupModelsByBaseName(availableModels) }
@@ -183,220 +262,206 @@ fun ModelSelectorBottomSheet(
 
     val reduceMotion = rememberReduceMotion()
     val isDark = isAppInDarkTheme()
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val dragOffsetPx = remember { Animatable(0f) }
-    val dismissDragThresholdPx = with(density) { 112.dp.toPx() }
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val handleScaleX by animateFloatAsState(
+        targetValue = if (isDraggingHandle && !reduceMotion) 1.32f else 1f,
+        animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.CrispSpring),
+        label = "sheet_handle_scale"
+    )
+    val handleAlpha by animateFloatAsState(
+        targetValue = if (isDraggingHandle) 0.44f else 0.26f,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(140, easing = MotionTokens.EaseOut)),
+        label = "sheet_handle_alpha"
+    )
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            dragOffsetPx.snapTo(0f)
-        } else {
-            editing = false
-        }
-    }
-
-    if (visible) {
-        BackHandler(onBack = onDismiss)
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 40% black scrim behind sheet
-        AnimatedVisibility(
-            visible = visible,
-            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(220)),
-            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(180))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ScrimColor)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onDismiss() })
-                    }
-                    .semantics { contentDescription = L.common.close }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationY = dragOffsetPx.value
+                val dragShrink = (dragOffsetPx.value / (dismissDragThresholdPx * 3f)).coerceIn(0f, 0.014f)
+                val s = 1f - dragShrink
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0f)
+            }
+    ) {
+        val sheetMaxHeight = (maxHeight - statusBarTop).coerceAtLeast(320.dp)
+        val sheetModifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = sheetMaxHeight)
+            .clip(SheetShape)
+            .then(
+                if (hazeState != null && !inPreview) {
+                    Modifier.hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = Color(0xFF0F1522),
+                            tints = listOf(HazeTint(if (isDark) SheetGlassTint else Color.White.copy(alpha = 0.82f))),
+                            fallbackTint = HazeTint(if (isDark) SheetFallbackSurface else Color.White.copy(alpha = 0.94f)),
+                            blurRadius = 32.dp,
+                            noiseFactor = 0f
+                        )
+                    )
+                } else {
+                    Modifier.background(if (isDark) SheetFallbackSurface else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+                }
             )
-        }
+            .border(
+                width = 1.dp,
+                color = if (isDark) SheetBorderColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                shape = SheetShape
+            )
+            // Consume background taps so clicks inside sheet do not dismiss it
+            .pointerInput(Unit) { detectTapGestures(onTap = {}) }
 
-        // Animated bottom sheet entering & exiting with spring(0.8, 400)
-        AnimatedVisibility(
-            visible = visible,
-            enter = if (reduceMotion) fadeIn(snap()) else slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-            ) + fadeIn(tween(180)),
-            exit = if (reduceMotion) fadeOut(snap()) else slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-            ) + fadeOut(tween(150)),
-            modifier = Modifier.align(Alignment.BottomCenter)
+        Column(
+            modifier = sheetModifier.navigationBarsPadding()
         ) {
-            BoxWithConstraints(
+            // Drag handle + Header share vertical swipe-to-dismiss cleanly without conflicting with list scroll
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset { IntOffset(0, dragOffsetPx.value.roundToInt()) }
-            ) {
-                val sheetMaxHeight = (maxHeight - statusBarTop).coerceAtLeast(320.dp)
-                val sheetModifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = sheetMaxHeight)
-                    .clip(SheetShape)
-                    .then(
-                        if (hazeState != null && !inPreview) {
-                            Modifier.hazeEffect(
-                                state = hazeState,
-                                style = HazeStyle(
-                                    backgroundColor = Color(0xFF0F1522),
-                                    tints = listOf(HazeTint(if (isDark) SheetGlassTint else Color.White.copy(alpha = 0.82f))),
-                                    fallbackTint = HazeTint(if (isDark) SheetFallbackSurface else Color.White.copy(alpha = 0.94f)),
-                                    blurRadius = 32.dp,
-                                    noiseFactor = 0f
-                                )
-                            )
-                        } else {
-                            Modifier.background(if (isDark) SheetFallbackSurface else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
-                        }
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (isDark) SheetBorderColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                        shape = SheetShape
-                    )
-                    // Consume background taps so clicks inside sheet do not dismiss it
-                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-
-                Column(
-                    modifier = sheetModifier.navigationBarsPadding()
-                ) {
-                    // Drag handle + Header share vertical swipe-to-dismiss cleanly without conflicting with list scroll
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .draggable(
-                                orientation = Orientation.Vertical,
-                                state = rememberDraggableState { delta ->
-                                    val next = (dragOffsetPx.value + delta).coerceAtLeast(0f)
-                                    scope.launch { dragOffsetPx.snapTo(next) }
-                                },
-                                onDragStopped = { velocity ->
-                                    if (dragOffsetPx.value >= dismissDragThresholdPx || velocity > 900f) {
-                                        onDismiss()
-                                    } else {
-                                        scope.launch {
-                                            if (reduceMotion) dragOffsetPx.snapTo(0f)
-                                            else dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 400f))
-                                        }
-                                    }
-                                }
-                            )
-                    ) {
-                        // Single drag handle: 36x4dp with 12dp top padding, cleanly inside the single 1dp border
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isDark) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.20f))
-                            )
-                        }
-
-                        SelectModelHeader(
-                            modelCount = availableModels.size,
-                            isRefreshing = isRefreshing,
-                            canEditGroups = groups.size > 1,
-                            editing = editing,
-                            accent = MaterialTheme.colorScheme.primary,
-                            onToggleEdit = { editing = !editing },
-                            onRefresh = onRefresh
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Display setting ("Shown in chat" + full-width 40dp spring segmented control) OR Edit banner
-                    when {
-                        editing -> EditGroupsBanner(
-                            accent = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        ) { editing = false }
-                        groups.any { it.fiveHour != null } -> PillWindowRow(
-                            selected = pillWindow,
-                            accent = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            onSelect = { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    if (availableModels.isEmpty()) {
-                        NoModelsCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                        Spacer(Modifier.height(16.dp))
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false),
-                            contentPadding = PaddingValues(bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            var runningCardIndex = 0
-                            sections.forEach { section ->
-                                val accent = section.group?.let(::agyGroupColor) ?: DesignPalette.ElectricBlue
-                                item(key = "h_${section.group?.id ?: "_none"}") {
-                                    QuotaGroupHeader(
-                                        title = section.group?.title ?: L.common.models,
-                                        accent = accent,
-                                        count = section.families.size,
-                                        windows = section.group?.headerWindows.orEmpty(),
-                                        titleHorizontalPadding = 20.dp,
-                                        quotaRowHorizontalPadding = 16.dp,
-                                        modifier = Modifier.animateItem(
-                                            placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
-                                        )
-                                    )
-                                }
-                                itemsIndexed(section.families, key = { _, fam -> "m_${fam.baseId}" }) { _, family ->
-                                    val idx = runningCardIndex++
-                                    val key = AgyQuotaGroups.modelKey(family.variants.first().model)
-                                    AgyModelCard(
-                                        family = family,
-                                        selectedModelId = selectedModelId,
-                                        currentLevel = currentLevel,
-                                        accent = accent,
-                                        editing = editing,
-                                        staggerIndex = idx,
-                                        groupControl = if (editing) {
-                                            {
-                                                GroupMoveButton(
-                                                    current = section.group,
-                                                    automatic = AgyQuotaGroups.autoGroup(family.variants.first().model, groups),
-                                                    isMoved = overrides[key] != null && groups.any { it.id == overrides[key] },
-                                                    groups = groups,
-                                                    accent = accent,
-                                                    onPick = { ModelGroupPrefs.setGroup(QuotaAgent.AGY, key, it) }
-                                                )
-                                            }
-                                        } else null,
-                                        onSelect = { id ->
-                                            onSelectModel(id)
-                                            onDismiss()
-                                        },
-                                        modifier = Modifier
-                                            .padding(horizontal = 20.dp)
-                                            .animateItem(
-                                                placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
-                                            )
-                                    )
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            val next = (dragOffsetPx.value + delta).coerceAtLeast(0f)
+                            scope.launch { dragOffsetPx.snapTo(next) }
+                        },
+                        onDragStarted = { isDraggingHandle = true },
+                        onDragStopped = { velocity ->
+                            isDraggingHandle = false
+                            if (dragOffsetPx.value >= dismissDragThresholdPx || velocity > 900f) {
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    if (reduceMotion) dragOffsetPx.snapTo(0f)
+                                    else dragOffsetPx.animateTo(0f, MotionTokens.DetentSpring)
                                 }
                             }
+                        }
+                    )
+            ) {
+                // Single drag handle: 36x4dp with 12dp top padding, morphs subtly while dragged
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .graphicsLayer {
+                                scaleX = handleScaleX
+                                alpha = if (isDark) handleAlpha else if (isDraggingHandle) 0.36f else 0.20f
+                            }
+                            .clip(CircleShape)
+                            .background(if (isDark) Color.White else Color.Black)
+                    )
+                }
+
+                SelectModelHeader(
+                    modelCount = availableModels.size,
+                    isRefreshing = isRefreshing,
+                    canEditGroups = groups.size > 1,
+                    editing = editing,
+                    accent = MaterialTheme.colorScheme.primary,
+                    onToggleEdit = { editing = !editing },
+                    onRefresh = onRefresh
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Smooth cross-transition between "Shown in chat" and Edit Groups banner
+            AnimatedContent(
+                targetState = editing,
+                transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                label = "sheet_header_banner_swap"
+            ) { isEditing ->
+                if (isEditing) {
+                    EditGroupsBanner(
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    ) { editing = false }
+                } else if (groups.any { it.fiveHour != null }) {
+                    PillWindowRow(
+                        selected = pillWindow,
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        onSelect = { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
+                    )
+                } else {
+                    Spacer(Modifier.height(0.dp))
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            if (availableModels.isEmpty()) {
+                NoModelsCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                Spacer(Modifier.height(16.dp))
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    var runningCardIndex = 0
+                    sections.forEachIndexed { sectionIndex, section ->
+                        val accent = section.group?.let(::agyGroupColor) ?: DesignPalette.ElectricBlue
+                        item(key = "h_${section.group?.id ?: "_none"}") {
+                            QuotaGroupHeader(
+                                title = section.group?.title ?: L.common.models,
+                                accent = accent,
+                                count = section.families.size,
+                                windows = section.group?.headerWindows.orEmpty(),
+                                titleHorizontalPadding = 20.dp,
+                                quotaRowHorizontalPadding = 20.dp,
+                                modifier = Modifier
+                                    .staggeredEntrance(index = sectionIndex, maxStagger = 4, offsetDp = 8.dp)
+                                    .animateItem(
+                                        placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                    )
+                            )
+                        }
+                        itemsIndexed(section.families, key = { _, fam -> "m_${fam.baseId}" }) { _, family ->
+                            val idx = runningCardIndex++
+                            val key = AgyQuotaGroups.modelKey(family.variants.first().model)
+                            AgyModelCard(
+                                family = family,
+                                selectedModelId = selectedModelId,
+                                currentLevel = currentLevel,
+                                accent = accent,
+                                editing = editing,
+                                staggerIndex = idx,
+                                groupControl = if (editing) {
+                                    {
+                                        GroupMoveButton(
+                                            current = section.group,
+                                            automatic = AgyQuotaGroups.autoGroup(family.variants.first().model, groups),
+                                            isMoved = overrides[key] != null && groups.any { it.id == overrides[key] },
+                                            groups = groups,
+                                            accent = accent,
+                                            onPick = { ModelGroupPrefs.setGroup(QuotaAgent.AGY, key, it) }
+                                        )
+                                    }
+                                } else null,
+                                onSelect = { id ->
+                                    onSelectModel(id)
+                                    onDismiss()
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .animateItem(
+                                        placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                    )
+                            )
                         }
                     }
                 }
@@ -432,10 +497,18 @@ private fun SelectModelHeader(
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Rocket icon in 40dp tinted circle
+        // Rocket icon in 40dp tinted circle with subtle pulse when refreshing
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .breathePulse(
+                    enabled = isRefreshing,
+                    minAlpha = 0.78f,
+                    maxAlpha = 1f,
+                    minScale = 0.96f,
+                    maxScale = 1.05f,
+                    durationMs = 900
+                )
                 .clip(CircleShape)
                 .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
                 .border(1.dp, accent.copy(alpha = 0.28f), CircleShape),
@@ -460,13 +533,19 @@ private fun SelectModelHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() }
             )
-            Text(
-                text = subtitle,
-                fontSize = 13.sp,
-                color = mutedInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedContent(
+                targetState = subtitle,
+                transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                label = "select_model_subtitle"
+            ) { text ->
+                Text(
+                    text = text,
+                    fontSize = 13.sp,
+                    color = mutedInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         if (canEditGroups) {
@@ -479,7 +558,7 @@ private fun SelectModelHeader(
             inf.animateFloat(
                 initialValue = 0f,
                 targetValue = 360f,
-                animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart),
+                animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Restart),
                 label = "select_model_refresh_angle"
             ).value
         } else 0f
@@ -501,7 +580,7 @@ private fun SelectModelHeader(
                 tint = accent,
                 modifier = Modifier
                     .size(20.dp)
-                    .rotate(angle)
+                    .graphicsLayer { rotationZ = angle }
             )
         }
     }
@@ -573,7 +652,7 @@ private fun NoModelsCard(modifier: Modifier = Modifier) {
 
 /**
  * Flagship glass model card:
- * - Active card: 1.5dp accent border, soft blue glow, and "Active" check badge.
+ * - Active card: crisp 1.5dp accent border, clean inner specular glass highlight (zero shadow bleed), and "Active" badge.
  * - Inactive card: hairline neutral border, press-scale 0.98 with haptic tick.
  * - Thinking levels rendered as selectable compact chips, highlighting the current level.
  */
@@ -593,60 +672,28 @@ private fun AgyModelCard(
     val isDark = isAppInDarkTheme()
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
     val highlightedVariant = active ?: variantWithLevel(variants, currentLevel)
 
-    var appeared by remember { mutableStateOf(reduceMotion) }
-    LaunchedEffect(reduceMotion) {
-        if (reduceMotion) {
-            appeared = true
-        } else {
-            delay(staggerIndex.coerceAtMost(8) * 30L)
-            appeared = true
-        }
-    }
-    val itemAlpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(190)),
-        label = "model_card_alpha"
-    )
-    val startOffsetPx = with(density) { 14.dp.toPx() }
-    val itemOffsetY by animateFloatAsState(
-        targetValue = if (appeared) 0f else startOffsetPx,
-        animationSpec = MotionTokens.spec(reduceMotion, spring(dampingRatio = 0.8f, stiffness = 400f)),
-        label = "model_card_offset"
-    )
-
     val cardShape = RoundedCornerShape(16.dp)
     val borderColor by animateColorAsState(
-        targetValue = if (isActive) accent
+        targetValue = if (isActive) accent.copy(alpha = 0.85f)
         else if (isDark) Color.White.copy(alpha = 0.09f)
         else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-        animationSpec = MotionTokens.spec(reduceMotion, tween(200)),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(200, easing = MotionTokens.EaseOut)),
         label = "model_card_border"
     )
     val baseFill = if (isDark) CardGlassFill else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
     val cardColor by animateColorAsState(
         targetValue = if (isActive) accent.copy(alpha = if (isDark) 0.16f else 0.10f) else baseFill,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(200)),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(200, easing = MotionTokens.EaseOut)),
         label = "model_card_fill"
     )
     val primaryInk = if (isDark) TextPrimaryDark else MaterialTheme.colorScheme.onSurface
     val mutedInk = if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
-
-    val glowModifier = if (isActive) {
-        Modifier.shadow(
-            elevation = 10.dp,
-            shape = cardShape,
-            clip = false,
-            ambientColor = accent.copy(alpha = 0.50f),
-            spotColor = accent.copy(alpha = 0.50f)
-        )
-    } else Modifier
 
     Surface(
         onClick = {
@@ -660,17 +707,14 @@ private fun AgyModelCard(
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                alpha = itemAlpha
-                translationY = itemOffsetY
-            }
-            .then(glowModifier)
+            .staggeredEntrance(index = staggerIndex, maxStagger = 8, offsetDp = 12.dp, stepDelayMs = 26L)
             .pressScale(interaction, enabled = !editing, pressedScale = 0.98f)
             .semantics { this.selected = isActive }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .glassSpecularEdge(cornerRadius = 16.dp, accent = accent, isActive = isActive, isDark = isDark)
                 .defaultMinSize(minHeight = 48.dp)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
@@ -696,9 +740,15 @@ private fun AgyModelCard(
                         )
                     }
                 }
-                if (isActive && !editing) {
-                    Spacer(Modifier.width(10.dp))
-                    ActiveModelBadge(accent)
+                AnimatedVisibility(
+                    visible = isActive && !editing,
+                    enter = MotionTokens.badgePopEnter(reduceMotion),
+                    exit = MotionTokens.badgePopExit(reduceMotion)
+                ) {
+                    Row {
+                        Spacer(Modifier.width(10.dp))
+                        ActiveModelBadge(accent)
+                    }
                 }
             }
 
@@ -743,31 +793,51 @@ private fun ThinkingTierChip(
     onClick: () -> Unit
 ) {
     val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val interaction = remember { MutableInteractionSource() }
     val highlight = isSelected && (isCardActive || isDark)
-    val bg = when {
+    val targetBg = when {
         isSelected && isCardActive -> accent.copy(alpha = 0.24f)
         isSelected -> accent.copy(alpha = if (isDark) 0.15f else 0.12f)
         else -> if (isDark) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
     }
-    val stroke = when {
+    val targetStroke = when {
         isSelected && isCardActive -> accent.copy(alpha = 0.65f)
         isSelected -> accent.copy(alpha = 0.38f)
         else -> if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
     }
-    val ink = when {
+    val targetInk = when {
         highlight && isCardActive -> if (isDark) Color(0xFFF8FAFC) else accent
         isSelected -> accent
         else -> if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+        label = "tier_chip_bg"
+    )
+    val stroke by animateColorAsState(
+        targetValue = targetStroke,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+        label = "tier_chip_stroke"
+    )
+    val ink by animateColorAsState(
+        targetValue = targetInk,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+        label = "tier_chip_ink"
+    )
+
     Surface(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interaction,
         shape = RoundedCornerShape(8.dp),
         color = bg,
         border = BorderStroke(1.dp, stroke),
         modifier = Modifier
             .defaultMinSize(minHeight = 32.dp)
+            .pressScale(interaction, enabled = enabled, pressedScale = 0.94f)
             .semantics { selected = isSelected }
     ) {
         Box(

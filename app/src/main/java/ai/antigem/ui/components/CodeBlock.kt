@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -407,6 +410,22 @@ fun CodeBlock(
 
             // Copy pill affordance with comfortable target and haptic confirmation
             val copyInteraction = remember { MutableInteractionSource() }
+            val reduceMotion = rememberReduceMotion()
+            val copyBg by animateColorAsState(
+                targetValue = if (isCopied) QuotaGreen.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f),
+                animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+                label = "code_copy_bg"
+            )
+            val copyBorder by animateColorAsState(
+                targetValue = if (isCopied) QuotaGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = DesignGlass.EdgeLightAlpha),
+                animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+                label = "code_copy_border"
+            )
+            val copyInk by animateColorAsState(
+                targetValue = if (isCopied) QuotaGreen else AppColors.codeText.copy(alpha = 0.88f),
+                animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
+                label = "code_copy_ink"
+            )
             Surface(
                 onClick = {
                     if (SafeClipboard.copy(context, "Copied Code", code)) {
@@ -417,11 +436,8 @@ fun CodeBlock(
                 },
                 interactionSource = copyInteraction,
                 shape = DesignRadii.pillShape,
-                color = if (isCopied) QuotaGreen.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f),
-                border = BorderStroke(
-                    1.dp,
-                    if (isCopied) QuotaGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
-                ),
+                color = copyBg,
+                border = BorderStroke(1.dp, copyBorder),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 32.dp)
                     .pressScale(copyInteraction)
@@ -431,17 +447,23 @@ fun CodeBlock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isCopied) Icons.Default.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = if (isCopied) L.common.copied else L.components.codeBlock.copyCode,
-                        tint = if (isCopied) QuotaGreen else AppColors.codeText.copy(alpha = 0.88f),
-                        modifier = Modifier.size(13.dp)
-                    )
+                    AnimatedContent(
+                        targetState = isCopied,
+                        transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                        label = "code_copy_icon"
+                    ) { copiedState ->
+                        Icon(
+                            imageVector = if (copiedState) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = if (copiedState) L.common.copied else L.components.codeBlock.copyCode,
+                            tint = copyInk,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                     Text(
                         text = if (isCopied) L.common.copied else L.common.copy,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isCopied) QuotaGreen else AppColors.codeText.copy(alpha = 0.88f),
+                        color = copyInk,
                         maxLines = 1
                     )
                 }
