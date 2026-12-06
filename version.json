@@ -1,11 +1,9 @@
 {
-  "version_code": 163,
-  "version_name": "2.1.4",
+  "version_code": 164,
+  "version_name": "2.1.5",
   "min_supported_version_code": 2,
   "changelog": [
-    "Rebuilt Select model bottom sheet in-window with 32dp Haze backdrop blur, 40% dark scrim, and single 1dp glass border to eliminate bleed-through and double-border artifacts",
-    "Redesigned quota header as equal-width 5h/7d progress cards with animated color thresholds and full-width spring-animated segmented selector",
-    "Added staggered spring motion, clickable thinking level chips, haptic card press feedback, and Compose previews with Reduce Motion support"
+    "Fixed ART VerifyError (invalid arg count 0 in invoke-direct/range) in ChatScreenKt.ChatScreen by extracting ChatSettingsOverlay, ChatDialogsHost, and ChatUiModalState to reduce lambda capture count well below the 255 DEX limit"
   ],
   "is_critical": false
 }
