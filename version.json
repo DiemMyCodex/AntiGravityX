@@ -1,12 +1,11 @@
 {
-  "version_code": 162,
-  "version_name": "2.1.3",
+  "version_code": 163,
+  "version_name": "2.1.4",
   "min_supported_version_code": 2,
   "changelog": [
-    "Introduced centralized DesignTokens system and Flagship Deep Navy palette with electric blue accent and cool slate inline code chips",
-    "Unified frosted dark glass across input bar, bottom sheets, drawer, pages switcher, and floating controls with 32dp blur and blue/purple radial backdrop glows",
-    "Redesigned Add to Chat as a compact 2x2 grid, TokenUsageTelemetryPill as a clean FlowRow chip set, and upgraded CodeBlock headers with pill copy buttons",
-    "Added scroll-aware auto-tuck for the floating Pages pill, drawer swipe-to-pin gestures, live Pages switcher refresh, empty states, and system Reduce Motion support"
+    "Rebuilt Select model bottom sheet in-window with 32dp Haze backdrop blur, 40% dark scrim, and single 1dp glass border to eliminate bleed-through and double-border artifacts",
+    "Redesigned quota header as equal-width 5h/7d progress cards with animated color thresholds and full-width spring-animated segmented selector",
+    "Added staggered spring motion, clickable thinking level chips, haptic card press feedback, and Compose previews with Reduce Motion support"
   ],
   "is_critical": false
 }
