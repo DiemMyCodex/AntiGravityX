@@ -1,23 +1,32 @@
 package ai.antigem.ui.models
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,146 +53,368 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaPillWindow
 import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.domain.model.quotaPercentText
-import ai.antigem.theme.DesignGlass
-import ai.antigem.theme.GlassLevel
+import ai.antigem.i18n.L
+import ai.antigem.theme.DesignPalette
 import ai.antigem.theme.QuotaAmber
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.QuotaRed
-import ai.antigem.theme.SoftGlass
 import ai.antigem.theme.isAppInDarkTheme
-import ai.antigem.ui.agents.SegmentedSelector
 import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
 import ai.antigem.ui.components.rememberReduceMotion
-import ai.antigem.i18n.L
 
-/** Green / amber / red by the share left. */
+private val QuotaCardBgDark = Color(0xFF1A2233).copy(alpha = 0.68f)
+private val QuotaCardBorderDark = Color.White.copy(alpha = 0.10f)
+private val SegmentTrackDark = Color(0xFF0E131D)
+
+/** Green (> 50%) / Amber (20-50%) / Red (< 20%) by quota remaining. */
 fun quotaLeftColor(remaining: Float): Color = when {
-    remaining > 0.5f -> QuotaGreen
-    remaining > 0.2f -> QuotaAmber
+    remaining > 0.50f -> QuotaGreen
+    remaining >= 0.20f -> QuotaAmber
     else -> QuotaRed
 }
 
-/** "5h ▬▬▬▭ 85% · 2h 4m": a limit's share left as a small meter. */
+/**
+ * Compact equal-width quota card: window label, animated percent, thin progress bar, and reset countdown.
+ */
 @Composable
 fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
     val isDark = isAppInDarkTheme()
     val reduceMotion = rememberReduceMotion()
-    val pctText = quotaPercentText(window.remaining, window.oneDecimal)
+    val targetRemaining = window.remaining.coerceIn(0f, 1f)
+    val animatedRemaining by animateFloatAsState(
+        targetValue = targetRemaining,
+        animationSpec = MotionTokens.spec(
+            reduceMotion,
+            spring(dampingRatio = 0.85f, stiffness = 360f)
+        ),
+        label = "quota_meter_value"
+    )
     val color by animateColorAsState(
-        targetValue = quotaLeftColor(window.remaining),
+        targetValue = quotaLeftColor(targetRemaining),
         animationSpec = MotionTokens.spec(reduceMotion, tween(240)),
         label = "quota_meter_color"
     )
-    val fill by animateFloatAsState(
-        targetValue = window.remaining.coerceIn(0f, 1f),
-        animationSpec = MotionTokens.spec(reduceMotion, MotionTokens.ChipSpring),
-        label = "quota_meter"
-    )
+    val pctText = quotaPercentText(animatedRemaining, window.oneDecimal)
     val time = formatCleanCountdown(window.resetIso, window.countdown)
-    val muted = MaterialTheme.colorScheme.onSurface
+    val primaryInk = if (isDark) Color(0xFFF1F5F9) else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.SUBTLE, liveBlur = true),
-        border = BorderStroke(DesignGlass.BorderWidth, SoftGlass.borderBrush(isDark, level = GlassLevel.SUBTLE))
+        shape = RoundedCornerShape(14.dp),
+        color = if (isDark) QuotaCardBgDark else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        border = BorderStroke(
+            1.dp,
+            if (isDark) QuotaCardBorderDark else MaterialTheme.colorScheme.outline.copy(alpha = 0.20f)
+        )
     ) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(window.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = muted.copy(alpha = 0.85f))
-            Spacer(Modifier.width(6.dp))
-            Box(Modifier.width(42.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(muted.copy(alpha = 0.12f))) {
-                Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = window.label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryInk,
+                    maxLines = 1
+                )
+                Text(
+                    text = pctText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = color,
+                    maxLines = 1
+                )
             }
-            Spacer(Modifier.width(6.dp))
-            Text(pctText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isDark) Color.White.copy(alpha = 0.10f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedRemaining)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(color)
+                )
+            }
+
             if (time.isNotBlank()) {
-                Text(" \u00B7 $time", fontSize = 11.sp, color = muted.copy(alpha = 0.58f), maxLines = 1)
+                Text(
+                    text = time,
+                    fontSize = 11.sp,
+                    color = mutedInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
-/** Section header of a quota group: accent dot, name, model count, then its limits. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Section header of a quota group: colored dot + small-caps title + model count,
+ * followed by two equal-width quota cards (`weight(1f)` each, `8.dp` gap, no right clipping).
+ */
 @Composable
 fun QuotaGroupHeader(
     title: String,
     accent: Color,
     count: Int,
     windows: List<QuotaWindowUi>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    titleHorizontalPadding: Dp = 0.dp,
+    quotaRowHorizontalPadding: Dp = 0.dp
 ) {
-    Column(modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+    val isDark = isAppInDarkTheme()
+    val mutedInk = if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = titleHorizontalPadding),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
             Spacer(Modifier.width(8.dp))
             Text(
-                title.uppercase(),
-                fontSize = 11.sp,
+                text = title.uppercase(),
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                letterSpacing = 0.9.sp,
+                color = mutedInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { heading() }
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() }
             )
+            Spacer(Modifier.width(8.dp))
             Text(
-                if (count == 1) "1 model" else L.models.quotaGroupUi.countModels(count),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                text = if (count == 1) "1 model" else L.models.quotaGroupUi.countModels(count),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = mutedInk.copy(alpha = 0.85f),
+                maxLines = 1
             )
         }
         if (windows.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                windows.forEach { QuotaMeter(it) }
+            Spacer(Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = quotaRowHorizontalPadding),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                windows.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { w ->
+                            QuotaMeter(window = w, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** "Shown in chat [5h | 7d]": which limit the model pill in the chat shows. */
+/**
+ * Display setting: "Shown in chat" label + 12sp muted helper text on top,
+ * and full-width 40dp sliding spring segmented control (`5h` | `7d`) directly below.
+ */
 @Composable
-fun PillWindowRow(selected: QuotaPillWindow, accent: Color, modifier: Modifier = Modifier, onSelect: (QuotaPillWindow) -> Unit) {
-    Row(modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(L.models.quotaGroupUi.shownInChat, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+fun PillWindowRow(
+    selected: QuotaPillWindow,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onSelect: (QuotaPillWindow) -> Unit
+) {
+    val isDark = isAppInDarkTheme()
+    val primaryInk = if (isDark) Color(0xFFF1F5F9) else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                L.models.quotaGroupUi.shareLeftNextToTheModel,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                text = L.models.quotaGroupUi.shownInChat,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = primaryInk
+            )
+            Text(
+                text = L.models.quotaGroupUi.shareLeftNextToTheModel,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = mutedInk
             )
         }
-        Spacer(Modifier.width(12.dp))
-        SegmentedSelector(
-            options = listOf(QuotaPillWindow.FIVE_HOUR to "5h", QuotaPillWindow.WEEKLY to "7d"),
+        SlidingWindowSegmentedControl(
             selected = selected,
             accent = accent,
-            onSelect = onSelect,
-            modifier = Modifier.width(108.dp)
+            onSelect = onSelect
         )
     }
 }
 
-/** Header button that turns group editing on and off. */
+@Composable
+private fun SlidingWindowSegmentedControl(
+    selected: QuotaPillWindow,
+    accent: Color,
+    onSelect: (QuotaPillWindow) -> Unit
+) {
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    val options = remember { listOf(QuotaPillWindow.FIVE_HOUR to "5h", QuotaPillWindow.WEEKLY to "7d") }
+    val selectedIndex = if (selected == QuotaPillWindow.FIVE_HOUR) 0 else 1
+    val shape = RoundedCornerShape(12.dp)
+    val thumbShape = RoundedCornerShape(9.dp)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(shape)
+            .background(if (isDark) SegmentTrackDark else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .border(
+                1.dp,
+                if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
+                shape
+            )
+            .padding(3.dp)
+            .selectableGroup()
+    ) {
+        val segmentWidth = (maxWidth / options.size).coerceAtLeast(0.dp)
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = MotionTokens.spec(
+                reduceMotion,
+                spring(dampingRatio = 0.8f, stiffness = 400f)
+            ),
+            label = "window_segment_slide"
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(thumbShape)
+                .background(accent.copy(alpha = if (isDark) 0.24f else 0.16f))
+                .border(1.dp, accent.copy(alpha = 0.55f), thumbShape)
+        )
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(thumbShape)
+                        .semantics { this.selected = isSelected }
+                        .clickable(role = Role.Tab) {
+                            if (value != selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(value)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            if (isDark) Color(0xFFF8FAFC) else accent
+                        } else {
+                            if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Header button that turns group editing on and off (48dp touch target). */
 @Composable
 fun EditGroupsAction(editing: Boolean, accent: Color, onToggle: () -> Unit) {
-    val bg by animateColorAsState(if (editing) accent.copy(alpha = 0.16f) else Color.Transparent, label = "edit_groups_bg")
-    IconButton(onClick = onToggle, modifier = Modifier.size(38.dp)) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (editing) accent.copy(alpha = 0.18f) else Color.Transparent,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(180)),
+        label = "edit_groups_bg"
+    )
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onToggle()
+        },
+        interactionSource = interaction,
+        modifier = Modifier
+            .size(48.dp)
+            .pressScale(interaction)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(bg),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
-                if (editing) Icons.Filled.Check else Icons.Outlined.Edit,
+                imageVector = if (editing) Icons.Filled.Check else Icons.Outlined.Edit,
                 contentDescription = if (editing) L.models.quotaGroupUi.doneEditingGroups else L.models.quotaGroupUi.editQuotaGroups,
                 tint = accent,
                 modifier = Modifier.size(18.dp)
@@ -192,33 +423,50 @@ fun EditGroupsAction(editing: Boolean, accent: Color, onToggle: () -> Unit) {
     }
 }
 
-/** Shown while editing groups, in place of the "Shown in chat" row. */
+/** Shown while editing groups, in place of the "Shown in chat" section. */
 @Composable
 fun EditGroupsBanner(accent: Color, modifier: Modifier = Modifier, onDone: () -> Unit) {
+    val isDark = isAppInDarkTheme()
+    val primaryInk = if (isDark) Color(0xFFF1F5F9) else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
-        modifier = modifier.fillMaxWidth().padding(top = 10.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = accent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.3f))
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
     ) {
-        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Tune, null, tint = accent, modifier = Modifier.size(18.dp))
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Tune, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(L.models.quotaGroupUi.editQuotaGroups, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Text(
-                    L.models.quotaGroupUi.pickWhichLimitEachModelCounts,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    text = L.models.quotaGroupUi.editQuotaGroups,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryInk
+                )
+                Text(
+                    text = L.models.quotaGroupUi.pickWhichLimitEachModelCounts,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = mutedInk
                 )
             }
-            TextButton(onClick = onDone) { Text(L.common.done, color = accent, fontWeight = FontWeight.SemiBold) }
+            TextButton(
+                onClick = onDone,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text(L.common.done, color = accent, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
 
-/** "⇄ Gemini 4 Argon ▾": moves a model to another quota group, or back to the automatic one. */
+/** Moves a model to another quota group, or back to the automatic one. */
 @Composable
 fun GroupMoveButton(
     current: QuotaGroup?,
@@ -233,16 +481,32 @@ fun GroupMoveButton(
     Box {
         Surface(
             onClick = { open = true },
-            shape = RoundedCornerShape(8.dp),
-            color = accent.copy(alpha = 0.1f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+            shape = RoundedCornerShape(10.dp),
+            color = accent.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.32f)),
+            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
         ) {
-            Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.SwapHoriz, null, tint = accent, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(current?.title ?: L.models.quotaGroupUi.noGroup, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
-                if (isMoved) Text("  · moved", fontSize = 10.5.sp, color = muted.copy(alpha = 0.5f))
-                Icon(Icons.Filled.ArrowDropDown, null, tint = accent, modifier = Modifier.size(18.dp))
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = current?.title ?: L.models.quotaGroupUi.noGroup,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    maxLines = 1
+                )
+                if (isMoved) {
+                    Text(
+                        text = " \u00B7 moved",
+                        fontSize = 11.sp,
+                        color = muted.copy(alpha = 0.55f)
+                    )
+                }
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -255,7 +519,6 @@ fun GroupMoveButton(
                 },
                 leadingIcon = { CheckSlot(!isMoved, accent) },
                 onClick = { open = false; onPick(null) },
-                // the check mark is only visual: TalkBack says "Selected" / "Not selected"
                 modifier = Modifier.semantics { selected = !isMoved }
             )
             HorizontalDivider(color = muted.copy(alpha = 0.08f))
@@ -264,7 +527,7 @@ fun GroupMoveButton(
                     text = {
                         Column {
                             Text(g.title, fontSize = 14.sp)
-                            val limits = g.headerWindows.joinToString(" · ") { "${it.label} ${quotaPercentText(it.remaining, it.oneDecimal)}" }
+                            val limits = g.headerWindows.joinToString(" \u00B7 ") { "${it.label} ${quotaPercentText(it.remaining, it.oneDecimal)}" }
                             if (limits.isNotBlank()) Text(limits, fontSize = 11.5.sp, color = muted.copy(alpha = 0.55f))
                         }
                     },
@@ -280,19 +543,24 @@ fun GroupMoveButton(
 @Composable
 private fun CheckSlot(on: Boolean, accent: Color) {
     Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-        if (on) Icon(Icons.Filled.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+        if (on) Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
     }
 }
 
-/** "✓ Active" badge on the selected model. */
+/** Check badge on the currently active model card. */
 @Composable
 fun ActiveModelBadge(accent: Color) {
     Row(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 3.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .semantics { contentDescription = L.common.active },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Filled.Check, null, tint = accent, modifier = Modifier.size(12.dp))
-        Spacer(Modifier.width(3.dp))
-        Text(L.common.active, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = accent)
+        Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(L.common.active, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent)
     }
 }

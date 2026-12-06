@@ -16,6 +16,8 @@ import ai.antigem.ui.components.FloatingSwitcherVisibilityController
 import ai.antigem.ui.components.MotionTokens
 import ai.antigem.ui.components.pressScale
 import ai.antigem.ui.components.rememberReduceMotion
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -1795,6 +1797,12 @@ fun ChatScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val chatBackdrop = rememberLiquidGlassBackdropState()
+    val chatHazeState = rememberHazeState()
+    val showAgyModelSelector = showModelSelector &&
+        !isClaudeChat &&
+        !isCodexChat &&
+        !ai.antigem.ui.local.isLocalChatOnScreen() &&
+        !isOpenCodeChat
 
     CompositionLocalProvider(
         LocalFileLinkHandler provides fileLinkHandler,
@@ -1806,8 +1814,10 @@ fun ChatScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                // while the artifacts panel or fullscreen floating terminal is open over it, keep TalkBack & D-pad focus out of the chat behind it
-                modifier = Modifier.hiddenWhileOffscreen(!showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow)),
+                // while the artifacts panel, fullscreen terminal, or in-window model sheet is open, blur source stays live & a11y focus hides
+                modifier = Modifier
+                    .hazeSource(state = chatHazeState)
+                    .hiddenWhileOffscreen(!showArtifactsDrawer && !showAgyModelSelector && !(showLocalTerminalDialog && isInFloatingWindow)),
         drawerContent = {
             ChatHistoryDrawer(
                 conversations = conversations,
@@ -3849,17 +3859,6 @@ fun ChatScreen(
             viewModel.openCodeBackend,
             onOpenSettings = { openCodeSettingsPage = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
-    } else if (showModelSelector) {
-        ModelSelectorBottomSheet(
-            selectedModelId = selectedModelId,
-            availableModels = enabledModels,
-            quotas = quotas,
-            quotaSummary = quotaSummary,
-            isRefreshing = isRefreshingModels,
-            onRefresh = { viewModel.refreshQuotas(force = true, showToastFeedback = true) },
-            onSelectModel = { modelId -> viewModel.selectModel(modelId) },
-            onDismiss = { showModelSelector = false }
-        )
     }
 
     // Thinking Selector Bottom Sheet
@@ -4753,6 +4752,26 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    // In-window Frosted Glass Model Selector Bottom Sheet (renders above chat & drawer with Haze 32dp backdrop blur)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(99990f)
+    ) {
+        ModelSelectorBottomSheet(
+            selectedModelId = selectedModelId,
+            availableModels = enabledModels,
+            quotas = quotas,
+            quotaSummary = quotaSummary,
+            isRefreshing = isRefreshingModels,
+            onRefresh = { viewModel.refreshQuotas(force = true, showToastFeedback = true) },
+            onSelectModel = { modelId -> viewModel.selectModel(modelId) },
+            onDismiss = { showModelSelector = false },
+            visible = showAgyModelSelector,
+            hazeState = chatHazeState
+        )
     }
 
     // Bottom-Level Floating Toast Banner (Renders above all drawers, sidebar, dialogs, and scaffolds)

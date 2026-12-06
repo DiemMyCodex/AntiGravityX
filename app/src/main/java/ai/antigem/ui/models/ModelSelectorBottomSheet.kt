@@ -1,53 +1,69 @@
 package ai.antigem.ui.models
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import ai.antigem.theme.DesignGlass
-import ai.antigem.theme.DesignRadii
-import ai.antigem.theme.DesignSpacing
-import ai.antigem.theme.FrostedDragHandle
-import ai.antigem.theme.GlassLevel
-import ai.antigem.theme.SoftGlass
-import ai.antigem.theme.isAppInDarkTheme
-import ai.antigem.theme.softGlass
-import ai.antigem.ui.components.MotionTokens
-import ai.antigem.ui.components.pressScale
-import ai.antigem.ui.components.rememberReduceMotion
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,40 +72,73 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AgyQuotaGroups
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.ModelGroupPrefs
 import ai.antigem.domain.model.ModelQuota
+import ai.antigem.domain.model.ModelQuotaGroup
 import ai.antigem.domain.model.QuotaAgent
 import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaSummaryResponse
+import ai.antigem.domain.model.QuotaWindowInfo
+import ai.antigem.i18n.L
+import ai.antigem.theme.DesignPalette
+import ai.antigem.theme.GeminiTheme
 import ai.antigem.theme.QuotaAmber
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.theme.QuotaRed
-import ai.antigem.ui.agents.AgentSheetHeader
+import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.components.AgyAccent
 import ai.antigem.ui.components.ClaudeAccent
-import kotlin.math.roundToInt
+import ai.antigem.ui.components.MotionTokens
+import ai.antigem.ui.components.pressScale
+import ai.antigem.ui.components.rememberReduceMotion
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import ai.antigem.i18n.L
+import kotlin.math.roundToInt
+
+private val SheetCornerRadius = 28.dp
+private val SheetShape = RoundedCornerShape(topStart = SheetCornerRadius, topEnd = SheetCornerRadius)
+private val SheetGlassTint = Color(0xFF141820).copy(alpha = 0.70f)
+private val SheetFallbackSurface = Color(0xFF0F1522).copy(alpha = 0.92f)
+private val SheetBorderColor = Color.White.copy(alpha = 0.10f)
+private val CardGlassFill = Color(0xFF1A2233).copy(alpha = 0.64f)
+private val ScrimColor = Color.Black.copy(alpha = 0.40f)
+private val TextPrimaryDark = Color(0xFFF1F5F9)
+private val TextMutedDark = Color(0xFF94A3B8)
 
 /**
- * Antigravity's model picker, laid out like Claude Code's and OpenCode's: one section per quota group with its
- * 5h / 7d share left on top, then its models, each with a Low / Medium / High selector. The pencil turns on group
- * editing, where any model can be moved to another group (kept on this device, wins over the automatic match).
+ * In-window frosted glass modal bottom sheet for Antigravity model selection.
+ * Uses Haze 32dp backdrop blur when mounted over [hazeState], falling back to solid `#0F1522` at 92% alpha
+ * when blur is unavailable (e.g., previews or pre-API 31).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelSelectorBottomSheet(
     selectedModelId: String,
@@ -99,19 +148,28 @@ fun ModelSelectorBottomSheet(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     onSelectModel: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    visible: Boolean = true,
+    hazeState: HazeState? = null
 ) {
     val context = LocalContext.current
-    remember { ModelGroupPrefs.init(context) }
+    val inPreview = LocalInspectionMode.current
+    remember(inPreview) {
+        if (!inPreview) runCatching { ModelGroupPrefs.init(context) }
+        true
+    }
     val overrides by ModelGroupPrefs.overrides(QuotaAgent.AGY).collectAsState()
     val pillWindow by ModelGroupPrefs.pillWindow(QuotaAgent.AGY).collectAsState()
     var editing by remember { mutableStateOf(false) }
 
     val groups = remember(quotaSummary) { AgyQuotaGroups.groups(quotaSummary) }
     val families = remember(availableModels) { groupModelsByBaseName(availableModels) }
-    // the open chat's thinking level ("high"): picking another model keeps it when that model has it
-    val currentLevel = remember(availableModels, selectedModelId) {
-        availableModels.firstOrNull { it.id == selectedModelId }?.let { m -> m.levelKey.ifBlank { m.tier.orEmpty() } }.orEmpty()
+    val currentLevel by remember(availableModels, selectedModelId) {
+        derivedStateOf {
+            availableModels.firstOrNull { it.id == selectedModelId }
+                ?.let { m -> m.levelKey.ifBlank { m.tier.orEmpty() } }
+                .orEmpty()
+        }
     }
     val sections = remember(groups, families, overrides) {
         if (groups.isEmpty()) {
@@ -122,153 +180,404 @@ fun ModelSelectorBottomSheet(
                 listOfNotNull(byGroup[null]?.let { AgySection(null, it) })
         }
     }
-    // the status bar's height, read once: it does not change while the sheet moves
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // opens at half height like the Claude Code picker; swipe up (or scroll the list) for the full list.
-    // Full height while TalkBack is on (a half-open sheet needs a two-finger drag there).
-    val sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack()
-    val scope = rememberCoroutineScope()
-    val isDark = isAppInDarkTheme()
+
     val reduceMotion = rememberReduceMotion()
-    val sheetAccent = MaterialTheme.colorScheme.primary
+    val isDark = isAppInDarkTheme()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragOffsetPx = remember { Animatable(0f) }
+    val dismissDragThresholdPx = with(density) { 112.dp.toPx() }
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = SoftGlass.sheetContainerColor(MaterialTheme.colorScheme.surface, isDark),
-        tonalElevation = 0.dp,
-        dragHandle = { FrostedDragHandle() },
-        shape = DesignRadii.sheetShape,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
-    ) {
-      BackHandler(enabled = sheetState.currentValue == SheetValue.Expanded) {
-          scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
-      }
-      BoxWithConstraints(
-          Modifier
-              .fillMaxWidth()
-              .softGlass(
-                  shape = DesignRadii.sheetShape,
-                  baseColor = DesignGlass.TintDark,
-                  isDark = isDark,
-                  level = GlassLevel.SUBTLE,
-                  borderWidth = DesignGlass.BorderWidth,
-                  liveBlur = true
-              )
-      ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .heightIn(max = (maxHeight - statusBarTop).coerceAtLeast(0.dp))
-                .padding(horizontal = DesignSpacing.xl)
-                .padding(bottom = DesignSpacing.lg)
-                .navigationBarsPadding()
+    LaunchedEffect(visible) {
+        if (visible) {
+            dragOffsetPx.snapTo(0f)
+        } else {
+            editing = false
+        }
+    }
+
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 40% black scrim behind sheet
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(220)),
+            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(180))
         ) {
-            AgentSheetHeader(
-                AgentKind.AGY,
-                title = L.common.selectModel,
-                detail = if (availableModels.isNotEmpty()) "${availableModels.size} models" else L.models.modelSelectorBottom.noModelsLoaded,
-                refreshing = isRefreshing,
-                onRefresh = onRefresh,
-                actions = if (groups.size > 1) ({ EditGroupsAction(editing, sheetAccent) { editing = !editing } }) else null
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ScrimColor)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { onDismiss() })
+                    }
+                    .semantics { contentDescription = L.common.close }
             )
-            when {
-                editing -> EditGroupsBanner(sheetAccent) { editing = false }
-                groups.any { it.fiveHour != null } ->
-                    PillWindowRow(pillWindow, sheetAccent) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
-            }
+        }
 
-            if (availableModels.isEmpty()) {
-                NoModelsCard()
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f, fill = false),
-                    contentPadding = PaddingValues(bottom = DesignSpacing.sm)
-                ) {
-                    sections.forEach { section ->
-                        val accent = section.group?.let(::agyGroupColor) ?: sheetAccent
-                        item(key = "h_${section.group?.id ?: "_none"}") {
-                            QuotaGroupHeader(
-                                title = section.group?.title ?: L.common.models,
-                                accent = accent,
-                                count = section.families.size,
-                                windows = section.group?.headerWindows.orEmpty(),
-                                modifier = Modifier.animateItem(
-                                    placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+        // Animated bottom sheet entering & exiting with spring(0.8, 400)
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (reduceMotion) fadeIn(snap()) else slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
+            ) + fadeIn(tween(180)),
+            exit = if (reduceMotion) fadeOut(snap()) else slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
+            ) + fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, dragOffsetPx.value.roundToInt()) }
+            ) {
+                val sheetMaxHeight = (maxHeight - statusBarTop).coerceAtLeast(320.dp)
+                val sheetModifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = sheetMaxHeight)
+                    .clip(SheetShape)
+                    .then(
+                        if (hazeState != null && !inPreview) {
+                            Modifier.hazeEffect(
+                                state = hazeState,
+                                style = HazeStyle(
+                                    backgroundColor = Color(0xFF0F1522),
+                                    tints = listOf(HazeTint(if (isDark) SheetGlassTint else Color.White.copy(alpha = 0.82f))),
+                                    fallbackTint = HazeTint(if (isDark) SheetFallbackSurface else Color.White.copy(alpha = 0.94f)),
+                                    blurRadius = 32.dp,
+                                    noiseFactor = 0f
                                 )
                             )
+                        } else {
+                            Modifier.background(if (isDark) SheetFallbackSurface else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
                         }
-                        items(section.families, key = { "m_${it.baseId}" }) { family ->
-                            val key = AgyQuotaGroups.modelKey(family.variants.first().model)
-                            AgyModelCard(
-                                family = family,
-                                selectedModelId = selectedModelId,
-                                currentLevel = currentLevel,
-                                accent = accent,
-                                editing = editing,
-                                groupControl = if (editing) {
-                                    {
-                                        GroupMoveButton(
-                                            current = section.group,
-                                            automatic = AgyQuotaGroups.autoGroup(family.variants.first().model, groups),
-                                            isMoved = overrides[key] != null && groups.any { it.id == overrides[key] },
-                                            groups = groups,
-                                            accent = accent,
-                                            onPick = { ModelGroupPrefs.setGroup(QuotaAgent.AGY, key, it) }
-                                        )
-                                    }
-                                } else null,
-                                onSelect = { id ->
-                                    onSelectModel(id)
-                                    onDismiss()
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isDark) SheetBorderColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                        shape = SheetShape
+                    )
+                    // Consume background taps so clicks inside sheet do not dismiss it
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+
+                Column(
+                    modifier = sheetModifier.navigationBarsPadding()
+                ) {
+                    // Drag handle + Header share vertical swipe-to-dismiss cleanly without conflicting with list scroll
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = rememberDraggableState { delta ->
+                                    val next = (dragOffsetPx.value + delta).coerceAtLeast(0f)
+                                    scope.launch { dragOffsetPx.snapTo(next) }
                                 },
-                                modifier = Modifier
-                                    .padding(vertical = DesignSpacing.xs)
-                                    .animateItem(
-                                        placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
-                                    )
+                                onDragStopped = { velocity ->
+                                    if (dragOffsetPx.value >= dismissDragThresholdPx || velocity > 900f) {
+                                        onDismiss()
+                                    } else {
+                                        scope.launch {
+                                            if (reduceMotion) dragOffsetPx.snapTo(0f)
+                                            else dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 400f))
+                                        }
+                                    }
+                                }
                             )
+                    ) {
+                        // Single drag handle: 36x4dp with 12dp top padding, cleanly inside the single 1dp border
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.20f))
+                            )
+                        }
+
+                        SelectModelHeader(
+                            modelCount = availableModels.size,
+                            isRefreshing = isRefreshing,
+                            canEditGroups = groups.size > 1,
+                            editing = editing,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onToggleEdit = { editing = !editing },
+                            onRefresh = onRefresh
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    // Display setting ("Shown in chat" + full-width 40dp spring segmented control) OR Edit banner
+                    when {
+                        editing -> EditGroupsBanner(
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        ) { editing = false }
+                        groups.any { it.fiveHour != null } -> PillWindowRow(
+                            selected = pillWindow,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            onSelect = { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    if (availableModels.isEmpty()) {
+                        NoModelsCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                        Spacer(Modifier.height(16.dp))
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            var runningCardIndex = 0
+                            sections.forEach { section ->
+                                val accent = section.group?.let(::agyGroupColor) ?: DesignPalette.ElectricBlue
+                                item(key = "h_${section.group?.id ?: "_none"}") {
+                                    QuotaGroupHeader(
+                                        title = section.group?.title ?: L.common.models,
+                                        accent = accent,
+                                        count = section.families.size,
+                                        windows = section.group?.headerWindows.orEmpty(),
+                                        titleHorizontalPadding = 20.dp,
+                                        quotaRowHorizontalPadding = 16.dp,
+                                        modifier = Modifier.animateItem(
+                                            placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                        )
+                                    )
+                                }
+                                itemsIndexed(section.families, key = { _, fam -> "m_${fam.baseId}" }) { _, family ->
+                                    val idx = runningCardIndex++
+                                    val key = AgyQuotaGroups.modelKey(family.variants.first().model)
+                                    AgyModelCard(
+                                        family = family,
+                                        selectedModelId = selectedModelId,
+                                        currentLevel = currentLevel,
+                                        accent = accent,
+                                        editing = editing,
+                                        staggerIndex = idx,
+                                        groupControl = if (editing) {
+                                            {
+                                                GroupMoveButton(
+                                                    current = section.group,
+                                                    automatic = AgyQuotaGroups.autoGroup(family.variants.first().model, groups),
+                                                    isMoved = overrides[key] != null && groups.any { it.id == overrides[key] },
+                                                    groups = groups,
+                                                    accent = accent,
+                                                    onPick = { ModelGroupPrefs.setGroup(QuotaAgent.AGY, key, it) }
+                                                )
+                                            }
+                                        } else null,
+                                        onSelect = { id ->
+                                            onSelectModel(id)
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier
+                                            .padding(horizontal = 20.dp)
+                                            .animateItem(
+                                                placementSpec = if (reduceMotion) null else MotionTokens.PlacementSpring
+                                            )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-      }
+    }
+}
+
+@Composable
+private fun SelectModelHeader(
+    modelCount: Int,
+    isRefreshing: Boolean,
+    canEditGroups: Boolean,
+    editing: Boolean,
+    accent: Color,
+    onToggleEdit: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val isDark = isAppInDarkTheme()
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    val primaryInk = if (isDark) TextPrimaryDark else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
+    val subtitle = if (modelCount > 0) {
+        "Antigravity \u00B7 " + if (modelCount == 1) "1 model" else "$modelCount models"
+    } else {
+        "Antigravity \u00B7 ${L.models.modelSelectorBottom.noModelsLoaded}"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Rocket icon in 40dp tinted circle
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                .border(1.dp, accent.copy(alpha = 0.28f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.RocketLaunch,
+                contentDescription = L.common.selectModel,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = L.common.selectModel,
+                style = MaterialTheme.typography.titleLarge,
+                color = primaryInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                color = mutedInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (canEditGroups) {
+            EditGroupsAction(editing = editing, accent = accent, onToggle = onToggleEdit)
+        }
+
+        val refreshInteraction = remember { MutableInteractionSource() }
+        val angle = if (isRefreshing && !reduceMotion) {
+            val inf = rememberInfiniteTransition(label = "select_model_refresh")
+            inf.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart),
+                label = "select_model_refresh_angle"
+            ).value
+        } else 0f
+
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onRefresh()
+            },
+            enabled = !isRefreshing,
+            interactionSource = refreshInteraction,
+            modifier = Modifier
+                .size(48.dp)
+                .pressScale(refreshInteraction, enabled = !isRefreshing)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = L.common.refresh,
+                tint = accent,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(angle)
+            )
+        }
     }
 }
 
 private data class AgySection(val group: QuotaGroup?, val families: List<SubGroupedModel>)
 
 private fun agyGroupColor(g: QuotaGroup): Color = when {
-    g.id == "argon" || g.title.contains("argon", ignoreCase = true) -> Color(0xFF9B6BDF)
+    g.id == "argon" || g.title.contains("argon", ignoreCase = true) -> Color(0xFF818CF8)
     g.id == "claude_gpt" || g.title.contains("claude", ignoreCase = true) || g.title.contains("gpt", ignoreCase = true) -> ClaudeAccent
-    g.id == "gemini" || g.title.contains("gemini", ignoreCase = true) -> AgyAccent
-    else -> Color(0xFF14B8A6)
+    g.id == "gemini" || g.title.contains("gemini", ignoreCase = true) -> DesignPalette.ElectricBlue
+    else -> AgyAccent
 }
 
 @Composable
-private fun NoModelsCard() {
+private fun NoModelsCard(modifier: Modifier = Modifier) {
+    val isDark = isAppInDarkTheme()
+    val primaryInk = if (isDark) TextPrimaryDark else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
-        modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
+        shape = RoundedCornerShape(16.dp),
+        color = if (isDark) CardGlassFill else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(
+            1.dp,
+            if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.20f)
+        ),
+        modifier = modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(18.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(L.models.modelSelectorBottom.noModelsLoaded2, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Spacer(Modifier.height(2.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.RocketLaunch,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
-                L.models.modelSelectorBottom.connectYourGoogleAccountInSettings,
-                fontSize = 12.sp,
+                text = L.models.modelSelectorBottom.noModelsLoaded2,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.5.sp,
+                color = primaryInk,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = L.models.modelSelectorBottom.connectYourGoogleAccountInSettings,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
                 textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                color = mutedInk
             )
         }
     }
 }
 
 /**
- * One model as a card, styled like the Claude Code picker's rows. Its thinking levels are listed; the level itself is
- * picked with the chat's Thinking chip.
+ * Flagship glass model card:
+ * - Active card: 1.5dp accent border, soft blue glow, and "Active" check badge.
+ * - Inactive card: hairline neutral border, press-scale 0.98 with haptic tick.
+ * - Thinking levels rendered as selectable compact chips, highlighting the current level.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgyModelCard(
     family: SubGroupedModel,
@@ -276,6 +585,7 @@ private fun AgyModelCard(
     currentLevel: String,
     accent: Color,
     editing: Boolean,
+    staggerIndex: Int,
     groupControl: (@Composable () -> Unit)?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -283,23 +593,61 @@ private fun AgyModelCard(
     val isDark = isAppInDarkTheme()
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
+    val highlightedVariant = active ?: variantWithLevel(variants, currentLevel)
+
+    var appeared by remember { mutableStateOf(reduceMotion) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            appeared = true
+        } else {
+            delay(staggerIndex.coerceAtMost(8) * 30L)
+            appeared = true
+        }
+    }
+    val itemAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = MotionTokens.spec(reduceMotion, tween(190)),
+        label = "model_card_alpha"
+    )
+    val startOffsetPx = with(density) { 14.dp.toPx() }
+    val itemOffsetY by animateFloatAsState(
+        targetValue = if (appeared) 0f else startOffsetPx,
+        animationSpec = MotionTokens.spec(reduceMotion, spring(dampingRatio = 0.8f, stiffness = 400f)),
+        label = "model_card_offset"
+    )
+
+    val cardShape = RoundedCornerShape(16.dp)
     val borderColor by animateColorAsState(
-        targetValue = if (isActive) accent.copy(alpha = 0.72f)
-        else if (isDark) Color.White.copy(alpha = DesignGlass.EdgeLightAlpha)
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-        animationSpec = MotionTokens.spec(reduceMotion, tween(220)),
+        targetValue = if (isActive) accent
+        else if (isDark) Color.White.copy(alpha = 0.09f)
+        else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(200)),
         label = "model_card_border"
     )
-    val baseFill = SoftGlass.containerColor(MaterialTheme.colorScheme.surface, isDark, GlassLevel.CARD, liveBlur = true)
+    val baseFill = if (isDark) CardGlassFill else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
     val cardColor by animateColorAsState(
         targetValue = if (isActive) accent.copy(alpha = if (isDark) 0.16f else 0.10f) else baseFill,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(220)),
+        animationSpec = MotionTokens.spec(reduceMotion, tween(200)),
         label = "model_card_fill"
     )
+    val primaryInk = if (isDark) TextPrimaryDark else MaterialTheme.colorScheme.onSurface
+    val mutedInk = if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
+
+    val glowModifier = if (isActive) {
+        Modifier.shadow(
+            elevation = 10.dp,
+            shape = cardShape,
+            clip = false,
+            ambientColor = accent.copy(alpha = 0.50f),
+            spotColor = accent.copy(alpha = 0.50f)
+        )
+    } else Modifier
+
     Surface(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -307,56 +655,132 @@ private fun AgyModelCard(
         },
         interactionSource = interaction,
         enabled = !editing,
-        shape = DesignRadii.cardShape,
+        shape = cardShape,
         color = cardColor,
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
-        // TalkBack: "Selected" / "Not selected"
         modifier = modifier
             .fillMaxWidth()
-            .pressScale(interaction, enabled = !editing)
+            .graphicsLayer {
+                alpha = itemAlpha
+                translationY = itemOffsetY
+            }
+            .then(glowModifier)
+            .pressScale(interaction, enabled = !editing, pressedScale = 0.98f)
             .semantics { this.selected = isActive }
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        family.baseName,
-                        fontSize = 14.sp,
+                        text = family.baseName,
+                        fontSize = 15.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = primaryInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (family.description.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            family.description,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            text = family.description,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            color = mutedInk,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 if (isActive && !editing) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     ActiveModelBadge(accent)
                 }
             }
+
             if (variants.size > 1) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    L.models.modelSelectorBottom.thinkingLevelsLevels(variants.joinToString(" · ") { levelName(it) }),
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    variants.forEach { variant ->
+                        val chipSelected = variant.model.id == highlightedVariant?.model?.id
+                        ThinkingTierChip(
+                            label = levelName(variant),
+                            isSelected = chipSelected,
+                            isCardActive = isActive,
+                            accent = accent,
+                            enabled = !editing,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(variant.model.id)
+                            }
+                        )
+                    }
+                }
             }
+
             if (groupControl != null) {
                 Spacer(Modifier.height(10.dp))
                 groupControl()
             }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingTierChip(
+    label: String,
+    isSelected: Boolean,
+    isCardActive: Boolean,
+    accent: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val isDark = isAppInDarkTheme()
+    val highlight = isSelected && (isCardActive || isDark)
+    val bg = when {
+        isSelected && isCardActive -> accent.copy(alpha = 0.24f)
+        isSelected -> accent.copy(alpha = if (isDark) 0.15f else 0.12f)
+        else -> if (isDark) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+    }
+    val stroke = when {
+        isSelected && isCardActive -> accent.copy(alpha = 0.65f)
+        isSelected -> accent.copy(alpha = 0.38f)
+        else -> if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+    }
+    val ink = when {
+        highlight && isCardActive -> if (isDark) Color(0xFFF8FAFC) else accent
+        isSelected -> accent
+        else -> if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(1.dp, stroke),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 32.dp)
+            .semantics { selected = isSelected }
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                color = ink,
+                maxLines = 1
+            )
         }
     }
 }
@@ -431,7 +855,7 @@ private fun groupModelsByBaseName(models: List<AiModel>): List<SubGroupedModel> 
 }
 
 /**
- * Helpers to format clean, modern quota lines like "5h · 15% · 2h 4m" and "Weekly · 85% · 3d 21h".
+ * Formats countdown strings such as "5h · 15% · 2h 4m" cleanly.
  */
 fun formatCleanCountdown(isoString: String?, rawCountdown: String? = null): String {
     if (!isoString.isNullOrBlank()) {
@@ -474,9 +898,9 @@ fun buildQuotaSummaryLine(
     val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
     val time = formatCleanCountdown(resetTime, rawCountdown)
     return if (time.isNotBlank()) {
-        "$windowLabel · $pct% · $time"
+        "$windowLabel \u00B7 $pct% \u00B7 $time"
     } else {
-        "$windowLabel · $pct%"
+        "$windowLabel \u00B7 $pct%"
     }
 }
 
@@ -515,6 +939,158 @@ fun QuotaBadgeChip(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 letterSpacing = 0.1.sp
+            )
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------
+// Compose Previews (light data, empty list, 4 models grouped, and low quota red state)
+// ----------------------------------------------------------------------------------------------------
+
+private fun previewModelsFour(): List<AiModel> = listOf(
+    AiModel(
+        id = "gemini-pro-low",
+        displayName = "Gemini 2.5 Pro",
+        baseName = "Gemini 2.5 Pro",
+        description = "Flagship reasoning across code, images, and long context.",
+        tier = "Low",
+        levelKey = "low"
+    ),
+    AiModel(
+        id = "gemini-pro-medium",
+        displayName = "Gemini 2.5 Pro",
+        baseName = "Gemini 2.5 Pro",
+        description = "Flagship reasoning across code, images, and long context.",
+        tier = "Medium",
+        levelKey = "medium",
+        isDefault = true
+    ),
+    AiModel(
+        id = "gemini-pro-high",
+        displayName = "Gemini 2.5 Pro",
+        baseName = "Gemini 2.5 Pro",
+        description = "Flagship reasoning across code, images, and long context.",
+        tier = "High",
+        levelKey = "high"
+    ),
+    AiModel(
+        id = "gemini-pro-xhigh",
+        displayName = "Gemini 2.5 Pro",
+        baseName = "Gemini 2.5 Pro",
+        description = "Flagship reasoning across code, images, and long context.",
+        tier = "Extra High",
+        levelKey = "xhigh"
+    ),
+    AiModel(
+        id = "gemini-flash",
+        displayName = "Gemini 2.5 Flash",
+        baseName = "Gemini 2.5 Flash",
+        description = "Low-latency fast coding assistant.",
+        family = ModelFamily.GEMINI
+    ),
+    AiModel(
+        id = "claude-sonnet-4",
+        displayName = "Claude Sonnet 4",
+        baseName = "Claude Sonnet 4",
+        description = "Balanced coding & agentic execution.",
+        family = ModelFamily.CLAUDE
+    ),
+    AiModel(
+        id = "claude-opus-4",
+        displayName = "Claude Opus 4",
+        baseName = "Claude Opus 4",
+        description = "Deep architectural analysis.",
+        family = ModelFamily.CLAUDE
+    )
+)
+
+private fun previewQuotaSummary(fiveHourLeft: Float, weeklyLeft: Float): QuotaSummaryResponse = QuotaSummaryResponse(
+    groups = listOf(
+        ModelQuotaGroup(
+            groupId = "gemini",
+            groupName = "Gemini Models",
+            description = "Gemini 2.5 Pro, Gemini 2.5 Flash",
+            fiveHour = QuotaWindowInfo(window = "5h", remainingFraction = fiveHourLeft, countdown = "2h 14m"),
+            weekly = QuotaWindowInfo(window = "7d", remainingFraction = weeklyLeft, countdown = "4d 8h")
+        ),
+        ModelQuotaGroup(
+            groupId = "claude_gpt",
+            groupName = "Claude & GPT",
+            description = "Claude Sonnet 4, Claude Opus 4",
+            fiveHour = QuotaWindowInfo(window = "5h", remainingFraction = (fiveHourLeft + 0.1f).coerceAtMost(1f), countdown = "3h 40m"),
+            weekly = QuotaWindowInfo(window = "7d", remainingFraction = (weeklyLeft + 0.15f).coerceAtMost(1f), countdown = "5d 12h")
+        )
+    )
+)
+
+@Preview(name = "Select Model - Light Data", showBackground = true, heightDp = 640)
+@Composable
+private fun SelectModelSheetLightDataPreview() {
+    GeminiTheme(darkTheme = false) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFFE2E8F0))) {
+            ModelSelectorBottomSheet(
+                selectedModelId = "gemini-pro-high",
+                availableModels = previewModelsFour().take(5),
+                quotas = emptyList(),
+                quotaSummary = QuotaSummaryResponse(
+                    groups = listOf(previewQuotaSummary(0.84f, 0.68f).groups.first())
+                ),
+                onSelectModel = {},
+                onDismiss = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Select Model - Empty List", showBackground = true, heightDp = 520)
+@Composable
+private fun SelectModelSheetEmptyPreview() {
+    GeminiTheme(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0F1A))) {
+            ModelSelectorBottomSheet(
+                selectedModelId = "",
+                availableModels = emptyList(),
+                quotas = emptyList(),
+                quotaSummary = null,
+                onSelectModel = {},
+                onDismiss = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Select Model - 4 Models Grouped", showBackground = true, heightDp = 760)
+@Composable
+private fun SelectModelSheetFourModelsPreview() {
+    GeminiTheme(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0F1A))) {
+            ModelSelectorBottomSheet(
+                selectedModelId = "gemini-pro-high",
+                availableModels = previewModelsFour(),
+                quotas = emptyList(),
+                quotaSummary = previewQuotaSummary(0.76f, 0.42f),
+                onSelectModel = {},
+                onDismiss = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Select Model - Low Quota Red State", showBackground = true, heightDp = 680)
+@Composable
+private fun SelectModelSheetLowQuotaRedPreview() {
+    GeminiTheme(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0F1A))) {
+            ModelSelectorBottomSheet(
+                selectedModelId = "gemini-pro-medium",
+                availableModels = previewModelsFour().take(5),
+                quotas = emptyList(),
+                quotaSummary = QuotaSummaryResponse(
+                    groups = listOf(previewQuotaSummary(0.11f, 0.18f).groups.first())
+                ),
+                onSelectModel = {},
+                onDismiss = {}
             )
         }
     }
