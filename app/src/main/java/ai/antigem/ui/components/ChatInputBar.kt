@@ -674,10 +674,10 @@ fun ChatInputBar(
         )
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        // see-through over the theme's wallpaper (TEST, see ThemeExtras); the input card below stays solid
-        color = ai.antigem.theme.chatPartBackground()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(ai.antigem.theme.chatPartBackground())
     ) {
         Column(
             modifier = Modifier

@@ -58,7 +58,20 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-
 
+      - name: Restore adaptive launcher icons cache
+        id: icon-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/res/mipmap-mdpi/*.png
+            app/src/main/res/mipmap-hdpi/*.png
+            app/src/main/res/mipmap-xhdpi/*.png
+            app/src/main/res/mipmap-xxhdpi/*.png
+            app/src/main/res/mipmap-xxxhdpi/*.png
+          key: agx-icons-${{ hashFiles('assets/icon/antigravity-icon.svg', 'scripts/gen-launcher-icons.mjs') }}
+
       - name: Ensure adaptive launcher icons
+        if: steps.icon-cache.outputs.cache-hit != 'true'
         run: |
           if ! node scripts/gen-launcher-icons.mjs --check; then
             if ! command -v rsvg-convert >/dev/null 2>&1; then
@@ -76,8 +89,10 @@ jobs:
       - name: Accept Android SDK licenses
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
-          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          if [ ! -d "${SDK_ROOT}/licenses" ]; then
+            SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+            yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -88,7 +103,8 @@ jobs:
           path: |
             app/build
             termux-am-build/build
-          key: agx-build-rel-${{ runner.os }}-${{ hashFiles('**/*.kt', '**/*.kts', '**/*.proto', 'version.json') }}
+            .gradle/configuration-cache
+          key: agx-build-rel-${{ runner.os }}-${{ hashFiles('**/*.kt', '**/*.kts', '**/*.proto', 'gradle.properties', 'version.json') }}
           restore-keys: |
             agx-build-rel-${{ runner.os }}-
 
@@ -119,7 +135,7 @@ jobs:
           fi
           VERSION_NAME=$(python3 scripts/release_version.py name version.json)
           ./gradlew :app:assembleRelease -Pabi=arm64 -Pnetcap=bundle ${FAST_FLAG} \
-            --parallel --build-cache --no-scan --stacktrace
+            --parallel --build-cache --configuration-cache --no-scan --console=plain --stacktrace
           cp app/build/outputs/apk/release/antiGravityX-release.apk "output/AntiGravityX-v${VERSION_NAME}.apk"
 
       - name: Upload Release APK

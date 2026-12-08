@@ -1,12 +1,11 @@
 {
-  "version_code": 166,
-  "version_name": "2.2.0",
+  "version_code": 167,
+  "version_name": "2.2.1",
   "min_supported_version_code": 2,
   "changelog": [
-    "Added Antigravity 2.0 Cosmic theme (antigravity_cosmic) as dark default with nebula bloom and GPU starfield drift",
-    "Added Antigravity 2.0 welcome screen with vector A-Mark, quick prompt starters, and Companions status badge",
-    "Added ComposerCompanionsBar with 4-pet tower stacking physics, sleep particles, and Pets settings toggle",
-    "Added luminous EffortIntensitySlider inside Model Selector with live effort badges on model pill and cards"
+    "Added touch grab, shake-to-dizzy, gravity fling, wall bounce, and drop-to-stack physics for Composer Companions",
+    "Removed redundant thinking-tier chip row inside model cards (replaced with compact live effort badge synced to EffortIntensitySlider)",
+    "Optimized Gradle JVM/Kotlin daemon throughput and CI icon/configuration caching for faster APK builds"
   ],
   "is_critical": false
 }

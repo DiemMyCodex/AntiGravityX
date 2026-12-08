@@ -765,37 +765,42 @@ private fun AgyModelCard(
                         )
                     }
                 }
-                AnimatedVisibility(
-                    visible = isActive && !editing,
-                    enter = MotionTokens.badgePopEnter(reduceMotion),
-                    exit = MotionTokens.badgePopExit(reduceMotion)
+                val activeEffortLabel = highlightedVariant?.let { levelName(it) }.orEmpty()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row {
-                        Spacer(Modifier.width(10.dp))
-                        ActiveModelBadge(accent)
+                    if (variants.size > 1 && activeEffortLabel.isNotBlank() && !editing) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isActive) accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                    else Color.White.copy(alpha = if (isDark) 0.06f else 0.08f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isActive) accent.copy(alpha = 0.45f)
+                                    else Color.White.copy(alpha = if (isDark) 0.10f else 0.14f),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = activeEffortLabel,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isActive) accent else mutedInk,
+                                maxLines = 1
+                            )
+                        }
                     }
-                }
-            }
-
-            if (variants.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    variants.forEach { variant ->
-                        val chipSelected = variant.model.id == highlightedVariant?.model?.id
-                        ThinkingTierChip(
-                            label = levelName(variant),
-                            isSelected = chipSelected,
-                            isCardActive = isActive,
-                            accent = accent,
-                            enabled = !editing,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(variant.model.id)
-                            }
-                        )
+                    AnimatedVisibility(
+                        visible = isActive && !editing,
+                        enter = MotionTokens.badgePopEnter(reduceMotion),
+                        exit = MotionTokens.badgePopExit(reduceMotion)
+                    ) {
+                        ActiveModelBadge(accent)
                     }
                 }
             }
@@ -804,78 +809,6 @@ private fun AgyModelCard(
                 Spacer(Modifier.height(10.dp))
                 groupControl()
             }
-        }
-    }
-}
-
-@Composable
-private fun ThinkingTierChip(
-    label: String,
-    isSelected: Boolean,
-    isCardActive: Boolean,
-    accent: Color,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val isDark = isAppInDarkTheme()
-    val reduceMotion = rememberReduceMotion()
-    val interaction = remember { MutableInteractionSource() }
-    val highlight = isSelected && (isCardActive || isDark)
-    val targetBg = when {
-        isSelected && isCardActive -> accent.copy(alpha = 0.24f)
-        isSelected -> accent.copy(alpha = if (isDark) 0.15f else 0.12f)
-        else -> if (isDark) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-    }
-    val targetStroke = when {
-        isSelected && isCardActive -> accent.copy(alpha = 0.65f)
-        isSelected -> accent.copy(alpha = 0.38f)
-        else -> if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
-    }
-    val targetInk = when {
-        highlight && isCardActive -> if (isDark) Color(0xFFF8FAFC) else accent
-        isSelected -> accent
-        else -> if (isDark) TextMutedDark else MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val bg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
-        label = "tier_chip_bg"
-    )
-    val stroke by animateColorAsState(
-        targetValue = targetStroke,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
-        label = "tier_chip_stroke"
-    )
-    val ink by animateColorAsState(
-        targetValue = targetInk,
-        animationSpec = MotionTokens.spec(reduceMotion, tween(170, easing = MotionTokens.EaseOut)),
-        label = "tier_chip_ink"
-    )
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-        border = BorderStroke(1.dp, stroke),
-        modifier = Modifier
-            .defaultMinSize(minHeight = 32.dp)
-            .pressScale(interaction, enabled = enabled, pressedScale = 0.94f)
-            .semantics { selected = isSelected }
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                fontSize = 11.5.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                color = ink,
-                maxLines = 1
-            )
         }
     }
 }
