@@ -1,5 +1,11 @@
 package ai.antigem.theme
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -118,6 +124,7 @@ object ThemeExtras {
 /** The drawn wallpaper of the theme [id], or null when it has none. */
 private fun artOf(id: String): (DrawScope.() -> Unit)? = when (id) {
     // dark worlds
+    "antigravity_cosmic" -> DrawScope::antigravityCosmic
     "starry_night" -> DrawScope::starryNight
     "nebula" -> DrawScope::nebula
     "moonlit_lake" -> DrawScope::moonlitLake
@@ -213,7 +220,21 @@ private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Fl
     val screen = if (!screenSized) null else with(density) {
         IntSize(config.screenWidthDp.dp.roundToPx(), config.screenHeightDp.dp.roundToPx())
     }
-    return remember(theme.id, theme.wallpaper, mode, image, fade, base, screen) {
+    val isCosmicDrift = theme.id == "antigravity_cosmic" || theme.wallpaper == "${AppTheme.WALLPAPER_ART}antigravity_cosmic"
+    val reduceMotion = ai.antigem.ui.components.rememberReduceMotion()
+    val cosmicDriftPhase = if (isCosmicDrift && !screenSized && !reduceMotion) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "cosmic_star_drift")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(durationMillis = 26000, easing = androidx.compose.animation.core.LinearEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+            ),
+            label = "cosmic_phase"
+        )
+    } else null
+    return remember(theme.id, theme.wallpaper, mode, image, fade, base, screen, cosmicDriftPhase != null) {
         Modifier.drawWithCache {
             val layer = obtainGraphicsLayer()
             // rendered once into its own buffer and reused while nothing here changes
@@ -230,7 +251,29 @@ private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Fl
                     if (fade > 0f) drawRect(base.copy(alpha = fade))
                 }
             }
-            onDrawBehind { drawLayer(layer) }
+            val driftRnd = if (cosmicDriftPhase != null) java.util.Random(4099) else null
+            val driftCount = if (cosmicDriftPhase != null) 38 else 0
+            val driftX = FloatArray(driftCount) { driftRnd!!.nextFloat() }
+            val driftY = FloatArray(driftCount) { driftRnd!!.nextFloat() }
+            val driftSpeed = FloatArray(driftCount) { 0.4f + driftRnd!!.nextFloat() * 0.9f }
+            val driftSize = FloatArray(driftCount) { (0.65f + driftRnd!!.nextFloat() * 1.1f).dp.toPx() }
+            val driftPhase = FloatArray(driftCount) { driftRnd!!.nextFloat() * 6.28318f }
+            onDrawBehind {
+                drawLayer(layer)
+                if (cosmicDriftPhase != null) {
+                    val p = cosmicDriftPhase.value
+                    for (i in 0 until driftCount) {
+                        val yFrac = (driftY[i] - p * driftSpeed[i] + 2f) % 1f
+                        val xFrac = (driftX[i] + sin((p * 6.28318f + driftPhase[i]).toDouble()).toFloat() * 0.012f + 1f) % 1f
+                        val twinkle = 0.25f + 0.55f * (0.5f + 0.5f * sin((p * 12.56636f + driftPhase[i]).toDouble()).toFloat())
+                        drawCircle(
+                            color = if (i % 3 == 0) Color(0xFFC4B5FD).copy(alpha = twinkle * 0.65f) else Color.White.copy(alpha = twinkle * 0.55f),
+                            radius = driftSize[i],
+                            center = Offset(xFrac * size.width, yFrac * size.height)
+                        )
+                    }
+                }
+            }
         }
     }
 }

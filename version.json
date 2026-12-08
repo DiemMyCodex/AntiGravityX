@@ -1,11 +1,12 @@
 {
-  "version_code": 165,
-  "version_name": "2.1.6",
+  "version_code": 166,
+  "version_name": "2.2.0",
   "min_supported_version_code": 2,
   "changelog": [
-    "Fixed rectangular shadow bleed on translucent active model cards in Select Model sheet (replaced hardware RenderNode shadow with GPU specular edge catch)",
-    "Aligned quota card horizontal margins (20dp) with model cards and segmented control",
-    "Added 120fps GPU-only motion tokens & specular glass effects across Model Selector, Quota Meters, Chat Input Bar, Message Actions, Code Blocks, Thinking Accordion, Jump FAB, Toast Banner, and Floating Switcher"
+    "Added Antigravity 2.0 Cosmic theme (antigravity_cosmic) as dark default with nebula bloom and GPU starfield drift",
+    "Added Antigravity 2.0 welcome screen with vector A-Mark, quick prompt starters, and Companions status badge",
+    "Added ComposerCompanionsBar with 4-pet tower stacking physics, sleep particles, and Pets settings toggle",
+    "Added luminous EffortIntensitySlider inside Model Selector with live effort badges on model pill and cards"
   ],
   "is_critical": false
 }

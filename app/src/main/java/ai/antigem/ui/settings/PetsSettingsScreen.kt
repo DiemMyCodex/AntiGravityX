@@ -241,6 +241,12 @@ fun PetsSettingsScreen(onEditPet: (PetKind) -> Unit) {
                 RowDivider()
                 SwitchRow(L.pets.settings.haptics, null, s.haptics) { v -> update { it.copy(haptics = v) } }
                 RowDivider()
+                SwitchRow(
+                    "Composer companions",
+                    "Show a stacking crew of pixel companions perched on the chat input bar",
+                    s.dockCompanions
+                ) { v -> update { it.copy(dockCompanions = v) } }
+                RowDivider()
                 SwitchRow(L.pets.settings.hideKeyboard, L.pets.settings.hideKeyboardSub, s.hideWithKeyboard) { v -> update { it.copy(hideWithKeyboard = v) } }
             }
         }

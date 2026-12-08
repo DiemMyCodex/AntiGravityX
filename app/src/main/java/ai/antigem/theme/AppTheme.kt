@@ -321,7 +321,7 @@ object ThemeTokens {
 /** The themes that come with the app. */
 object BuiltInThemes {
     const val LIGHT_DEFAULT = "antigem_light"
-    const val DARK_DEFAULT = "flagship_navy"
+    const val DARK_DEFAULT = "antigravity_cosmic"
     /** The original AntiGem dark look (no longer the default; the id stays so a saved choice still finds it). */
     private const val ANTIGEM_DARK = "antigem_dark"
 
@@ -401,6 +401,82 @@ object BuiltInThemes {
             "ansi_11" to 0xFFFDD072, "ansi_12" to 0xFF89BCFD, "ansi_13" to 0xFFCFA4FF, "ansi_14" to 0xFF79DFCF, "ansi_15" to 0xFFD6DBF5
         )
     )
+
+    private fun antigravityCosmic(): AppTheme {
+        val m = mutableMapOf(
+            "background" to 0xFF09090F,
+            "surface" to 0xFF10111A,
+            "card" to 0xFF151622,
+            "surface_variant" to 0xFF1C1E2E,
+            "on_background" to 0xFFF4F5FA,
+            "on_surface" to 0xFFF4F5FA,
+            "on_surface_variant" to 0xFFA2A6BE,
+            "text_secondary" to 0xFF9498B2,
+            "primary" to 0xFF8B7BFF,
+            "on_primary" to 0xFFFFFFFF,
+            "primary_container" to 0xFF282356,
+            "on_primary_container" to 0xFFE5E1FF,
+            "secondary" to 0xFF6D5AE6,
+            "on_secondary" to 0xFFFFFFFF,
+            "secondary_container" to 0xFF1E1C3D,
+            "on_secondary_container" to 0xFFD2CBFF,
+            "tertiary" to 0xFF60A5FA,
+            "on_tertiary" to 0xFF071326,
+            "accent_alt" to 0xFFA78BFA,
+            "inverse_primary" to 0xFFA78BFA,
+            "success" to 0xFF4ADE80,
+            "warning" to 0xFFFBBF24,
+            "danger" to 0xFFFB7185,
+            "info" to 0xFF60A5FA,
+            "error" to 0xFFFB7185,
+            "on_error" to 0xFFFFFFFF,
+            "surface_container_lowest" to 0xFF05050A,
+            "surface_container_low" to 0xFF0E0F17,
+            "surface_container" to 0xFF14151E,
+            "surface_container_high" to 0xFF1C1E2B,
+            "surface_container_highest" to 0xFF252838,
+            "outline" to 0xFF343850,
+            "outline_variant" to 0xFF222536,
+            "border" to 0xFF25283A,
+            "fill" to 0xFF1C1E2D,
+            "user_bubble" to 0xFF202238,
+            "thinking_bg" to 0xFF11121C,
+            "code_bg" to 0xFF0B0C14,
+            "code_text" to 0xFFE6E8F6,
+            "accent_indigo" to 0xFF7C6AE6,
+            "accent_teal" to 0xFF38BDF8,
+            "accent_pink" to 0xFFC084FC,
+            "editor_bg" to 0xFF0B0C14,
+            "editor_panel" to 0xFF12131D,
+            "editor_text" to 0xFFE6E8F6,
+            "editor_muted" to 0xFF6D728C,
+            "editor_border" to 0xFF222434,
+            "editor_selection" to 0xFF332D66,
+            "editor_line" to 0xFF151624,
+            "terminal_bg" to 0xFF07070C,
+            "terminal_fg" to 0xFFE6E8F6,
+            "terminal_cursor" to 0xFF8B7BFF,
+            "syntax_keyword" to 0xFFC4B5FD,
+            "syntax_type" to 0xFF67E8F9,
+            "syntax_string" to 0xFF86EFAC,
+            "syntax_number" to 0xFFFDE68A,
+            "syntax_comment" to 0xFF6B708A,
+            "syntax_function" to 0xFF7DB5FF,
+            "syntax_annotation" to 0xFFF4A9D8,
+            "syntax_punctuation" to 0xFFCBD5E1,
+            "syntax_tag" to 0xFF60A5FA,
+            "syntax_attribute" to 0xFFC4B5FD
+        )
+        ThemeTokens.derive(m, m.keys.toSet(), true)
+        return AppTheme(
+            id = "antigravity_cosmic",
+            name = "Antigravity 2.0",
+            dark = true,
+            builtIn = true,
+            about = "Deep obsidian space with violet nebula glow and luminous indigo accents.",
+            colors = m
+        ).whiteOnRedButtons()
+    }
 
     /**
      * Flagship v2.1.3 default dark palette: deep navy base, electric blue accent,
@@ -627,7 +703,8 @@ object BuiltInThemes {
                 0xFFFDF6E3, 0xFFFDF6E3, 0xFFFFFBEF, 0xFFEEE8D5, 0xFF073642, 0xFF586E75,
                 0xFF268BD2, 0xFF2AA198, 0xFF6C71C4, 0xFF859900, 0xFFB58900, 0xFFDC322F, 0xFF268BD2,
                 0xFF002B36, listOf(0xFF859900, 0xFFB58900, 0xFF2AA198, 0xFFD33682, 0xFF657B83, 0xFF268BD2, 0xFFCB4B16, 0xFF93A1A1)),
-            // dark: flagship Deep Navy first, keeping classic dark themes accessible below
+            // dark: Antigravity 2.0 Cosmic first, keeping flagship Deep Navy and classic themes below
+            antigravityCosmic(),
             flagshipNavy(),
             claudeDark(),
             discord(),

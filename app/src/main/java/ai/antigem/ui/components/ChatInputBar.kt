@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
@@ -249,6 +250,8 @@ fun ChatInputBar(
      */
     expanded: Boolean = false,
     onExpandedChange: (Boolean) -> Unit = {},
+    petSettings: ai.antigem.ui.components.pet.PetSettings? = null,
+    onOpenPetsSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -691,27 +694,51 @@ fun ChatInputBar(
 
             val reduceMotion = rememberReduceMotion()
             val haptic = LocalHapticFeedback.current
+            val isCosmicTheme = ai.antigem.theme.ThemeManager.current.id == "antigravity_cosmic"
+            val densityObj = androidx.compose.ui.platform.LocalDensity.current
+            val imeOpen = if (petSettings?.hideWithKeyboard == true) {
+                WindowInsets.ime.getBottom(densityObj) > 0
+            } else false
+            val showCompanions = petSettings != null && petSettings.dockCompanions && !expanded && !isRecordingAudio && !imeOpen
             val inputAccent = when {
                 isRecordingAudio -> if (isRecordingPaused) AppColors.warning else AppColors.danger
                 isLiveDictating -> MaterialTheme.colorScheme.primary
+                isCosmicTheme -> Color(0xFF8B7BFF)
                 else -> null
             }
-            SoftGlassSurface(
+            val composerBaseTint = if (isCosmicTheme && isDark) Color(0xFF13141F).copy(alpha = 0.88f) else DesignGlass.TintDark
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (reduceMotion) Modifier
-                        else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
-                    )
-                    .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = DesignRadii.glassShape,
-                baseColor = DesignGlass.TintDark,
-                level = GlassLevel.ELEVATED,
-                accent = inputAccent,
-                shadowElevation = DesignElevation.floating,
-                blurRadius = DesignGlass.BlurRadius,
-                useLiveBackdrop = true
+                    .then(if (expanded) Modifier.weight(1f) else Modifier)
             ) {
+                if (showCompanions) {
+                    ai.antigem.ui.components.pet.ComposerCompanionsBar(
+                        settings = petSettings!!,
+                        isStreaming = isStreaming,
+                        onOpenSettings = { onOpenPetsSettings?.invoke() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(1f)
+                    )
+                }
+                SoftGlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (showCompanions) 52.dp else 0.dp)
+                        .then(
+                            if (reduceMotion) Modifier
+                            else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
+                        )
+                        .then(if (expanded) Modifier.fillMaxHeight() else Modifier),
+                    shape = DesignRadii.glassShape,
+                    baseColor = composerBaseTint,
+                    level = GlassLevel.ELEVATED,
+                    accent = inputAccent,
+                    shadowElevation = DesignElevation.floating,
+                    blurRadius = DesignGlass.BlurRadius,
+                    useLiveBackdrop = true
+                ) {
                 if (isRecordingAudio) {
                     val pulseAlpha = if (reduceMotion) 0.9f else {
                         val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -1380,6 +1407,35 @@ fun ChatInputBar(
                                         )
                                     }
 
+                                    val effortLabel = remember(selectedModel.tier, selectedModel.levelKey) {
+                                        selectedModel.tier?.takeIf { it.isNotBlank() } ?: when (selectedModel.levelKey.lowercase()) {
+                                            "minimal" -> "Minimal"
+                                            "low" -> "Low"
+                                            "medium", "med" -> "Medium"
+                                            "high" -> "High"
+                                            "xhigh" -> "Extra-High"
+                                            "max" -> "Max"
+                                            else -> ""
+                                        }
+                                    }
+                                    if (effortLabel.isNotBlank()) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xFF7C6AE6).copy(alpha = if (isDark) 0.24f else 0.14f))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = effortLabel,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDark) Color(0xFFD8CCFF) else Color(0xFF5B4BFF),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
                                     // 5h or 7d share left (picked in the model sheet; 7d when the model has no 5h limit)
                                     val left = quota?.pillRemaining
                                     val pctText = quota?.pillText
@@ -1633,6 +1689,7 @@ fun ChatInputBar(
                         }
                     }
                 }
+            }
             }
         }
     }

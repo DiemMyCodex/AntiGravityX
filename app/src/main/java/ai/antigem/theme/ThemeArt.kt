@@ -652,3 +652,34 @@ internal fun DrawScope.autumnLeaves() {
         leaf(p, (6f + rnd.nextFloat() * 4f).dp.toPx(), colors[rnd.nextInt(colors.size)].copy(alpha = 0.7f), rnd.nextFloat() * 360f)
     }
 }
+
+/** Antigravity 2.0 Cosmic: deep obsidian space with soft violet-indigo nebula bloom and subtle micro-dots. */
+internal fun DrawScope.antigravityCosmic() {
+    drawRect(
+        Brush.verticalGradient(
+            listOf(Color(0xFF07070C), Color(0xFF0A0A12), Color(0xFF0D0B18)),
+            startY = 0f,
+            endY = size.height
+        )
+    )
+    glow(Offset(size.width * 0.50f, size.height * 0.36f), size.width * 0.92f, Color(0x286D5AE6))
+    glow(Offset(size.width * 0.22f, size.height * 0.58f), size.width * 0.72f, Color(0x184F46E5))
+    glow(Offset(size.width * 0.80f, size.height * 0.66f), size.width * 0.68f, Color(0x1A7C3AED))
+    glow(Offset(size.width * 0.50f, size.height * 0.94f), size.width * 0.85f, Color(0x1C3B82F6))
+    val rnd = java.util.Random(2026)
+    val bandColors = listOf(Color(0xFFA78BFA), Color(0xFF818CF8), Color(0xFFE2E8F0))
+    repeat(160) {
+        val x = rnd.nextFloat() * size.width
+        val y = rnd.nextFloat() * size.height
+        val isDash = rnd.nextFloat() < 0.28f
+        val c = bandColors[rnd.nextInt(bandColors.size)].copy(alpha = 0.04f + rnd.nextFloat() * 0.09f)
+        if (isDash) {
+            val w = (2.5f + rnd.nextFloat() * 4.5f).dp.toPx()
+            drawLine(c, Offset(x, y), Offset(x + w, y), strokeWidth = 0.9.dp.toPx())
+        } else {
+            drawCircle(c, (0.5f + rnd.nextFloat() * 0.8f).dp.toPx(), Offset(x, y))
+        }
+    }
+    starField(2027, 0f, 1f, every = 28f, maxAlpha = 0.55f, tints = listOf(Color.White, Color(0xFFD6D3FF), Color(0xFFA5B4FC)))
+    brightStars(2028, 7, 0.04f, 0.72f, Color(0xFFC4B5FD))
+}

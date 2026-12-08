@@ -605,6 +605,10 @@ fun ChatScreen(
     }
     val hasSeenTerminalLauncherOnboarding by viewModel.authPreferences.hasSeenTerminalLauncherOnboarding.collectAsState(initial = true)
     val hasSeenGemmyIntro by viewModel.authPreferences.hasSeenGemmyIntro.collectAsState(initial = true)
+    val petSettingsJson by viewModel.authPreferences.petSettingsJson.collectAsState(initial = null)
+    val petHidden by ai.antigem.ui.components.PetSession.hidden.collectAsState()
+    val petSettings = remember(petSettingsJson) { ai.antigem.ui.components.pet.PetSettings.fromJson(petSettingsJson) }
+    val welcomeUserEmail by viewModel.userEmail.collectAsState()
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsState()
     val hubStatus by viewModel.hubStatus.collectAsState()
     val systemConnectionState by viewModel.systemConnectionState.collectAsState()
@@ -2607,31 +2611,48 @@ fun ChatScreen(
                                             inputState.setTextAndPlaceCursorAtEnd(example)
                                         }
                                     } else {
-                                        val isClaudeDark = ai.antigem.theme.isAppInDarkTheme() &&
-                                            ai.antigem.theme.ThemeManager.themeFor(true).id == "claude_dark"
-                                        if (isClaudeDark) {
-                                            ai.antigem.ui.components.ClaudeSunburstGlyph(
-                                                modifier = Modifier.size(36.dp),
-                                                animate = false
+                                        val isDarkTheme = ai.antigem.theme.isAppInDarkTheme()
+                                        val activeThemeId = ai.antigem.theme.ThemeManager.themeFor(isDarkTheme).id
+                                        val isClaudeDark = isDarkTheme && activeThemeId == "claude_dark"
+                                        val isCosmicTheme = isDarkTheme && activeThemeId == "antigravity_cosmic"
+                                        if (isCosmicTheme) {
+                                            ai.antigem.ui.components.AntigravityWelcome(
+                                                userEmail = welcomeUserEmail,
+                                                companionsCount = if (petSettings.dockCompanions && !petHidden) 4 else 0,
+                                                onPickPrompt = { prompt ->
+                                                    inputState.setTextAndPlaceCursorAtEnd(prompt)
+                                                    chatInputFocusRequester.requestFocus()
+                                                },
+                                                onOpenCompanions = {
+                                                    modals.requestedSettingsSection = ai.antigem.ui.settings.SettingsSection.PETS
+                                                    modals.showSettingsDialog = true
+                                                }
                                             )
-                                            Spacer(modifier = Modifier.height(14.dp))
+                                        } else {
+                                            if (isClaudeDark) {
+                                                ai.antigem.ui.components.ClaudeSunburstGlyph(
+                                                    modifier = Modifier.size(36.dp),
+                                                    animate = false
+                                                )
+                                                Spacer(modifier = Modifier.height(14.dp))
+                                            }
+                                            Text(
+                                                text = L.chat.screen.howCanIHelpYouToday,
+                                                fontSize = if (isClaudeDark) 26.sp else 22.sp,
+                                                fontFamily = if (isClaudeDark) ai.antigem.theme.ClaudeSerif else FontFamily.Default,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.semantics { heading() }
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = L.chat.screen.askAQuestionBrainstormIdeasOr,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                                textAlign = TextAlign.Center
+                                            )
                                         }
-                                        Text(
-                                            text = L.chat.screen.howCanIHelpYouToday,
-                                            fontSize = if (isClaudeDark) 26.sp else 22.sp,
-                                            fontFamily = if (isClaudeDark) ai.antigem.theme.ClaudeSerif else FontFamily.Default,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.semantics { heading() }
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = L.chat.screen.askAQuestionBrainstormIdeasOr,
-                                            fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                            textAlign = TextAlign.Center
-                                        )
                                     }
                                 }
 
@@ -3523,6 +3544,11 @@ fun ChatScreen(
                     voiceCallActive = voiceCall.active,
                     expanded = inputExpanded,
                     onExpandedChange = { inputExpanded = it },
+                    petSettings = if (!petHidden) petSettings else null,
+                    onOpenPetsSettings = {
+                        modals.requestedSettingsSection = ai.antigem.ui.settings.SettingsSection.PETS
+                        modals.showSettingsDialog = true
+                    },
                     modifier = if (inputExpanded) Modifier.weight(1f) else Modifier
                 )
                 }

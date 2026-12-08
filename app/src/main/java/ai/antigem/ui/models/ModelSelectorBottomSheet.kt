@@ -405,11 +405,17 @@ private fun ModelSelectorSheetBody(
                 NoModelsCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 Spacer(Modifier.height(16.dp))
             } else {
+                val activeFamily = remember(families, selectedModelId) {
+                    families.firstOrNull { f -> f.variants.any { it.model.id == selectedModelId } } ?: families.firstOrNull()
+                }
+                val activeVariants = remember(activeFamily) {
+                    activeFamily?.variants?.sortedBy { tierRank(it.tierLabel) }.orEmpty()
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
-                    contentPadding = PaddingValues(bottom = 16.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     var runningCardIndex = 0
@@ -453,8 +459,11 @@ private fun ModelSelectorSheetBody(
                                     }
                                 } else null,
                                 onSelect = { id ->
+                                    val alreadyInFamily = family.variants.any { it.model.id == selectedModelId }
                                     onSelectModel(id)
-                                    onDismiss()
+                                    if (alreadyInFamily || family.variants.size <= 1) {
+                                        onDismiss()
+                                    }
                                 },
                                 modifier = Modifier
                                     .padding(horizontal = 20.dp)
@@ -464,6 +473,22 @@ private fun ModelSelectorSheetBody(
                             )
                         }
                     }
+                }
+
+                if (!editing && activeFamily != null && activeVariants.isNotEmpty()) {
+                    val selectedVariantIdx = activeVariants.indexOfFirst { it.model.id == selectedModelId }.coerceAtLeast(0)
+                    EffortIntensitySlider(
+                        modelName = activeFamily.baseName,
+                        effortLabels = activeVariants.map { levelName(it) },
+                        selectedIndex = selectedVariantIdx,
+                        onSelectIndex = { idx ->
+                            activeVariants.getOrNull(idx)?.let { onSelectModel(it.model.id) }
+                        },
+                        isDark = isDark,
+                        modifier = Modifier
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 4.dp, bottom = 14.dp)
+                    )
                 }
             }
         }
@@ -856,10 +881,13 @@ private fun ThinkingTierChip(
 }
 
 private fun tierRank(label: String): Int = when (label.lowercase()) {
+    "minimal" -> 0
     "low" -> 1
     "medium", "med" -> 2
     "high" -> 3
-    else -> 4
+    "xhigh", "extra high", "extra-high" -> 4
+    "max" -> 5
+    else -> 6
 }
 
 /** A level's name as shown: the hub's own ("Extra High"), else the translated Low / Medium / High. */

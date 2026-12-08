@@ -134,6 +134,7 @@ data class PetSettings(
     val moveFps: Int = 0,
     val outside: Boolean = false,
     val outsideWhen: Int = OUTSIDE_ALWAYS,
+    val dockCompanions: Boolean = true,
     val looks: Map<PetKind, PetLook> = emptyMap()
 ) {
     fun look(k: PetKind = kind): PetLook = looks[k] ?: PetLook()
@@ -180,6 +181,7 @@ data class PetSettings(
         put("moveFps", moveFps)
         put("outside", outside)
         put("outsideWhen", outsideWhen)
+        put("dockCompanions", dockCompanions)
         put("looks", JSONObject().apply {
             looks.forEach { (k, l) -> put(k.id, JSONObject().put("p", l.palette).put("o", l.option).put("n", l.nickname)) }
         })
@@ -230,6 +232,7 @@ data class PetSettings(
                     moveFps = o.optInt("moveFps", 0).coerceIn(0, 120),
                     outside = o.optBoolean("outside", false),
                     outsideWhen = o.optInt("outsideWhen", OUTSIDE_ALWAYS).coerceIn(OUTSIDE_ALWAYS, OUTSIDE_WORKING),
+                    dockCompanions = o.optBoolean("dockCompanions", true),
                     looks = looks
                 )
             }.getOrDefault(PetSettings())
