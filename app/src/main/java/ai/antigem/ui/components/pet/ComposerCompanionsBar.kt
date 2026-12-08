@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +25,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -30,10 +34,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private class CompanionActor(
@@ -59,6 +65,9 @@ private class CompanionActor(
     var vy = 0f
     var shakeFlips = 0f
     var lastDragSign = 0
+    var dragBoxLocked = false
+    var holdAnchorX = 0f
+    var holdAnchorY = 0f
 }
 
 @Composable
@@ -72,8 +81,7 @@ fun ComposerCompanionsBar(
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
     val d = density.density * 0.50f
-    val perchTopPx = with(density) { 60.dp.toPx() }
-    val hitRadiusPx = with(density) { 44.dp.toPx() }
+    val perchTopPx = with(density) { 56.dp.toPx() }
 
     val crewKinds = remember(settings.kind) {
         val base = listOf(settings.kind, PetKind.KITSU, PetKind.MOCHI, PetKind.BEEP, PetKind.LOTL)
@@ -108,6 +116,7 @@ fun ComposerCompanionsBar(
 
     var tickFrame by remember { mutableLongStateOf(0L) }
     var scatterSeq by remember { mutableLongStateOf(0L) }
+    var barWidthPx by remember { mutableFloatStateOf(0f) }
 
     SideEffect {
         actors.forEach { a ->
@@ -121,7 +130,7 @@ fun ComposerCompanionsBar(
         var elapsed = 0f
         var phaseTimer = 0f
         var stacked = !reduceMotion
-        var towerXFraction = 0.72f
+        var towerXFraction = 0.78f
         var scattered = false
         var zEmitTimer = 0f
 
@@ -178,7 +187,7 @@ fun ComposerCompanionsBar(
                         stacked = true
                         scattered = false
                         phaseTimer = 0f
-                        towerXFraction = 0.62f + Random.nextFloat() * 0.20f
+                        towerXFraction = 0.70f + Random.nextFloat() * 0.16f
                         actors.forEachIndexed { idx, actor ->
                             actor.stackedOnIndex = -1
                             actor.stackLevel = idx
@@ -206,7 +215,7 @@ fun ComposerCompanionsBar(
                     val margin = 24f * d
                     val usable = max(margin * 2f, width - margin * 2f)
                     val towerCenter = margin + usable * towerXFraction
-                    val stackSpacingY = 23.0f * d
+                    val stackSpacingY = 20.0f * d
 
                     actors.forEachIndexed { idx, actor ->
                         val sim = actor.sim
@@ -214,7 +223,7 @@ fun ComposerCompanionsBar(
                         sim.animT += dt
 
                         if (actor.xPx <= 0f) {
-                            actor.xPx = margin + usable * (0.48f + idx * 0.12f)
+                            actor.xPx = margin + usable * (0.64f + idx * 0.08f)
                             actor.targetX = actor.xPx
                         }
 
@@ -357,8 +366,8 @@ fun ComposerCompanionsBar(
 
                                 if (abs(actor.targetX - actor.xPx) < 4f * d) {
                                     val slotFrac = when {
-                                        scattered -> (0.14f + idx * 0.23f + (Random.nextFloat() - 0.5f) * 0.08f).coerceIn(0.10f, 0.90f)
-                                        else -> (0.35f + idx * 0.16f + (Random.nextFloat() - 0.5f) * 0.14f).coerceIn(0.12f, 0.90f)
+                                        scattered -> (0.52f + idx * 0.11f + (Random.nextFloat() - 0.5f) * 0.06f).coerceIn(0.50f, 0.92f)
+                                        else -> (0.58f + idx * 0.09f + (Random.nextFloat() - 0.5f) * 0.08f).coerceIn(0.54f, 0.92f)
                                     }
                                     actor.targetX = margin + usable * slotFrac
                                 }
@@ -406,131 +415,16 @@ fun ComposerCompanionsBar(
         }
     }
 
+    val barHeight = 64.dp
+    val barHeightPx = with(density) { barHeight.toPx() }
+    val hitSize = 38.dp
+    val hitSizePx = with(density) { hitSize.toPx() }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp)
-            .semantics {
-                role = Role.Button
-                contentDescription = "Antigravity companions"
-                onClick(label = "Scatter companions") {
-                    scatterSeq++
-                    true
-                }
-                onLongClick(label = "Open pets settings") {
-                    onOpenSettings()
-                    true
-                }
-            }
-            .pointerInput(actors, settings.haptics, d, perchTopPx, hitRadiusPx) {
-                val touchSlop = viewConfiguration.touchSlop
-                val longPressMs = viewConfiguration.longPressTimeoutMillis
-                val tracker = VelocityTracker()
-
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val w = size.width.toFloat()
-                    var hitIdx = -1
-                    var bestDist = Float.MAX_VALUE
-                    for (idx in actors.indices.reversed()) {
-                        val actor = actors[idx]
-                        val ax = if (actor.xPx > 0f) actor.xPx else w * 0.7f
-                        val groundY = perchTopPx - actor.art.r * 1.18f
-                        val ay = groundY + actor.sim.hop
-                        val dist = hypot(down.position.x - ax, down.position.y - ay)
-                        if (dist <= hitRadiusPx && dist < bestDist) {
-                            bestDist = dist
-                            hitIdx = idx
-                        }
-                    }
-                    if (hitIdx < 0) return@awaitEachGesture
-
-                    down.consume()
-                    val grabbed = actors[hitIdx]
-                    val downTime = down.uptimeMillis
-                    val downPos = down.position
-                    var dragging = false
-                    var lastTime = downTime
-                    tracker.resetTracking()
-                    tracker.addPosition(downTime, downPos)
-                    grabbed.sim.onPress()
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            val heldMs = change.uptimeMillis - downTime
-                            if (dragging) {
-                                val vel = tracker.calculateVelocity()
-                                grabbed.isHeld = false
-                                grabbed.sim.held = false
-                                grabbed.vx = vel.x.coerceIn(-2400f * d, 2400f * d)
-                                grabbed.vy = vel.y.coerceIn(-2000f * d, 1200f * d)
-                                grabbed.isAirborne = true
-                                grabbed.shakeFlips = 0f
-                                grabbed.lastDragSign = 0
-                                if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else if (heldMs >= longPressMs) {
-                                if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOpenSettings()
-                            } else {
-                                if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                actors.forEach { a ->
-                                    a.sim.sleeping = false
-                                    a.sim.burst(P_HEART, 2)
-                                    a.sim.squash.vel -= 3.5f
-                                    a.stackedOnIndex = -1
-                                    a.stackLevel = 0
-                                    a.targetX = (a.sim.boundsW * (0.15f + Random.nextFloat() * 0.72f))
-                                    a.hopProgress = 0f
-                                    a.hopDuration = 0.34f
-                                }
-                                scatterSeq++
-                            }
-                            break
-                        }
-
-                        val totalMove = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
-                        if (!dragging && totalMove > touchSlop) {
-                            dragging = true
-                            grabbed.isHeld = true
-                            grabbed.isAirborne = false
-                            grabbed.stackedOnIndex = -1
-                            grabbed.sim.held = true
-                            grabbed.sim.sleeping = false
-                            grabbed.shakeFlips = 0f
-                            grabbed.lastDragSign = 0
-                            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        if (dragging) {
-                            val delta = change.positionChange()
-                            change.consume()
-                            val margin = 20f * d
-                            grabbed.xPx = (grabbed.xPx + delta.x).coerceIn(margin, max(margin, w - margin))
-                            grabbed.sim.hop = (grabbed.sim.hop + delta.y).coerceIn(-220f * d, 0f)
-                            val dtEv = ((change.uptimeMillis - lastTime) / 1000f).coerceAtLeast(0.004f)
-                            grabbed.vx = delta.x / dtEv
-                            lastTime = change.uptimeMillis
-                            tracker.addPosition(change.uptimeMillis, change.position)
-
-                            val sign = when {
-                                delta.x > 6f -> 1
-                                delta.x < -6f -> -1
-                                else -> 0
-                            }
-                            if (sign != 0 && sign != grabbed.lastDragSign) {
-                                if (grabbed.lastDragSign != 0) grabbed.shakeFlips += 1f
-                                grabbed.lastDragSign = sign
-                                if (grabbed.shakeFlips >= 4f) {
-                                    grabbed.shakeFlips = 0f
-                                    grabbed.sim.dizzy()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            .height(barHeight)
+            .onSizeChanged { barWidthPx = it.width.toFloat() }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             tickFrame
@@ -540,7 +434,7 @@ fun ComposerCompanionsBar(
                 val sim = actor.sim
                 sim.boundsW = w
                 sim.boundsH = h
-                val baseX = if (actor.xPx > 0f) actor.xPx else w * 0.7f
+                val baseX = if (actor.xPx > 0f) actor.xPx else w * 0.78f
                 val groundY = perchTopPx - actor.art.r * 1.18f
                 withTransform({
                     translate(baseX - w / 2f, groundY - h / 2f)
@@ -549,6 +443,150 @@ fun ComposerCompanionsBar(
                 }
                 drawParticles(sim, actor.art, 0f, 0f)
             }
+        }
+
+        actors.forEach { actor ->
+            Box(
+                modifier = Modifier
+                    .offset {
+                        val ignored = tickFrame
+                        val bw = if (barWidthPx > 0f) barWidthPx else actor.sim.boundsW
+                        val safeW = if (bw > 0f) bw else 900f
+                        val groundY = perchTopPx - actor.art.r * 1.18f
+                        val cx = if (actor.dragBoxLocked) actor.holdAnchorX
+                        else if (actor.xPx > 0f) actor.xPx else safeW * 0.78f
+                        val cy = if (actor.dragBoxLocked) actor.holdAnchorY
+                        else (groundY + actor.sim.hop)
+                        val maxX = (safeW - hitSizePx).coerceAtLeast(0f).roundToInt()
+                        val maxY = (barHeightPx - hitSizePx).coerceAtLeast(0f).roundToInt()
+                        IntOffset(
+                            x = (cx - hitSizePx / 2f).roundToInt().coerceIn(0, maxX),
+                            y = (cy - hitSizePx / 2f).roundToInt().coerceIn(0, maxY)
+                        )
+                    }
+                    .size(hitSize)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Antigravity companion ${actor.kind.name.lowercase()}"
+                        onClick(label = "Scatter companions") {
+                            scatterSeq++
+                            true
+                        }
+                        onLongClick(label = "Open pets settings") {
+                            onOpenSettings()
+                            true
+                        }
+                    }
+                    .pointerInput(actor, settings.haptics, d, perchTopPx) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        val longPressMs = viewConfiguration.longPressTimeoutMillis
+                        val tracker = VelocityTracker()
+
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val bw = if (barWidthPx > 0f) barWidthPx else actor.sim.boundsW
+                            val safeW = if (bw > 0f) bw else 900f
+                            val groundY = perchTopPx - actor.art.r * 1.18f
+                            actor.holdAnchorX = if (actor.xPx > 0f) actor.xPx else safeW * 0.78f
+                            actor.holdAnchorY = groundY + actor.sim.hop
+                            actor.dragBoxLocked = true
+
+                            val downTime = down.uptimeMillis
+                            val downPos = down.position
+                            var dragging = false
+                            var lastTime = downTime
+                            tracker.resetTracking()
+                            tracker.addPosition(downTime, downPos)
+                            actor.sim.onPress()
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        val heldMs = change.uptimeMillis - downTime
+                                        if (dragging) {
+                                            dragging = false
+                                            val vel = tracker.calculateVelocity()
+                                            actor.isHeld = false
+                                            actor.sim.held = false
+                                            actor.vx = vel.x.coerceIn(-2400f * d, 2400f * d)
+                                            actor.vy = vel.y.coerceIn(-2000f * d, 1200f * d)
+                                            actor.isAirborne = true
+                                            actor.shakeFlips = 0f
+                                            actor.lastDragSign = 0
+                                            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (heldMs >= longPressMs) {
+                                            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onOpenSettings()
+                                        } else {
+                                            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            actors.forEach { a ->
+                                                a.sim.sleeping = false
+                                                a.sim.burst(P_HEART, 2)
+                                                a.sim.squash.vel -= 3.5f
+                                                a.stackedOnIndex = -1
+                                                a.stackLevel = 0
+                                                a.targetX = (safeW * (0.52f + Random.nextFloat() * 0.38f))
+                                                a.hopProgress = 0f
+                                                a.hopDuration = 0.34f
+                                            }
+                                            scatterSeq++
+                                        }
+                                        break
+                                    }
+
+                                    val totalMove = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
+                                    if (!dragging && totalMove > touchSlop) {
+                                        dragging = true
+                                        actor.isHeld = true
+                                        actor.isAirborne = false
+                                        actor.stackedOnIndex = -1
+                                        actor.sim.held = true
+                                        actor.sim.sleeping = false
+                                        actor.shakeFlips = 0f
+                                        actor.lastDragSign = 0
+                                        if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (dragging) {
+                                        val delta = change.positionChange()
+                                        change.consume()
+                                        val margin = 20f * d
+                                        actor.xPx = (actor.xPx + delta.x).coerceIn(margin, max(margin, safeW - margin))
+                                        actor.sim.hop = (actor.sim.hop + delta.y).coerceIn(-220f * d, 0f)
+                                        val dtEv = ((change.uptimeMillis - lastTime) / 1000f).coerceAtLeast(0.004f)
+                                        actor.vx = delta.x / dtEv
+                                        lastTime = change.uptimeMillis
+                                        tracker.addPosition(change.uptimeMillis, change.position)
+
+                                        val sign = when {
+                                            delta.x > 6f -> 1
+                                            delta.x < -6f -> -1
+                                            else -> 0
+                                        }
+                                        if (sign != 0 && sign != actor.lastDragSign) {
+                                            if (actor.lastDragSign != 0) actor.shakeFlips += 1f
+                                            actor.lastDragSign = sign
+                                            if (actor.shakeFlips >= 4f) {
+                                                actor.shakeFlips = 0f
+                                                actor.sim.dizzy()
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                actor.dragBoxLocked = false
+                                if (dragging) {
+                                    actor.isHeld = false
+                                    actor.sim.held = false
+                                    actor.isAirborne = true
+                                }
+                            }
+                        }
+                    }
+            )
         }
     }
 }

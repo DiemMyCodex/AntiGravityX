@@ -34,10 +34,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +53,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -87,6 +89,12 @@ fun EffortIntensitySlider(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(targetFraction) }
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    val currentSafeIndex by rememberUpdatedState(safeIndex)
+    val currentOnSelect by rememberUpdatedState(onSelectIndex)
+
+    DisposableEffect(supportsEffort) {
+        onDispose { isDragging = false }
+    }
 
     val animatedFraction by animateFloatAsState(
         targetValue = if (isDragging) dragFraction else targetFraction,
@@ -225,49 +233,53 @@ fun EffortIntensitySlider(
                         }
                         .pointerInput(effortLabels) {
                             detectTapGestures { offset ->
-                                val pad = 16.dp.toPx()
+                                val pad = 13.dp.toPx()
                                 val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                                 val f = ((offset.x - pad) / usable).coerceIn(0f, 1f)
                                 val idx = (f * effortLabels.lastIndex).roundToInt().coerceIn(0, effortLabels.lastIndex)
-                                if (idx != safeIndex) {
+                                if (idx != currentSafeIndex) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectIndex(idx)
+                                    currentOnSelect(idx)
                                 }
                             }
                         }
-                        .pointerInput(effortLabels, safeIndex) {
-                            var lastEmitted = safeIndex
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    isDragging = true
-                                    val pad = 16.dp.toPx()
-                                    val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                                    dragFraction = ((offset.x - pad) / usable).coerceIn(0f, 1f)
-                                    lastEmitted = safeIndex
-                                },
-                                onDragEnd = {
-                                    val idx = (dragFraction * effortLabels.lastIndex).roundToInt().coerceIn(0, effortLabels.lastIndex)
-                                    isDragging = false
-                                    if (idx != safeIndex) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectIndex(idx)
+                        .pointerInput(effortLabels) {
+                            var lastEmitted = currentSafeIndex
+                            try {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        isDragging = true
+                                        val pad = 13.dp.toPx()
+                                        val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                                        dragFraction = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                                        lastEmitted = currentSafeIndex
+                                    },
+                                    onDragEnd = {
+                                        val idx = (dragFraction * effortLabels.lastIndex).roundToInt().coerceIn(0, effortLabels.lastIndex)
+                                        isDragging = false
+                                        if (idx != currentSafeIndex) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelect(idx)
+                                        }
+                                    },
+                                    onDragCancel = { isDragging = false },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val pad = 13.dp.toPx()
+                                        val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
+                                        val f = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
+                                        dragFraction = f
+                                        val idx = (f * effortLabels.lastIndex).roundToInt().coerceIn(0, effortLabels.lastIndex)
+                                        if (idx != lastEmitted) {
+                                            lastEmitted = idx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelect(idx)
+                                        }
                                     }
-                                },
-                                onDragCancel = { isDragging = false },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val pad = 16.dp.toPx()
-                                    val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
-                                    val f = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
-                                    dragFraction = f
-                                    val idx = (f * effortLabels.lastIndex).roundToInt().coerceIn(0, effortLabels.lastIndex)
-                                    if (idx != lastEmitted) {
-                                        lastEmitted = idx
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectIndex(idx)
-                                    }
-                                }
-                            )
+                                )
+                            } finally {
+                                isDragging = false
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -282,7 +294,7 @@ fun EffortIntensitySlider(
                         val pad = radius
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val thumbX = pad + usable * animatedFraction.coerceIn(0f, 1f)
-                        val fillWidth = (thumbX + radius * 0.72f).coerceIn(trackH, size.width)
+                        val fillWidth = (thumbX + radius).coerceIn(trackH, size.width)
 
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
@@ -318,23 +330,21 @@ fun EffortIntensitySlider(
                         )
 
                         clipPath(capsuleClipPath) {
-                            clipRect(left = 0f, top = trackY, right = fillWidth, bottom = trackY + trackH) {
-                                drawRoundRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color(0xFF312E81),
-                                            Color(0xFF5B4BFF),
-                                            Color(0xFF8B5CF6),
-                                            Color(0xFF60A5FA)
-                                        ),
-                                        startX = 0f,
-                                        endX = size.width
+                            drawRoundRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xFF312E81),
+                                        Color(0xFF5B4BFF),
+                                        Color(0xFF8B5CF6),
+                                        Color(0xFF60A5FA)
                                     ),
-                                    topLeft = Offset(0f, trackY),
-                                    size = Size(size.width, trackH),
-                                    cornerRadius = CornerRadius(radius, radius)
-                                )
-                            }
+                                    startX = 0f,
+                                    endX = size.width
+                                ),
+                                topLeft = Offset(0f, trackY),
+                                size = Size(fillWidth, trackH),
+                                cornerRadius = CornerRadius(radius, radius)
+                            )
 
                             for (i in starsX.indices) {
                                 val sx = starsX[i] * size.width
@@ -425,21 +435,37 @@ fun EffortIntensitySlider(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    effortLabels.forEachIndexed { idx, lbl ->
-                        val active = idx == safeIndex
-                        Text(
-                            text = lbl,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) Color(0xFFE0D7FF)
-                            else if (isDark) Color(0xFF787E99) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Layout(
+                    modifier = Modifier.fillMaxWidth(),
+                    content = {
+                        effortLabels.forEachIndexed { idx, lbl ->
+                            val active = idx == safeIndex
+                            Text(
+                                text = lbl,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                color = if (active) Color(0xFFE0D7FF)
+                                else if (isDark) Color(0xFF787E99) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                ) { measurables, constraints ->
+                    val maxW = constraints.maxWidth
+                    val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                    val placeables = measurables.map { it.measure(childConstraints) }
+                    val layoutH = placeables.maxOfOrNull { it.height } ?: 0
+                    val padPx = 13.dp.toPx()
+                    val usablePx = (maxW - padPx * 2f).coerceAtLeast(1f)
+                    layout(maxW, layoutH) {
+                        val lastIdx = effortLabels.lastIndex.coerceAtLeast(1)
+                        placeables.forEachIndexed { idx, placeable ->
+                            val tx = if (effortLabels.size <= 1) maxW / 2f
+                            else padPx + usablePx * (idx.toFloat() / lastIdx.toFloat())
+                            val maxX = (maxW - placeable.width).coerceAtLeast(0)
+                            val x = (tx - placeable.width / 2f).roundToInt().coerceIn(0, maxX)
+                            placeable.placeRelative(x = x, y = 0)
+                        }
                     }
                 }
             }

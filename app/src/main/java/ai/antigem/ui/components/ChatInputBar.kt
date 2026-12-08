@@ -252,6 +252,7 @@ fun ChatInputBar(
     onExpandedChange: (Boolean) -> Unit = {},
     petSettings: ai.antigem.ui.components.pet.PetSettings? = null,
     onOpenPetsSettings: (() -> Unit)? = null,
+    topControls: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -679,66 +680,77 @@ fun ChatInputBar(
             .fillMaxWidth()
             .background(ai.antigem.theme.chatPartBackground())
     ) {
+        val reduceMotion = rememberReduceMotion()
+        val haptic = LocalHapticFeedback.current
+        val isCosmicTheme = ai.antigem.theme.ThemeManager.current.id == "antigravity_cosmic"
+        val densityObj = androidx.compose.ui.platform.LocalDensity.current
+        val imeOpen = if (petSettings?.hideWithKeyboard == true) {
+            WindowInsets.ime.getBottom(densityObj) > 0
+        } else false
+        val showCompanions = petSettings != null && petSettings.dockCompanions && !expanded && !isRecordingAudio && !imeOpen
+        val inputAccent = when {
+            isRecordingAudio -> if (isRecordingPaused) AppColors.warning else AppColors.danger
+            isLiveDictating -> MaterialTheme.colorScheme.primary
+            isCosmicTheme -> Color(0xFF8B7BFF)
+            else -> null
+        }
+        val composerBaseTint = if (isCosmicTheme && isDark) Color(0xFF13141F).copy(alpha = 0.88f) else DesignGlass.TintDark
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
-            QueuedMessagesCard(
-                messages = queuedMessages,
-                onSendNow = onSendQueuedNow,
-                onDelete = onDeleteQueued,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-
-            val reduceMotion = rememberReduceMotion()
-            val haptic = LocalHapticFeedback.current
-            val isCosmicTheme = ai.antigem.theme.ThemeManager.current.id == "antigravity_cosmic"
-            val densityObj = androidx.compose.ui.platform.LocalDensity.current
-            val imeOpen = if (petSettings?.hideWithKeyboard == true) {
-                WindowInsets.ime.getBottom(densityObj) > 0
-            } else false
-            val showCompanions = petSettings != null && petSettings.dockCompanions && !expanded && !isRecordingAudio && !imeOpen
-            val inputAccent = when {
-                isRecordingAudio -> if (isRecordingPaused) AppColors.warning else AppColors.danger
-                isLiveDictating -> MaterialTheme.colorScheme.primary
-                isCosmicTheme -> Color(0xFF8B7BFF)
-                else -> null
-            }
-            val composerBaseTint = if (isCosmicTheme && isDark) Color(0xFF13141F).copy(alpha = 0.88f) else DesignGlass.TintDark
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (expanded) Modifier.weight(1f) else Modifier)
-            ) {
-                if (showCompanions) {
-                    ai.antigem.ui.components.pet.ComposerCompanionsBar(
-                        settings = petSettings!!,
-                        isStreaming = isStreaming,
-                        onOpenSettings = { onOpenPetsSettings?.invoke() },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .zIndex(1f)
-                    )
+            if (queuedMessages.isNotEmpty()) {
+                if (topControls != null && !expanded) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        topControls()
+                    }
                 }
-                SoftGlassSurface(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (showCompanions) 60.dp else 0.dp)
-                        .then(
-                            if (reduceMotion) Modifier
-                            else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
-                        )
-                        .then(if (expanded) Modifier.fillMaxHeight() else Modifier),
-                    shape = DesignRadii.glassShape,
-                    baseColor = composerBaseTint,
-                    level = GlassLevel.ELEVATED,
-                    accent = inputAccent,
-                    shadowElevation = DesignElevation.floating,
-                    blurRadius = DesignGlass.BlurRadius,
-                    useLiveBackdrop = true
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
+                    QueuedMessagesCard(
+                        messages = queuedMessages,
+                        onSendNow = onSendQueuedNow,
+                        onDelete = onDeleteQueued
+                    )
+                }
+            }
+
+            val topAreaControls = queuedMessages.isEmpty() && topControls != null && !expanded
+            val companionsPerchPx = with(densityObj) { 56.dp.roundToPx() }
+            val surfaceTopGapPx = with(densityObj) { 2.dp.roundToPx() }
+            androidx.compose.ui.layout.Layout(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (expanded) Modifier.weight(1f) else Modifier),
+                content = {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (topAreaControls) {
+                            topControls!!()
+                        }
+                    }
+                    SoftGlassSurface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .padding(top = 2.dp, bottom = 6.dp)
+                            .then(
+                                if (reduceMotion) Modifier
+                                else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
+                            )
+                            .then(if (expanded) Modifier.fillMaxHeight() else Modifier),
+                        shape = DesignRadii.glassShape,
+                        baseColor = composerBaseTint,
+                        level = GlassLevel.ELEVATED,
+                        accent = inputAccent,
+                        shadowElevation = DesignElevation.floating,
+                        blurRadius = DesignGlass.BlurRadius,
+                        useLiveBackdrop = true
+                    ) {
                 if (isRecordingAudio) {
                     val pulseAlpha = if (reduceMotion) 0.9f else {
                         val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -1422,7 +1434,7 @@ fun ChatInputBar(
                                             }
                                         }
                                     }
-                                    if (effortLabel.isNotBlank()) {
+                                    if (selectedModel.groupKey.isBlank() && effortLabel.isNotBlank()) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "\u00B7 $effortLabel",
@@ -1686,7 +1698,41 @@ fun ChatInputBar(
                         }
                     }
                 }
+                }
+                }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (showCompanions) {
+                        ai.antigem.ui.components.pet.ComposerCompanionsBar(
+                            settings = petSettings!!,
+                            isStreaming = isStreaming,
+                            onOpenSettings = { onOpenPetsSettings?.invoke() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
+        ) { measurables, constraints ->
+            val relaxed = constraints.copy(minWidth = 0, minHeight = 0)
+            val controlsPlaceable = measurables[0].measure(relaxed)
+            val companionsPlaceable = measurables[2].measure(relaxed)
+            val minTopForPets = if (showCompanions) (companionsPerchPx - surfaceTopGapPx).coerceAtLeast(0) else 0
+            val topReserve = maxOf(controlsPlaceable.height, minTopForPets)
+            val composerConstraints = if (expanded && constraints.hasBoundedHeight) {
+                val remH = (constraints.maxHeight - topReserve).coerceAtLeast(0)
+                constraints.copy(minHeight = remH, maxHeight = remH)
+            } else {
+                constraints.copy(minHeight = 0)
+            }
+            val surfacePlaceable = measurables[1].measure(composerConstraints)
+            val totalH = (topReserve + surfacePlaceable.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(constraints.maxWidth, totalH) {
+                val controlsY = (topReserve - controlsPlaceable.height).coerceAtLeast(0)
+                controlsPlaceable.placeRelative(0, controlsY)
+                surfacePlaceable.placeRelative(0, topReserve)
+                if (showCompanions) {
+                    val companionsY = (topReserve + surfaceTopGapPx - companionsPerchPx).coerceAtLeast(0)
+                    companionsPlaceable.placeRelative(0, companionsY)
+                }
             }
         }
     }

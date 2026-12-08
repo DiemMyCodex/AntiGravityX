@@ -1,11 +1,11 @@
 {
-  "version_code": 168,
-  "version_name": "2.2.2",
+  "version_code": 169,
+  "version_name": "2.2.3",
   "min_supported_version_code": 2,
   "changelog": [
-    "Fixed Composer Companions perch alignment on composer top edge, expanded grab hitbox to 44dp, and raised vertical drag headroom",
-    "Upgraded Thinking Intensity slider with nebula outer bloom, 4-point twinkling sparkles, glass capsule sheen, and luminous crystal orb thumb",
-    "Unified Cosmic Violet palette across Model Selector cards and effort pill, compacted composer model badge, and added A-Mark levitation sweep"
+    "Fixed Thinking Intensity slider drag interruption at Extra High, rounded the starry fill cap, and centered each label under its snap dot",
+    "Anchored Composer Companions inside the shared controls band above the composer with per-pet touch hitboxes so Turbo and Thinking chips stay flush and unblocked",
+    "Removed duplicate effort tag from the bottom model pill on grouped Antigravity models so Gemini 4 Hydrogen has full room"
   ],
   "is_critical": false
 }

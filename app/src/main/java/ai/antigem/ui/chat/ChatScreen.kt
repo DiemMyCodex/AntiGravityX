@@ -3356,7 +3356,8 @@ fun ChatScreen(
                 }
 
                 // the agents' strips make room while the text box is expanded
-                if (!inputExpanded) {
+                val topAgentControls: @Composable () -> Unit = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                     // Claude Code chat: status notice (the empty chat shows the full prompt instead) and chat controls
                     if (isClaudeChat) {
                         androidx.compose.animation.AnimatedVisibility(
@@ -3432,6 +3433,10 @@ fun ChatScreen(
                             onRunCommand = { modals.showCloudRunCommand = true }
                         )
                     }
+                    }
+                }
+                if (isReadOnlyChat && !inputExpanded) {
+                    topAgentControls()
                 }
 
                 // a subagent's chat can only be read: a note instead of the input
@@ -3545,6 +3550,7 @@ fun ChatScreen(
                     expanded = inputExpanded,
                     onExpandedChange = { inputExpanded = it },
                     petSettings = if (!petHidden) petSettings else null,
+                    topControls = if (!inputExpanded) topAgentControls else null,
                     onOpenPetsSettings = {
                         modals.requestedSettingsSection = ai.antigem.ui.settings.SettingsSection.PETS
                         modals.showSettingsDialog = true
