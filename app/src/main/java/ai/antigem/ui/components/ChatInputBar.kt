@@ -725,7 +725,7 @@ fun ChatInputBar(
                 SoftGlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (showCompanions) 52.dp else 0.dp)
+                        .padding(top = if (showCompanions) 60.dp else 0.dp)
                         .then(
                             if (reduceMotion) Modifier
                             else Modifier.animateContentSize(animationSpec = MotionTokens.SizeSpring)
@@ -1354,7 +1354,7 @@ fun ChatInputBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = DesignSpacing.sm),
+                                .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             val modelPillInteraction = remember { MutableInteractionSource() }
@@ -1372,7 +1372,7 @@ fun ChatInputBar(
                                 modifier = Modifier.defaultMinSize(minHeight = 36.dp).pressScale(modelPillInteraction)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -1408,32 +1408,29 @@ fun ChatInputBar(
                                     }
 
                                     val effortLabel = remember(selectedModel.tier, selectedModel.levelKey) {
-                                        selectedModel.tier?.takeIf { it.isNotBlank() } ?: when (selectedModel.levelKey.lowercase()) {
-                                            "minimal" -> "Minimal"
+                                        when (selectedModel.levelKey.lowercase()) {
+                                            "minimal" -> "Min"
                                             "low" -> "Low"
-                                            "medium", "med" -> "Medium"
+                                            "medium", "med" -> "Med"
                                             "high" -> "High"
-                                            "xhigh" -> "Extra-High"
+                                            "xhigh" -> "XHigh"
                                             "max" -> "Max"
-                                            else -> ""
+                                            else -> when (selectedModel.tier?.lowercase().orEmpty()) {
+                                                "medium" -> "Med"
+                                                "extra high", "extra-high" -> "XHigh"
+                                                else -> selectedModel.tier.orEmpty()
+                                            }
                                         }
                                     }
                                     if (effortLabel.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0xFF7C6AE6).copy(alpha = if (isDark) 0.24f else 0.14f))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = effortLabel,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isDark) Color(0xFFD8CCFF) else Color(0xFF5B4BFF),
-                                                maxLines = 1
-                                            )
-                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "\u00B7 $effortLabel",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isDark) Color(0xFFC4B5FD) else Color(0xFF5B4BFF),
+                                            maxLines = 1
+                                        )
                                     }
 
                                     // 5h or 7d share left (picked in the model sheet; 7d when the model has no 5h limit)

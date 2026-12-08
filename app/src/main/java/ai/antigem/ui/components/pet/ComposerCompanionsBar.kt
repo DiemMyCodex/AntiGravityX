@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,7 +71,9 @@ fun ComposerCompanionsBar(
     val density = LocalDensity.current
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
-    val d = density.density * 0.44f
+    val d = density.density * 0.50f
+    val perchTopPx = with(density) { 60.dp.toPx() }
+    val hitRadiusPx = with(density) { 44.dp.toPx() }
 
     val crewKinds = remember(settings.kind) {
         val base = listOf(settings.kind, PetKind.KITSU, PetKind.MOCHI, PetKind.BEEP, PetKind.LOTL)
@@ -205,7 +206,7 @@ fun ComposerCompanionsBar(
                     val margin = 24f * d
                     val usable = max(margin * 2f, width - margin * 2f)
                     val towerCenter = margin + usable * towerXFraction
-                    val stackSpacingY = 23.5f * d
+                    val stackSpacingY = 23.0f * d
 
                     actors.forEachIndexed { idx, actor ->
                         val sim = actor.sim
@@ -250,9 +251,9 @@ fun ComposerCompanionsBar(
                                         val other = actors[otherIdx]
                                         if (other.isHeld || other.isAirborne) return@firstOrNull false
                                         val headY = other.sim.hop - stackSpacingY
-                                        abs(actor.xPx - other.xPx) < 20f * d &&
-                                            sim.hop >= headY - 8f * d &&
-                                            sim.hop <= headY + 12f * d
+                                        abs(actor.xPx - other.xPx) < 22f * d &&
+                                            sim.hop >= headY - 10f * d &&
+                                            sim.hop <= headY + 14f * d
                                     }
                                     if (dropTarget != null) {
                                         val base = actors[dropTarget]
@@ -379,7 +380,7 @@ fun ComposerCompanionsBar(
                         }
 
                         sim.x = actor.xPx
-                        sim.y = sim.boundsH - 13f * d
+                        sim.y = perchTopPx - actor.art.r * 1.18f
                         sim.squash.step(0f, 240f, 16f, dt)
                         if (!actor.isHeld && !actor.isAirborne) {
                             sim.tilt.step(if (sim.trick == Trick.WANDER) actor.facingDir * 4f else 0f, 180f, 14f, dt)
@@ -408,7 +409,7 @@ fun ComposerCompanionsBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(68.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = "Antigravity companions"
@@ -421,25 +422,23 @@ fun ComposerCompanionsBar(
                     true
                 }
             }
-            .pointerInput(actors, settings.haptics, d) {
+            .pointerInput(actors, settings.haptics, d, perchTopPx, hitRadiusPx) {
                 val touchSlop = viewConfiguration.touchSlop
                 val longPressMs = viewConfiguration.longPressTimeoutMillis
-                val hitRadius = 32f * d
                 val tracker = VelocityTracker()
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val w = size.width.toFloat()
-                    val h = size.height.toFloat()
-                    val groundY = h - 13f * d
                     var hitIdx = -1
                     var bestDist = Float.MAX_VALUE
                     for (idx in actors.indices.reversed()) {
                         val actor = actors[idx]
                         val ax = if (actor.xPx > 0f) actor.xPx else w * 0.7f
+                        val groundY = perchTopPx - actor.art.r * 1.18f
                         val ay = groundY + actor.sim.hop
                         val dist = hypot(down.position.x - ax, down.position.y - ay)
-                        if (dist <= hitRadius && dist < bestDist) {
+                        if (dist <= hitRadiusPx && dist < bestDist) {
                             bestDist = dist
                             hitIdx = idx
                         }
@@ -466,8 +465,8 @@ fun ComposerCompanionsBar(
                                 val vel = tracker.calculateVelocity()
                                 grabbed.isHeld = false
                                 grabbed.sim.held = false
-                                grabbed.vx = vel.x.coerceIn(-2200f * d, 2200f * d)
-                                grabbed.vy = vel.y.coerceIn(-1800f * d, 1200f * d)
+                                grabbed.vx = vel.x.coerceIn(-2400f * d, 2400f * d)
+                                grabbed.vy = vel.y.coerceIn(-2000f * d, 1200f * d)
                                 grabbed.isAirborne = true
                                 grabbed.shakeFlips = 0f
                                 grabbed.lastDragSign = 0
@@ -509,7 +508,7 @@ fun ComposerCompanionsBar(
                             change.consume()
                             val margin = 20f * d
                             grabbed.xPx = (grabbed.xPx + delta.x).coerceIn(margin, max(margin, w - margin))
-                            grabbed.sim.hop = (grabbed.sim.hop + delta.y).coerceIn(-120f * d, 0f)
+                            grabbed.sim.hop = (grabbed.sim.hop + delta.y).coerceIn(-220f * d, 0f)
                             val dtEv = ((change.uptimeMillis - lastTime) / 1000f).coerceAtLeast(0.004f)
                             grabbed.vx = delta.x / dtEv
                             lastTime = change.uptimeMillis
@@ -542,7 +541,7 @@ fun ComposerCompanionsBar(
                 sim.boundsW = w
                 sim.boundsH = h
                 val baseX = if (actor.xPx > 0f) actor.xPx else w * 0.7f
-                val groundY = h - 13f * d
+                val groundY = perchTopPx - actor.art.r * 1.18f
                 withTransform({
                     translate(baseX - w / 2f, groundY - h / 2f)
                 }) {

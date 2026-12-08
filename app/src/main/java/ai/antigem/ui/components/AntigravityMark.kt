@@ -18,7 +18,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -37,7 +39,7 @@ fun AntigravityMark(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4200, easing = LinearEasing),
+                animation = tween(durationMillis = 5200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "antigravity_aura_phase"
@@ -45,26 +47,47 @@ fun AntigravityMark(
     } else 0.35f
 
     val markPath = remember { Path() }
+    val floatOffsetPx = if (animate && !reduceMotion) sin(pulsePhase * 2f * PI.toFloat()) * 4.5f else 0f
 
-    Canvas(modifier = modifier.size(size)) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                translationY = floatOffsetPx
+            }
+    ) {
         val w = this.size.width
         val h = this.size.height
         val s = minOf(w, h) / 100f
 
-        val breath = 0.85f + 0.15f * sin(pulsePhase * 2f * PI.toFloat())
-        val glowCenter = Offset(w * 0.5f, h * 0.52f)
-        val outerRadius = minOf(w, h) * 0.82f
+        val breath = 0.84f + 0.16f * sin(pulsePhase * 2f * PI.toFloat())
+        val glowCenter = Offset(w * 0.5f, h * 0.54f)
+        val wideRadius = minOf(w, h) * 1.15f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF7C6AE6).copy(alpha = 0.24f * breath),
-                    Color(0xFF3B82F6).copy(alpha = 0.10f * breath),
+                    Color(0xFF6D5AE6).copy(alpha = 0.24f * breath),
+                    Color(0xFF4F46E5).copy(alpha = 0.12f * breath),
                     Color.Transparent
                 ),
                 center = glowCenter,
-                radius = outerRadius
+                radius = wideRadius
             ),
-            radius = outerRadius,
+            radius = wideRadius,
+            center = glowCenter
+        )
+        val tightRadius = minOf(w, h) * 0.72f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFA78BFA).copy(alpha = 0.26f * breath),
+                    Color(0xFF60A5FA).copy(alpha = 0.10f * breath),
+                    Color.Transparent
+                ),
+                center = glowCenter,
+                radius = tightRadius
+            ),
+            radius = tightRadius,
             center = glowCenter
         )
 
@@ -99,8 +122,8 @@ fun AntigravityMark(
                 path = markPath,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFE0E7FF).copy(alpha = 0.52f),
-                        Color(0xFF60A5FA).copy(alpha = 0.22f),
+                        Color(0xFFE0E7FF).copy(alpha = 0.56f),
+                        Color(0xFF60A5FA).copy(alpha = 0.24f),
                         Color.Transparent
                     ),
                     center = Offset(48f, 28f),
@@ -111,19 +134,35 @@ fun AntigravityMark(
                 path = markPath,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFC084FC).copy(alpha = 0.36f),
+                        Color(0xFFC084FC).copy(alpha = 0.40f),
                         Color.Transparent
                     ),
                     center = Offset(78f, 76f),
                     radius = 44f
                 )
             )
+            if (animate && !reduceMotion) {
+                val sweepPos = -30f + pulsePhase * 160f
+                clipPath(markPath) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.28f),
+                                Color.Transparent
+                            ),
+                            start = Offset(sweepPos - 26f, 0f),
+                            end = Offset(sweepPos + 26f, 100f)
+                        )
+                    )
+                }
+            }
             drawPath(
                 path = markPath,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.42f),
-                        Color(0xFFA78BFA).copy(alpha = 0.16f)
+                        Color.White.copy(alpha = 0.50f),
+                        Color(0xFFA78BFA).copy(alpha = 0.18f)
                     ),
                     start = Offset(20f, 14f),
                     end = Offset(86f, 90f)

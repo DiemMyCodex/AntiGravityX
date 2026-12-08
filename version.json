@@ -1,11 +1,11 @@
 {
-  "version_code": 167,
-  "version_name": "2.2.1",
+  "version_code": 168,
+  "version_name": "2.2.2",
   "min_supported_version_code": 2,
   "changelog": [
-    "Added touch grab, shake-to-dizzy, gravity fling, wall bounce, and drop-to-stack physics for Composer Companions",
-    "Removed redundant thinking-tier chip row inside model cards (replaced with compact live effort badge synced to EffortIntensitySlider)",
-    "Optimized Gradle JVM/Kotlin daemon throughput and CI icon/configuration caching for faster APK builds"
+    "Fixed Composer Companions perch alignment on composer top edge, expanded grab hitbox to 44dp, and raised vertical drag headroom",
+    "Upgraded Thinking Intensity slider with nebula outer bloom, 4-point twinkling sparkles, glass capsule sheen, and luminous crystal orb thumb",
+    "Unified Cosmic Violet palette across Model Selector cards and effort pill, compacted composer model badge, and added A-Mark levitation sweep"
   ],
   "is_critical": false
 }

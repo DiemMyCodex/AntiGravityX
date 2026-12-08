@@ -420,7 +420,9 @@ private fun ModelSelectorSheetBody(
                 ) {
                     var runningCardIndex = 0
                     sections.forEachIndexed { sectionIndex, section ->
-                        val accent = section.group?.let(::agyGroupColor) ?: DesignPalette.ElectricBlue
+                        val isCosmic = ai.antigem.theme.ThemeManager.current.id == "antigravity_cosmic"
+                        val accent = section.group?.let { agyGroupColor(it, isCosmic) }
+                            ?: if (isCosmic) Color(0xFF8B7BFF) else DesignPalette.ElectricBlue
                         item(key = "h_${section.group?.id ?: "_none"}") {
                             QuotaGroupHeader(
                                 title = section.group?.title ?: L.common.models,
@@ -613,11 +615,11 @@ private fun SelectModelHeader(
 
 private data class AgySection(val group: QuotaGroup?, val families: List<SubGroupedModel>)
 
-private fun agyGroupColor(g: QuotaGroup): Color = when {
+private fun agyGroupColor(g: QuotaGroup, isCosmic: Boolean = false): Color = when {
     g.id == "argon" || g.title.contains("argon", ignoreCase = true) -> Color(0xFF818CF8)
     g.id == "claude_gpt" || g.title.contains("claude", ignoreCase = true) || g.title.contains("gpt", ignoreCase = true) -> ClaudeAccent
-    g.id == "gemini" || g.title.contains("gemini", ignoreCase = true) -> DesignPalette.ElectricBlue
-    else -> AgyAccent
+    g.id == "gemini" || g.title.contains("gemini", ignoreCase = true) -> if (isCosmic) Color(0xFF8B7BFF) else DesignPalette.ElectricBlue
+    else -> if (isCosmic) Color(0xFF8B7BFF) else AgyAccent
 }
 
 @Composable
@@ -768,31 +770,31 @@ private fun AgyModelCard(
                 val activeEffortLabel = highlightedVariant?.let { levelName(it) }.orEmpty()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (variants.size > 1 && activeEffortLabel.isNotBlank() && !editing) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isActive) accent.copy(alpha = if (isDark) 0.22f else 0.14f)
-                                    else Color.White.copy(alpha = if (isDark) 0.06f else 0.08f)
+                        AnimatedContent(
+                            targetState = activeEffortLabel,
+                            transitionSpec = { MotionTokens.pillSwapTransition(reduceMotion) },
+                            label = "card_effort_swap"
+                        ) { lbl ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isActive) accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                        else Color.White.copy(alpha = if (isDark) 0.06f else 0.08f)
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isActive) Color(0xFFE0D7FF) else mutedInk,
+                                    maxLines = 1
                                 )
-                                .border(
-                                    1.dp,
-                                    if (isActive) accent.copy(alpha = 0.45f)
-                                    else Color.White.copy(alpha = if (isDark) 0.10f else 0.14f),
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = activeEffortLabel,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isActive) accent else mutedInk,
-                                maxLines = 1
-                            )
+                            }
                         }
                     }
                     AnimatedVisibility(
